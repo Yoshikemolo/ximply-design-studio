@@ -1,11 +1,38 @@
 {
-  "currentVersion": "0.15.0",
+  "currentVersion": "0.16.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "b6f77aae5f066cc5f5e8aa54699d8dcc84a96387007299d30cb78a4f3f7fd6ae"
   },
   "entries": [
+    {
+      "version": "0.16.0",
+      "date": "2026-12-18",
+      "summary": "A Help menu with how to use the studio, how to register and how licences are activated, and the licence types in About",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "A Help menu with How to use and Registration and licences, in English and Spanish."
+        },
+        {
+          "type": "Feature",
+          "description": "About has Licence types, with what each one includes. The five types include the same for now; the AI Tools and change control are agreed with each user."
+        },
+        {
+          "type": "Improvement",
+          "description": "The menus take less room on a tablet, so that the header still fits."
+        },
+        {
+          "type": "Engineering",
+          "description": "The legal documents and the guide share one reading screen. Tests compare the licence types, limits and shortcuts of the guide with those of the product."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.16.0.md",
+      "source": "doc/changelog/0.16.0.md"
+    },
     {
       "version": "0.15.0",
       "date": "2026-12-18",

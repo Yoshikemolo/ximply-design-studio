@@ -164,3 +164,4 @@
 | [SC-0158 — Drawing about an axis of symmetry](SC-0158.md) |
 | [SC-0159 — Choosing and connecting an AI provider](SC-0159.md) |
 | [SC-0160 — Legal documents in every language](SC-0160.md) |
+| [SC-0161 — User guide and licence types](SC-0161.md) |

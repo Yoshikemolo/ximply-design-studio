@@ -2,13 +2,8 @@
  * The legal documents of the studio in every language of the interface (FEAT-0028, SC-0160).
  * They describe what the software does, so a change to what is stored, for how long or who
  * receives it changes these texts in the same work. The Spanish text is the binding one.
- * A block is a paragraph, or a list when it is an array; links are written [label](address).
  */
-import type { LegalPage } from "./legal";
-
-export type LegalBlock = string | readonly string[];
-export interface LegalSection { title: string; blocks: readonly LegalBlock[] }
-export interface LegalDocument { title: string; updated: string; note?: string; intro: string; sections: readonly LegalSection[] }
+import type { LegalPage, ReadingDocument } from "./reading";
 
 const COMPANY_ES = [
   "Denominación social: Ximplicity Software Solutions, S.L. (en adelante, «Ximplicity»).",
@@ -28,7 +23,7 @@ const UPDATED_ES = "Última actualización: 18 de diciembre de 2026";
 const UPDATED_EN = "Last updated: 18 December 2026";
 const TRANSLATION = "This is a translation for your convenience. If it differs from the Spanish text, the Spanish text prevails, without prejudice to the rights the law gives you as a consumer.";
 
-const ES: Record<LegalPage, LegalDocument> = {
+const ES: Record<LegalPage, ReadingDocument> = {
   privacy: {
     title: "Política de privacidad",
     updated: UPDATED_ES,
@@ -153,7 +148,7 @@ const ES: Record<LegalPage, LegalDocument> = {
   },
 };
 
-const EN: Record<LegalPage, LegalDocument> = {
+const EN: Record<LegalPage, ReadingDocument> = {
   privacy: {
     title: "Privacy policy",
     updated: UPDATED_EN,
@@ -282,4 +277,4 @@ const EN: Record<LegalPage, LegalDocument> = {
   },
 };
 
-export const LEGAL_TEXTS: Record<string, Record<LegalPage, LegalDocument>> = { en: EN, es: ES };
+export const LEGAL_TEXTS: Record<string, Record<LegalPage, ReadingDocument>> = { en: EN, es: ES };

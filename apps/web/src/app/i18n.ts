@@ -1,6 +1,9 @@
 const ES: Record<string, string> = {
   "About Ximply Design Studio": "Acerca de Ximply Design Studio",
   "Legal information": "Información legal",
+  "How to use": "Cómo se usa",
+  "Registration and licences": "Registro y licencias",
+  "Licence types": "Tipos de licencia",
   "Privacy policy": "Política de privacidad",
   "Cookie policy": "Política de cookies",
   "Terms of use": "Condiciones de uso",

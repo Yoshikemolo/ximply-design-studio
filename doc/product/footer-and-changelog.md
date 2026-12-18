@@ -40,8 +40,9 @@ screenshot/export. Keep this requirement explicitly open until that evidence exi
 
 The legal documents (SC-0160) come before the credits, at the owner's request of 2026-12-18:
 privacy policy, cookie policy, terms of use and legal notice. Where they do not fit they are
-left out of the footer, and the About menu, which replaces Help, always offers them. Their texts
-are in `apps/web/src/app/legal-texts.ts`.
+left out of the footer, and the About menu always offers them. Their texts
+are in `apps/web/src/app/legal-texts.ts`, and those of the user guide (SC-0161) beside them in
+`guide-texts.ts`.
 
 ## Version and changelog design
 
