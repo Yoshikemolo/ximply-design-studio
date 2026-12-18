@@ -5,6 +5,7 @@ Application data and bundled Markdown are generated; do not edit them.
 
 [Unreleased](doc/changelog/Unreleased.md)
 
+- [0.14.0 — AI Tools works with each user's own OpenAI, Claude or OpenRouter token, connected from the panel itself](doc/changelog/0.14.0.md)
 - [0.13.8 — Symmetric Bezier: draw one side and see it mirrored about an axis you can move and turn while drawing](doc/changelog/0.13.8.md)
 - [0.13.7 — Vector results are offered for pictures: the model traces them into editable paths and groups](doc/changelog/0.13.7.md)
 - [0.13.6 — The agent tools stream which model they try, keep long requests alive, and say which model made the result](doc/changelog/0.13.6.md)

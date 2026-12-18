@@ -51,7 +51,7 @@ class AgentApiTests(unittest.TestCase):
         self.provider = FakeProvider()
         self.client = TestClient(create_app(FileDocumentRepository(self.data / 'p'), 'x' * 40, identity=CONFIG,
                                             verifier=TokenVerifier(CONFIG, keys=lambda: jwks()), admin=FakeKeycloak(),
-                                            clock=lambda: NOW, lift_bans_every=None, provider=self.provider))
+                                            clock=lambda: NOW, lift_bans_every=None, providers={'openai': self.provider}))
         self.user = licensed()
         self.call('PUT', '/api/me/tokens/openai', {'token': SECRET})
 
@@ -72,7 +72,7 @@ class AgentApiTests(unittest.TestCase):
         answer = self.call('POST', '/api/ai/generate', {'prompt': 'watercolour', 'action': 'style', 'scope': 'selection', 'creativity': 0.9,
                                                        'selectionPng': DATA_URL, 'documentPng': DATA_URL, 'selectionData': '[{"kind":"path"}]'})
         self.assertEqual(200, answer.status_code, answer.text)
-        self.assertEqual({'kind': 'image', 'png': 'data:image/png;base64,' + base64.b64encode(PNG + b'result').decode(), 'model': 'image-model'}, answer.json())
+        self.assertEqual({'kind': 'image', 'png': 'data:image/png;base64,' + base64.b64encode(PNG + b'result').decode(), 'provider': 'openai', 'model': 'image-model'}, answer.json())
         kind, used, images, prompt, transparent = self.provider.calls[0]
         self.assertEqual(('edit', SECRET, [PNG, PNG], True), (kind, used, images, transparent))
         self.assertIn('Image 1 is the selected objects', prompt)
@@ -98,7 +98,7 @@ class AgentApiTests(unittest.TestCase):
 
     def test_a_drawing_comes_back_for_vectorize(self):
         answer = self.call('POST', '/api/ai/generate', {'action': 'vectorize', 'selectionPng': DATA_URL, 'creativity': 0.25})
-        self.assertEqual({'kind': 'svg', 'svg': '<svg viewBox="0 0 10 10"><path d="M0 0L10 10"/></svg>', 'model': 'text-model'}, answer.json())
+        self.assertEqual({'kind': 'svg', 'svg': '<svg viewBox="0 0 10 10"><path d="M0 0L10 10"/></svg>', 'provider': 'openai', 'model': 'text-model'}, answer.json())
         self.assertEqual(0.4, self.provider.calls[0][4])
 
     def test_a_vector_result_goes_to_the_drawing_model_with_the_rules_and_the_source(self):
@@ -142,7 +142,7 @@ class AgentApiTests(unittest.TestCase):
         answer, events = self.stream({'prompt': 'red', 'action': 'style', 'output': 'vector', 'selectionPng': DATA_URL})
         self.assertEqual(('application/x-ndjson', 'no'), (answer.headers['content-type'], answer.headers['x-accel-buffering']))
         self.assertEqual([{'type': 'trying', 'model': 'gpt-6-sol'}, {'type': 'trying', 'model': 'gpt-6-luna'}], events[:2])
-        self.assertEqual({'type': 'result', 'kind': 'svg', 'svg': '<svg viewBox="0 0 10 10"><path d="M0 0L10 10"/></svg>', 'model': 'gpt-6-luna'}, events[-1])
+        self.assertEqual({'type': 'result', 'kind': 'svg', 'svg': '<svg viewBox="0 0 10 10"><path d="M0 0L10 10"/></svg>', 'provider': 'openai', 'model': 'gpt-6-luna'}, events[-1])
         self.assertIn('"outcome": "answered"', self.audit())
 
     def test_a_streamed_refusal_ends_with_its_reason(self):
@@ -200,7 +200,7 @@ class AgentApiTests(unittest.TestCase):
     def test_without_a_token_the_user_is_told_where_to_save_one(self):
         self.call('DELETE', '/api/me/tokens/openai')
         answer = self.call('POST', '/api/ai/generate', {'action': 'enhance', 'selectionPng': DATA_URL})
-        self.assertEqual((409, 'Save your OpenAI API token in Settings > External tokens first'), (answer.status_code, answer.json()['detail']))
+        self.assertEqual((409, 'Connect an AI provider first: OpenAI, Claude or OpenRouter'), (answer.status_code, answer.json()['detail']))
 
     def test_prompts_are_saved_per_user(self):
         prompts = [{'id': 'p1', 'title': 'Watercolour', 'prompt': 'Paint it as a watercolour', 'action': 'style', 'creativity': 0.7, 'favorite': True, 'output': 'vector', 'hidden': False}]
@@ -239,7 +239,7 @@ class OpenAiProviderTests(unittest.TestCase):
 
     def test_an_image_edit_sends_every_image_and_field(self):
         provider = OpenAiProvider(image_model='image-model', text_model='text-model')
-        with mock.patch('urllib.request.urlopen', return_value=self.answer({'data': [{'b64_json': base64.b64encode(PNG).decode()}]})) as sent:
+        with mock.patch('src.providers.open_url', return_value=self.answer({'data': [{'b64_json': base64.b64encode(PNG).decode()}]})) as sent:
             self.assertEqual(PNG, provider.edit_image(SECRET, [PNG, PNG + b'2'], 'Do it', True))
         request = sent.call_args.args[0]
         body = request.data
@@ -251,7 +251,7 @@ class OpenAiProviderTests(unittest.TestCase):
     def test_a_drawing_is_read_from_the_responses_answer(self):
         provider = OpenAiProvider(image_model='image-model', text_model='text-model')
         answer = {'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': '<svg><path d="M1 1"/></svg>'}]}]}
-        with mock.patch('urllib.request.urlopen', return_value=self.answer(answer)) as sent:
+        with mock.patch('src.providers.open_url', return_value=self.answer(answer)) as sent:
             self.assertEqual('<svg><path d="M1 1"/></svg>', provider.vectorize(SECRET, PNG, 'Draw', 0.5))
         body = json.loads(sent.call_args.args[0].data)
         self.assertEqual(('text-model', 0.5), (body['model'], body['temperature']))
@@ -272,21 +272,21 @@ class OpenAiProviderTests(unittest.TestCase):
         provider = OpenAiProvider(image_model='m', text_model='sol,luna,astra')
         answer = {'output_text': '<svg><path d="M1 1"/></svg>'}
         announced = []
-        with mock.patch('urllib.request.urlopen', side_effect=[self.refusal(403, 'Project `p` does not have access to model `sol`'),
+        with mock.patch('src.providers.open_url', side_effect=[self.refusal(403, 'Project `p` does not have access to model `sol`'),
                                                                self.refusal(404, 'The model `luna` does not exist or you do not have access to it.'),
                                                                self.answer(answer)]) as sent:
             self.assertEqual('<svg><path d="M1 1"/></svg>', provider.vectorize(SECRET, PNG, 'Draw', 0.5, on_model=announced.append))
         self.assertEqual(['sol', 'luna', 'astra'], [json.loads(call.args[0].data)['model'] for call in sent.call_args_list])
         self.assertEqual(['sol', 'luna', 'astra'], announced)
         # The model that worked is tried first next time.
-        with mock.patch('urllib.request.urlopen', return_value=self.answer(answer)) as sent:
+        with mock.patch('src.providers.open_url', return_value=self.answer(answer)) as sent:
             provider.vectorize(SECRET, PNG, 'Draw', 0.5)
         self.assertEqual(['astra'], [json.loads(call.args[0].data)['model'] for call in sent.call_args_list])
 
     def test_other_refusals_stop_the_pool(self):
         provider = OpenAiProvider(image_model='a,b', text_model='t')
         quota = urllib.error.HTTPError('u', 429, 'x', {}, io.BytesIO(b'{"error": {"code": "insufficient_quota"}}'))
-        with mock.patch('urllib.request.urlopen', side_effect=[quota]) as sent:
+        with mock.patch('src.providers.open_url', side_effect=[quota]) as sent:
             with self.assertRaises(IdentityError) as refused:
                 provider.edit_image(SECRET, [PNG], 'x', False)
         self.assertEqual(1, sent.call_count)
@@ -294,7 +294,7 @@ class OpenAiProviderTests(unittest.TestCase):
 
     def test_a_project_without_any_model_of_the_pool_is_told_which(self):
         provider = OpenAiProvider(image_model='a,b', text_model='t')
-        with mock.patch('urllib.request.urlopen', side_effect=[self.refusal(403, 'Project `p` does not have access to model `a`'),
+        with mock.patch('src.providers.open_url', side_effect=[self.refusal(403, 'Project `p` does not have access to model `a`'),
                                                                self.refusal(403, 'Project `p` does not have access to model `b`')]):
             with self.assertRaises(IdentityError) as refused:
                 provider.edit_image(SECRET, [PNG], 'x', False)
@@ -317,7 +317,7 @@ class OpenAiProviderTests(unittest.TestCase):
         provider = OpenAiProvider(image_model='m', text_model='reasoning')
         refusal = urllib.error.HTTPError('u', 400, 'x', {}, io.BytesIO(b'{"error": {"message": "Unsupported parameter: \'temperature\' is not supported with this model."}}'))
         answer = {'output_text': '<svg><path d="M1 1"/></svg>'}
-        with mock.patch('urllib.request.urlopen', side_effect=[refusal, self.answer(answer)]) as sent:
+        with mock.patch('src.providers.open_url', side_effect=[refusal, self.answer(answer)]) as sent:
             self.assertEqual('<svg><path d="M1 1"/></svg>', provider.vectorize(SECRET, PNG, 'Draw', 0.5))
         bodies = [json.loads(call.args[0].data) for call in sent.call_args_list]
         self.assertEqual((0.5, None), (bodies[0].get('temperature'), bodies[1].get('temperature')))
@@ -333,15 +333,15 @@ class OpenAiProviderTests(unittest.TestCase):
                  (400, b'{"error": {"message": "Invalid size"}}', 'OpenAI refused the request: Invalid size'),
                  (500, b'', 'OpenAI answered 500')]
         for code, body, reason in cases:
-            with mock.patch('urllib.request.urlopen', side_effect=urllib.error.HTTPError('u', code, 'x', {}, io.BytesIO(body))):
+            with mock.patch('src.providers.open_url', side_effect=urllib.error.HTTPError('u', code, 'x', {}, io.BytesIO(body))):
                 with self.assertRaises(IdentityError) as refused:
                     provider.edit_image(SECRET, [PNG], 'x', False)
             self.assertEqual(reason, refused.exception.reason)
-        with mock.patch('urllib.request.urlopen', side_effect=urllib.error.URLError('down')):
+        with mock.patch('src.providers.open_url', side_effect=urllib.error.URLError('down')):
             with self.assertRaises(IdentityError) as refused:
                 provider.vectorize(SECRET, PNG, 'x', 0.5)
         self.assertEqual(504, refused.exception.status)
-        with mock.patch('urllib.request.urlopen', return_value=self.answer({'data': []})):
+        with mock.patch('src.providers.open_url', return_value=self.answer({'data': []})):
             with self.assertRaises(IdentityError):
                 provider.edit_image(SECRET, [PNG], 'x', False)
 

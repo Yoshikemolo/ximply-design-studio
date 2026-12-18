@@ -1,5 +1,6 @@
 import { Injectable, computed, signal } from "@angular/core";
 import { AgentEvent, AgentRequest, AgentResult, SavedPrompt } from "../../../../packages/domain/src/agent-prompts";
+import { DataPolicy, ProviderId, ProviderList } from "../../../../packages/domain/src/agent-providers";
 
 /**
  * Sign-in with Keycloak and the licence of advanced mode (FEAT-0032, ADR-0012, ADR-0041).
@@ -32,7 +33,6 @@ export interface AdminRole { name: "xds-admin" | Permission; kind: "role" | "per
 export interface AdminLicence extends Licence { userId: string; username: string; name: string; email: string }
 export interface AdminDocument { id: string; name: string; owner: string | null; size: number; updatedAt: string }
 export interface NewUser { username: string; email: string; firstName: string; lastName: string; password: string; temporary: boolean; admin: boolean }
-export interface TokenStatus { provider: string; configured: boolean; updatedAt: string | null; hint?: string | null }
 
 interface Tokens { access: string; refresh: string; idToken: string; expiresAt: number }
 interface Pending { state: string; verifier: string; redirect: string }
@@ -284,13 +284,19 @@ export class SessionService {
   async adminDocuments(): Promise<AdminDocument[]> { return (await this.adminCall<{ documents: AdminDocument[] }>("/api/admin/documents")).documents; }
   deleteDocument(id: string): Promise<void> { return this.adminCall(`/api/admin/documents/${encodeURIComponent(id)}`, { method: "DELETE" }); }
 
-  /** The user's own external provider token: only its state ever reaches the browser. */
-  tokenStatus(provider = "openai"): Promise<TokenStatus> { return this.adminCall(`/api/me/tokens/${provider}`); }
-  saveToken(token: string, provider = "openai"): Promise<TokenStatus> {
-    return this.adminCall(`/api/me/tokens/${provider}`, { method: "PUT", body: JSON.stringify({ token }) });
+  /** The user's own provider tokens: only their state ever reaches the browser. */
+  providers(): Promise<ProviderList> { return this.adminCall("/api/me/providers"); }
+  chooseProvider(provider: ProviderId): Promise<ProviderList> {
+    return this.adminCall("/api/me/providers/active", { method: "PUT", body: JSON.stringify({ provider }) });
   }
-  removeToken(provider = "openai"): Promise<void> { return this.adminCall(`/api/me/tokens/${provider}`, { method: "DELETE" }); }
-  testToken(provider = "openai"): Promise<{ ok: boolean; detail: string }> {
+  saveToken(token: string, provider: ProviderId, dataPolicy?: DataPolicy): Promise<unknown> {
+    return this.adminCall(`/api/me/tokens/${provider}`, { method: "PUT", body: JSON.stringify({ token, ...(dataPolicy && { dataPolicy }) }) });
+  }
+  setDataPolicy(provider: ProviderId, dataPolicy: DataPolicy): Promise<ProviderList> {
+    return this.adminCall(`/api/me/tokens/${provider}/data-policy`, { method: "PUT", body: JSON.stringify({ dataPolicy }) });
+  }
+  removeToken(provider: ProviderId): Promise<void> { return this.adminCall(`/api/me/tokens/${provider}`, { method: "DELETE" }); }
+  testToken(provider: ProviderId): Promise<{ ok: boolean; detail: string }> {
     return this.adminCall(`/api/me/tokens/${provider}/test`, { method: "POST" });
   }
   /**

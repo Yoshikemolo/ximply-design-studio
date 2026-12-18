@@ -637,6 +637,30 @@
         @if (inspectorTab() === 'ai' && session.capability('ai-tools').allowed) {
           <section class="agent-panel" id="inspector-panel" role="tabpanel" aria-labelledby="inspector-tab-ai" [attr.aria-busy]="agent.busy()">
             <div class="agent-scroll">
+              @if (ai.configured().length) {
+                <div class="agent-block">
+                  <div class="agent-label-row">
+                    <label for="agent-provider">{{ t("AI provider") }}</label>
+                    <button type="button" class="link-button" (click)="manageProviders()">{{ t("Manage tokens") }}</button>
+                  </div>
+                  <select id="agent-provider" aria-describedby="agent-receiver" [disabled]="agent.busy() || !!ai.busy()" (change)="ai.use(providerId($event))">
+                    @if (!ai.active()) {<option value="" selected disabled>{{ t("Choose a provider") }}</option>}
+                    @for (item of ai.configured(); track item.provider) {<option [value]="item.provider" [selected]="item.provider === ai.active()">{{ providerTitle(item) }}</option>}
+                  </select>
+                  <p class="hint" id="agent-receiver" aria-live="polite">
+                    @if (ai.current(); as provider) {
+                      {{ providerText(receiverText(provider), provider.company) }}
+                    } @else { {{ t("Choose the AI provider that receives the request.") }} }
+                  </p>
+                </div>
+              } @else if (ai.ready()) {
+                <section class="agent-connect" aria-labelledby="agent-connect-title">
+                  <h3 id="agent-connect-title">{{ t("Connect an AI provider") }}</h3>
+                  <ng-container [ngTemplateOutlet]="providerForm" [ngTemplateOutletContext]="{ $implicit: true }" />
+                </section>
+              } @else if (ai.message(); as failed) {
+                <div class="agent-block"><p class="token-result error" role="alert">{{ t(failed.text) }}</p><button type="button" (click)="ai.load()">{{ t("Try again") }}</button></div>
+              }
               <fieldset class="agent-block">
                 <legend>{{ t("Context") }}</legend>
                 <div class="segmented agent-scope" role="radiogroup" [attr.aria-label]="t('Context')">
@@ -648,10 +672,11 @@
               <fieldset class="agent-block">
                 <legend>{{ t("Result") }}</legend>
                 <div class="segmented agent-scope" role="radiogroup" [attr.aria-label]="t('Result')">
-                  <button type="button" role="radio" [attr.aria-checked]="agent.result() === 'bitmap'" [class.active]="agent.result() === 'bitmap'" [disabled]="agent.busy() || agent.action() === 'vectorize'" (click)="agent.output.set('bitmap')">{{ t("Bitmap") }}</button>
+                  <button type="button" role="radio" [attr.aria-checked]="agent.result() === 'bitmap'" [class.active]="agent.result() === 'bitmap'" [disabled]="agent.busy() || agent.action() === 'vectorize' || !!ai.current()?.noBitmap" [title]="t(ai.current()?.noBitmap ?? '')" (click)="agent.output.set('bitmap')">{{ t("Bitmap") }}</button>
                   <button type="button" role="radio" [attr.aria-checked]="agent.result() === 'vector'" [class.active]="agent.result() === 'vector'" [disabled]="agent.busy()" (click)="agent.output.set('vector')">{{ t("Vector") }}</button>
                 </div>
                 <p class="hint">{{ t(agent.result() === 'vector' ? (agent.pictures() ? 'The model traces the pictures into editable paths and groups with flat colours.' : 'The model draws editable paths and groups from the drawing itself, sent as SVG.') : 'The model paints a picture, inserted as an image.') }}</p>
+                @if (ai.current()?.noBitmap; as reason) {<p class="panel-tip agent-limit"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t(reason) }}</span></p>}
               </fieldset>
               <fieldset class="agent-block">
                 <legend>{{ t("Quick actions") }}</legend>
@@ -878,13 +903,30 @@
           @if (vcsMenu(); as menu) {
             <xds-context-menu [entries]="vcsMenuEntries()" [label]="t('Commit actions')" [x]="menu.x" [y]="menu.y" (action)="runVcsMenu($event)" (dismiss)="vcsMenu.set(null)" />
           }
+        } @else if (inspectorTab() === 'ai') {
+          <section class="agent-offer" id="inspector-panel" role="tabpanel" aria-labelledby="inspector-tab-ai">
+            <h3><img src="/assets/icons/ai-tools.svg" alt="" />{{ t("AI Tools") }}</h3>
+            <p>{{ t("Work on the selected objects or on the whole document with an AI model:") }}</p>
+            <ul>
+              @for (item of agentOffer; track item.title) {
+                <li><img [src]="'/assets/icons/' + item.icon + '.svg'" alt="" /><div><strong>{{ t(item.title) }}</strong><span>{{ t(item.text) }}</span></div></li>
+              }
+            </ul>
+            <p>{{ t("The result is a new object you can undo: editable paths with any provider, or a picture with OpenAI and OpenRouter.") }}</p>
+            <p class="agent-offer-needs">{{ t("It needs a licence with AI Tools and your own API token of OpenAI, Claude or OpenRouter.") }}</p>
+            <p class="agent-offer-reason" role="status">{{ t(session.capability('ai-tools').reason) }}</p>
+            @if (session.state() !== 'signed-in' && session.state() !== 'not-configured') {
+              <button type="button" class="sign-in" (click)="session.signIn()"><span class="sign-in-icon" aria-hidden="true"></span>{{ t("Sign in") }}</button>
+              <button type="button" class="sign-in create" (click)="session.register()">{{ t("Create account") }}</button>
+            }
+          </section>
         } @else if (inspectorTab() !== 'properties') {
           <section class="inspector-placeholder" id="inspector-panel" role="tabpanel" [attr.aria-labelledby]="'inspector-tab-' + inspectorTab()">
-            <img [src]="'/assets/icons/' + (inspectorTab() === 'ai' ? 'ai-tools' : 'change-control') + '.svg'" alt="" />
-            <h3>{{ t(inspectorTab() === 'ai' ? 'AI Tools' : 'History') }}</h3>
-            @if (session.capability(inspectorTab() === 'ai' ? 'ai-tools' : 'change-control'); as capability) {
+            <img src="/assets/icons/change-control.svg" alt="" />
+            <h3>{{ t("History") }}</h3>
+            @if (session.capability('change-control'); as capability) {
               <p>{{ t(capability.allowed ? 'Its panel is under development.' : capability.reason) }}</p>
-              @if (!capability.allowed && session.state() !== 'signed-in' && session.state() !== 'not-configured') {<button class="sign-in" (click)="session.signIn()"><img src="/assets/icons/user.svg" alt="" />{{ t("Sign in") }}</button>}
+              @if (!capability.allowed && session.state() !== 'signed-in' && session.state() !== 'not-configured') {<button class="sign-in" (click)="session.signIn()"><span class="sign-in-icon" aria-hidden="true"></span>{{ t("Sign in") }}</button>}
             }
           </section>
         } @else {
@@ -1897,15 +1939,7 @@
       </div>
             }
             @case ('tokens') {
-              <p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t('Your own OpenAI API token lets the agent tools call OpenAI on your behalf. It is stored encrypted on the server and never shown again.') }}</span></p>
-              <label class="wide-label">OpenAI API token<input type="password" autocomplete="off" name="openai-token" [(ngModel)]="tokenDraft" [placeholder]="tokenState()?.configured ? t('Enter a new token to replace it') : 'sk-…'" /></label>
-              <p class="token-state">{{ tokenState()?.configured ? t('A token is configured since') + ' ' + formatDate(tokenState()?.updatedAt) : t('No token is configured.') }}@if (tokenState()?.hint; as hint) { <code class="token-hint" [title]="t('Only the start and the last four characters are shown.')">{{ hint }}</code>}</p>
-              <div class="dialog-actions token-actions">
-                <button type="button" class="primary" [disabled]="!!tokenBusy() || tokenDraft.trim().length < 20" (click)="saveToken()">{{ t(tokenBusy() === 'saving' ? 'Saving…' : 'Save') }}</button>
-                <button type="button" [disabled]="!!tokenBusy() || !tokenState()?.configured" [attr.aria-busy]="tokenBusy() === 'testing'" (click)="testToken()">@if (tokenBusy() === 'testing') {<span class="busy-spinner" aria-hidden="true"></span>}{{ t(tokenBusy() === 'testing' ? 'Testing…' : 'Test the connection') }}</button>
-                <button type="button" class="destructive" [disabled]="!!tokenBusy() || !tokenState()?.configured" (click)="removeToken()"><img class="destructive-icon" src="/assets/icons/delete-danger.svg" alt="" />{{ t('Remove') }}</button>
-              </div>
-              @if (tokenMessage()) {<p class="token-result" [class.ok]="tokenOutcome() === 'ok'" [class.error]="tokenOutcome() === 'error'" [class.pending]="!!tokenBusy()" role="status" aria-live="polite">{{ t(tokenMessage()) }}</p>}
+              <ng-container [ngTemplateOutlet]="providerForm" [ngTemplateOutletContext]="{ $implicit: false }" />
             }
             @case ('shortcuts') {
       <p>
@@ -2579,3 +2613,44 @@
     <div class="dialog-actions"><button type="button" (click)="transformDialog.set(null)">{{ t('Cancel') }}</button><button type="submit">{{ t('Apply') }}</button></div>
   </form></div>
 }
+
+<!-- The token form (SC-0148, SC-0159): in the panel it connects the first provider, in Settings it manages all of them. -->
+<ng-template #providerForm let-connecting>
+  <p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t('Your own API token lets the AI tools call the provider you choose on your behalf, at your expense. It is stored encrypted on the server and never shown again.') }}</span></p>
+  <div class="provider-choices" role="radiogroup" [attr.aria-label]="t('AI provider')">
+    @for (item of ai.providers(); track item.provider) {
+      <label class="provider-choice" [class.active]="ai.editing() === item.provider">
+        <input type="radio" [name]="connecting ? 'panel-provider' : 'settings-provider'" [value]="item.provider" [checked]="ai.editing() === item.provider" [disabled]="!!ai.busy()" (change)="ai.edit(item.provider)" />
+        <span><strong>{{ providerTitle(item) }}</strong><small>{{ t(providerTokens[item.provider].about) }}</small></span>
+        @if (ai.active() === item.provider) {<em>{{ t("In use") }}</em>} @else if (item.configured) {<em class="saved">{{ t("Token saved") }}</em>}
+      </label>
+    }
+  </div>
+  @if (!connecting) {<p class="provider-one">{{ t("Only one provider is in use at a time. The others keep their token saved.") }}</p>}
+  @if (ai.edited(); as provider) {
+    <form class="provider-token" autocomplete="off" (submit)="$event.preventDefault(); ai.canSave() && ai.save(connecting)">
+      <label class="wide-label">{{ providerText('{provider} API token', provider.name) }}<input type="password" autocomplete="off" spellcheck="false" maxlength="400" [value]="ai.draft()" (input)="ai.draft.set(text($event))" [disabled]="!!ai.busy()" [placeholder]="provider.configured ? t('Enter a new token to replace it') : providerTokens[provider.provider].prefix" /></label>
+      <p class="token-state">{{ provider.configured ? t('A token is configured since') + ' ' + formatDate(provider.updatedAt) : t('No token is configured.') + ' ' + t('Create one at {site}.').replace('{site}', providerTokens[provider.provider].site) }}@if (provider.hint; as hint) { <code class="token-hint" [title]="t('Only the start and the last four characters are shown.')">{{ hint }}</code>}</p>
+      @if (ai.policy(); as chosen) {
+        <fieldset class="provider-policy">
+          <legend>{{ providerText('Who {provider} may pass your requests on to', provider.name) }}</legend>
+          @for (item of dataPolicies; track item.policy) {
+            <label class="provider-choice" [class.active]="chosen === item.policy">
+              <input type="radio" [name]="connecting ? 'panel-policy' : 'settings-policy'" [value]="item.policy" [checked]="chosen === item.policy" [disabled]="!!ai.busy()" (change)="ai.protect(item.policy)" />
+              <span><strong>{{ t(item.title) }}</strong><small>{{ t(item.text) }}</small></span>
+            </label>
+          }
+        </fieldset>
+      }
+      <div class="dialog-actions token-actions">
+        <button type="submit" class="primary" [disabled]="!ai.canSave()">{{ t(ai.busy() === 'saving' ? 'Saving…' : connecting ? 'Save and use' : 'Save') }}</button>
+        @if (!connecting) {
+          <button type="button" [disabled]="!!ai.busy() || !provider.configured" [attr.aria-busy]="ai.busy() === 'testing'" (click)="ai.test()">@if (ai.busy() === 'testing') {<span class="busy-spinner" aria-hidden="true"></span>}{{ t(ai.busy() === 'testing' ? 'Testing…' : 'Test the connection') }}</button>
+          <button type="button" [disabled]="!!ai.busy() || !provider.configured || ai.active() === provider.provider" (click)="ai.use(provider.provider)">{{ t('Use this provider') }}</button>
+          <button type="button" class="destructive" [disabled]="!!ai.busy() || !provider.configured" (click)="removeToken()"><img class="destructive-icon" src="/assets/icons/delete-danger.svg" alt="" />{{ t('Remove') }}</button>
+        }
+      </div>
+    </form>
+  }
+  @if (ai.message(); as message) {<p class="token-result" [class.ok]="message.outcome === 'ok'" [class.error]="message.outcome === 'error'" [class.pending]="message.outcome === 'pending'" role="status" aria-live="polite">{{ providerText(message.text, message.provider) }}</p>}
+</ng-template>

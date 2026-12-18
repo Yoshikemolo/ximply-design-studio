@@ -35,7 +35,7 @@ class TokenApiTests(unittest.TestCase):
             return {'ok': value == SECRET, 'detail': 'OpenAI accepted the token' if value == SECRET else 'OpenAI refused the token'}
         self.client = TestClient(create_app(FileDocumentRepository(self.data / 'p'), 'x' * 40, identity=CONFIG,
                                             verifier=TokenVerifier(CONFIG, keys=lambda: jwks()), admin=FakeKeycloak(),
-                                            clock=lambda: NOW, lift_bans_every=None, token_checker=checker))
+                                            clock=lambda: NOW, lift_bans_every=None, token_checkers={'openai': checker}))
 
     def call(self, method, path, bearer, body=None):
         return self.client.request(method, path, headers={'Authorization': 'Bearer ' + bearer}, json=body)
@@ -104,7 +104,7 @@ class OpenAiCheckTests(unittest.TestCase):
     def test_answers_are_explained(self):
         response = mock.MagicMock()
         response.__enter__.return_value.status = 200
-        with mock.patch('urllib.request.urlopen', return_value=response) as opened:
+        with mock.patch('src.external_tokens.open_url', return_value=response) as opened:
             self.assertEqual({'ok': True, 'detail': 'OpenAI accepted the token; its project will use image-model and text-model'},
                              check_openai(SECRET, {'image': ('image-model',), 'text': ('text-model',)}))
         urls = [call.args[0].full_url for call in opened.call_args_list]
@@ -112,20 +112,20 @@ class OpenAiCheckTests(unittest.TestCase):
         self.assertEqual('Bearer ' + SECRET, opened.call_args_list[0].args[0].headers['Authorization'])
         for code, detail in [(401, 'OpenAI refused the token'), (403, 'The token has no access to the API'),
                              (429, 'OpenAI limits the rate or quota of this token'), (500, 'OpenAI answered 500')]:
-            with mock.patch('urllib.request.urlopen', side_effect=urllib.error.HTTPError('u', code, 'x', {}, None)):
+            with mock.patch('src.external_tokens.open_url', side_effect=urllib.error.HTTPError('u', code, 'x', {}, None)):
                 self.assertEqual({'ok': False, 'detail': detail}, check_openai(SECRET, {'image': ('m',)}))
-        with mock.patch('urllib.request.urlopen', side_effect=urllib.error.URLError('down')):
+        with mock.patch('src.external_tokens.open_url', side_effect=urllib.error.URLError('down')):
             self.assertEqual({'ok': False, 'detail': 'OpenAI is unreachable from the server'}, check_openai(SECRET, {'image': ('m',)}))
 
     def test_a_model_the_project_cannot_use_is_named(self):
         response = mock.MagicMock()
         response.__enter__.return_value.status = 200
         refused = urllib.error.HTTPError('u', 404, 'x', {}, None)
-        with mock.patch('urllib.request.urlopen', side_effect=[response, response, refused, refused]):
+        with mock.patch('src.external_tokens.open_url', side_effect=[response, response, refused, refused]):
             answer = check_openai(SECRET, {'image': ('image-model',), 'text': ('sol', 'luna')})
         self.assertEqual({'ok': False, 'detail': 'OpenAI accepted the token, but its project can use no model of: text (sol, luna). '
                           'Allow one in the limits of the OpenAI project, or verify the organization'}, answer)
-        with mock.patch('urllib.request.urlopen', side_effect=[response, response, refused, response]):
+        with mock.patch('src.external_tokens.open_url', side_effect=[response, response, refused, response]):
             answer = check_openai(SECRET, {'image': ('image-model',), 'text': ('sol', 'luna')})
         self.assertEqual({'ok': True, 'detail': 'OpenAI accepted the token; its project will use image-model and luna'}, answer)
 

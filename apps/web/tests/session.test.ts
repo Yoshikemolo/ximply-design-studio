@@ -216,7 +216,7 @@ describe('administration calls (SC-0137, SC-0138)', () => {
     const { session, world } = await admin({
       '/api/admin/users': () => json({ total: 1, users: [user] }), '/api/admin/roles': () => json({ roles: [] }),
       '/api/admin/licences': () => json({ licences: [] }), '/api/admin/documents': () => json({ documents: [] }),
-      '/api/me/tokens': () => json({ provider: 'openai', configured: true, updatedAt: null }),
+      '/api/me/tokens': () => json({ provider: 'openai', configured: true, updatedAt: null }), '/api/me/providers': () => json({ active: null, providers: [] }),
     });
     expect(session.isAdmin()).toBe(true);
     expect(await session.adminUsers()).toEqual([user]);
@@ -237,10 +237,11 @@ describe('administration calls (SC-0137, SC-0138)', () => {
     await session.revokeLicence('u 1');
     await session.deleteUser('u 1');
     await session.deleteDocument('d1');
-    await session.tokenStatus();
-    await session.saveToken('sk-abc');
-    await session.testToken();
-    await session.removeToken();
+    await session.providers();
+    await session.chooseProvider('anthropic');
+    await session.saveToken('sk-abc', 'openai');
+    await session.testToken('openai');
+    await session.removeToken('openai');
     const sent = world.calls.filter((call) => /\/api\/(admin|me)/.test(call.url)).map((call) => [call.init?.method ?? 'GET', call.url, call.init?.body ?? null]);
     expect(sent).toEqual([
       ['GET', '/api/admin/users', null], ['GET', '/api/admin/roles', null], ['GET', '/api/admin/licences', null], ['GET', '/api/admin/documents', null],
@@ -258,7 +259,7 @@ describe('administration calls (SC-0137, SC-0138)', () => {
       ['DELETE', '/api/admin/users/u%201/licence', null],
       ['DELETE', '/api/admin/users/u%201', null],
       ['DELETE', '/api/admin/documents/d1', null],
-      ['GET', '/api/me/tokens/openai', null], ['PUT', '/api/me/tokens/openai', '{"token":"sk-abc"}'],
+      ['GET', '/api/me/providers', null], ['PUT', '/api/me/providers/active', '{"provider":"anthropic"}'], ['PUT', '/api/me/tokens/openai', '{"token":"sk-abc"}'],
       ['POST', '/api/me/tokens/openai/test', null], ['DELETE', '/api/me/tokens/openai', null],
     ]);
     expect(world.calls.filter((call) => /\/api\/(admin|me)/.test(call.url)).every((call) => (call.init!.headers as Record<string, string>).Authorization === 'Bearer a')).toBe(true);
@@ -497,7 +498,7 @@ describe('expired access tokens', () => {
     world.store.set('xds-session-tokens', JSON.stringify({ access: 'stale', refresh: 'r', idToken: 'i', expiresAt: 2_000_000 }));
     const session = service(world.env);
     await session.start();
-    expect(await session.testToken()).toEqual({ provider: 'openai', ok: true, detail: 'OpenAI accepted the token' });
+    expect(await session.testToken('openai')).toEqual({ provider: 'openai', ok: true, detail: 'OpenAI accepted the token' });
     expect(calls).toBe(2);
   });
 
@@ -506,30 +507,13 @@ describe('expired access tokens', () => {
       '/api/identity': configured,
       [ISSUER + '/protocol/openid-connect/token']: () => tokens(),
       '/api/session': () => json(SESSION),
-      '/api/me/tokens/openai': () => json({ detail: 'The sign-in has expired' }, 401),
+      '/api/me/tokens/openai/test': () => json({ detail: 'The sign-in has expired' }, 401),
     });
     world.store.set('xds-session-tokens', JSON.stringify({ access: 'stale', refresh: 'r', idToken: 'i', expiresAt: 2_000_000 }));
     const session = service(world.env);
     await session.start();
-    await expect(session.tokenStatus()).rejects.toThrow('The sign-in has expired');
-    expect(world.calls.filter((call) => call.url === '/api/me/tokens/openai')).toHaveLength(2);
-  });
-});
-
-describe('token form feedback', () => {
-  it('says what it is doing while testing and how the test ended', async () => {
-    const { AppComponent } = await import('../src/app/app.component');
-    const { signal } = await import('@angular/core');
-    let resolve!: (value: { ok: boolean; detail: string }) => void;
-    const form = Object.assign(Object.create(AppComponent.prototype), {
-      tokenState: signal({ provider: 'openai', configured: true, updatedAt: null }), tokenMessage: signal(''), tokenBusy: signal(''), tokenOutcome: signal(''),
-      session: { testToken: () => new Promise((done) => { resolve = done; }) },
-    });
-    const running = form.testToken();
-    expect([form.tokenBusy(), form.tokenMessage(), form.tokenOutcome()]).toEqual(['testing', 'Contacting OpenAI with your token…', '']);
-    resolve({ ok: false, detail: 'OpenAI refused the token' });
-    await running;
-    expect([form.tokenBusy(), form.tokenMessage(), form.tokenOutcome()]).toEqual(['', 'OpenAI refused the token', 'error']);
+    await expect(session.testToken('openai')).rejects.toThrow('The sign-in has expired');
+    expect(world.calls.filter((call) => call.url === '/api/me/tokens/openai/test')).toHaveLength(2);
   });
 });
 

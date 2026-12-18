@@ -88,7 +88,8 @@ keyboard shortcuts, cleanup and development commands.
   documents, with bulk actions and typed filters. The online preview has no Keycloak and runs
   in demo mode.
 - Convert to pixel image, the advanced tools block, the Properties, AI Tools and History tabs
-  and each user's own OpenAI API token in Settings > External tokens.
+  and each user's own OpenAI, Claude or OpenRouter API token, set in AI Tools or in
+  Settings > External tokens.
 - The AI Tools panel: the selection or the whole document as the context, quick actions
   (change or reinterpret the style, rescale, improve quality, remove watermarks, clean the
   background, remove an object, convert to paths and groups), a prompt, creativity, saved and

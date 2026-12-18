@@ -5,7 +5,9 @@ import { readFileSync } from 'node:fs';
 import { createCanvas } from '@napi-rs/canvas';
 import { EditorService } from '../src/app/editor.service';
 import { AgentToolsService, describe as describeRequest } from '../src/app/agent-tools.service';
+import { AgentProvidersService } from '../src/app/agent-providers.service';
 import type { SessionService } from '../src/app/session.service';
+import type { ProviderId } from '../../../packages/domain/src/agent-providers';
 import { newLayer, type Layer } from '../../../packages/domain/src/document';
 import type { AgentRequest, AgentResult, SavedPrompt } from '../../../packages/domain/src/agent-prompts';
 
@@ -48,13 +50,19 @@ class FakeSession {
   }
 }
 
-function setup(layers: Layer[], selected: string[]) {
+/** The providers as the API describes them, with a token for those named. */
+const described = (...configured: ProviderId[]) => ([['openai', 'OpenAI', 'OpenAI', ''], ['anthropic', 'Claude', 'Anthropic', 'Claude only draws'], ['openrouter', 'OpenRouter', 'OpenRouter', '']] as const)
+  .map(([provider, name, company, noBitmap]) => ({ provider, name, company, noBitmap, configured: configured.includes(provider), updatedAt: null }));
+
+function setup(layers: Layer[], selected: string[], active: ProviderId | null = 'openai', configured: ProviderId[] = active ? [active] : []) {
   const editor = new EditorService();
   editor.document.update((d) => ({ ...d, layers }));
   editor.selectedIds.set(selected); editor.selectedId.set(selected[0] ?? null);
   const session = new FakeSession();
-  const tools = new AgentToolsService(editor, session as unknown as SessionService);
-  return { editor, session, tools };
+  const providers = new AgentProvidersService(session as unknown as SessionService);
+  providers.providers.set(described(...configured)); providers.active.set(active);
+  const tools = new AgentToolsService(editor, session as unknown as SessionService, providers);
+  return { editor, session, tools, providers };
 }
 
 describe('sending the context (FEAT-0029, SC-0150, SC-0151)', () => {
@@ -132,10 +140,10 @@ describe('inserting the result (FEAT-0029, SC-0153)', () => {
 
   it('reports a refusal of the API and inserts nothing', async () => {
     const { editor, session, tools } = setup([rect('a', 0, 0, 10, 10)], ['a']);
-    session.answer = async () => { throw new Error('Save your OpenAI API token in Settings > External tokens first'); };
+    session.answer = async () => { throw new Error('OpenAI refused the token'); };
     tools.action.set('enhance');
     expect(await tools.generate()).toBe(false);
-    expect(tools.outcome()).toEqual({ ok: false, text: 'Save your OpenAI API token in Settings > External tokens first' });
+    expect(tools.outcome()).toEqual({ ok: false, text: 'OpenAI refused the token' });
     expect(editor.document().layers).toHaveLength(1);
     expect(tools.phase()).toBe('idle');
   });
@@ -163,6 +171,56 @@ describe('inserting the result (FEAT-0029, SC-0153)', () => {
     await tools.repeat();
     expect(session.requests[1]).toEqual(session.requests[0]);
     expect(editor.document().layers).toHaveLength(3);
+  });
+});
+
+describe('the provider that receives the request (FEAT-0029, SC-0159)', () => {
+  it('names the receiver in the request and in what the panel says it sent', async () => {
+    const { session, tools } = setup([rect('a', 0, 0, 10, 10)], ['a'], 'openrouter');
+    tools.action.set('enhance');
+    expect(await tools.generate()).toBe(true);
+    expect(session.requests[0].provider).toBe('openrouter');
+    expect(tools.sent()[0]).toEqual({ id: 'provider', label: 'Sent to', detail: 'OpenRouter' });
+  });
+
+  it('sends nothing while no provider is connected or chosen', async () => {
+    for (const [configured, reason] of [[[], 'Connect an AI provider to generate.'], [['openai', 'anthropic'], 'Choose the AI provider that receives the request.']] as const) {
+      const { session, tools } = setup([rect('a', 0, 0, 10, 10)], ['a'], null, [...configured]);
+      tools.action.set('enhance');
+      expect(tools.problem()).toBe(reason);
+      expect(await tools.generate()).toBe(false);
+      expect(session.requests).toEqual([]);
+    }
+  });
+
+  it('asks a provider without bitmaps for a vector, and goes back to the choice with another', () => {
+    const { tools, providers } = setup([rect('a', 0, 0, 10, 10)], ['a'], 'anthropic', ['anthropic', 'openai']);
+    tools.action.set('enhance');
+    expect([tools.output(), tools.result()]).toEqual(['bitmap', 'vector']);
+    providers.active.set('openai');
+    expect(tools.result()).toBe('bitmap');
+  });
+
+  it('sends the data option shown, and does not repeat a request under another one', async () => {
+    const { session, tools, providers } = setup([rect('a', 0, 0, 10, 10)], ['a'], 'openrouter');
+    const option = (dataPolicy: 'private' | 'account') => providers.providers.update((list) => list.map((item) => item.provider === 'openrouter' ? { ...item, dataPolicy } : item));
+    option('private');
+    tools.action.set('enhance');
+    await tools.generate();
+    expect(session.requests[0]).toMatchObject({ provider: 'openrouter', dataPolicy: 'private' });
+    expect(tools.canRepeat()).toBe(true);
+    option('account');
+    expect(tools.canRepeat()).toBe(false);
+  });
+
+  it('does not repeat a request towards a provider that is no longer the one shown', async () => {
+    const { session, tools, providers } = setup([rect('a', 0, 0, 10, 10)], ['a'], 'openai', ['openai', 'openrouter']);
+    tools.action.set('enhance');
+    await tools.generate();
+    providers.active.set('openrouter');
+    expect(tools.canRepeat()).toBe(false);
+    expect(await tools.repeat()).toBe(false);
+    expect(session.requests).toHaveLength(1);
   });
 });
 

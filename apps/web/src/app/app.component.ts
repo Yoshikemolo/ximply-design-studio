@@ -7,13 +7,15 @@ import { ArraySettings, DEFAULT_ARRAY, validArraySettings } from "../../../../pa
 import { defaultMarginGuides, MarginGuides, PAGE_FORMATS, PAGE_RESOLUTIONS, PageCategory, PageOrientation, pageSize, pageSizeFits, RegistrationMarks, REGISTRATION_MARKS, registrationFits } from "../../../../packages/domain/src/page-setup";
 import { BlendEasing } from "../../../../packages/domain/src/object-blend";
 import { FONT_FAMILIES, defaultTypography, defaultTextLayout, TextTypography, TextLayoutOptions } from "../../../../packages/domain/src/text-layout";
-import { AdminDocument, AdminLicence, AdminRole, AdminUser, Licence, Permission, SessionService, TIERS, Tier, TokenStatus } from "./session.service";
+import { AdminDocument, AdminLicence, AdminRole, AdminUser, Licence, Permission, SessionService, TIERS, Tier } from "./session.service";
 import { RASTER_RESOLUTIONS, RasterAntialias, RasterOptions } from "../../../../packages/domain/src/rasterize";
 import { measurementUnits, isUnit, snapPoint, fromPixels, toPixels, formatMeasurement, rulerTicks as makeRulerTicks, SnapConfig } from "../../../../packages/domain/src/measurements";
 import { PreferencesService } from "./preferences.service";
 import { AgentToolsService } from "./agent-tools.service";
+import { AgentProvidersService } from "./agent-providers.service";
+import { DATA_POLICIES, PROVIDER_TOKENS, ProviderId, providerTitle, receiverText } from "../../../../packages/domain/src/agent-providers";
 import { ChangeControlService, HistoryRow } from "./change-control.service";
-import { AgentAction, LibraryPrompt } from "../../../../packages/domain/src/agent-prompts";
+import { AGENT_OFFER, AgentAction, LibraryPrompt } from "../../../../packages/domain/src/agent-prompts";
 import { DEFAULT_SIMPLIFY, FreehandToolOptions, PAINTBRUSH_DEFAULTS, PENCIL_DEFAULTS, SMOOTH_DEFAULTS, SimplifyOptions, validFreehandTool } from "../../../../packages/domain/src/path-fit";
 import { BrushStroke, DEFAULT_BRUSH_STROKE } from "../../../../packages/domain/src/brush-stroke";
 import {
@@ -41,6 +43,7 @@ import {
   effect,
   signal,
   computed,
+  untracked,
 } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { NgTemplateOutlet } from "@angular/common";
@@ -131,8 +134,12 @@ const LEAF_TYPE_LABELS: Record<string, string> = { swing: "Hinged", sliding: "Sl
   templateUrl: "./app.component.html",
 })
 export class AppComponent implements AfterViewInit, OnDestroy {
+  private settingsNavShown?: HTMLElement;
   @ViewChild("settingsNav") set settingsNavHost(element: ElementRef<HTMLElement> | undefined) {
-    if (element && this.settings())
+    // Angular sets this again whenever the form around it changes; only opening takes the focus.
+    const opened = element?.nativeElement !== this.settingsNavShown;
+    this.settingsNavShown = element?.nativeElement;
+    if (element && opened && this.settings())
       element.nativeElement.querySelector<HTMLElement>("#settings-tab-" + this.settingsCategory())?.focus();
   }
   @ViewChild("canvas") canvas?: ElementRef<HTMLCanvasElement>;
@@ -422,6 +429,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     readonly preferences: PreferencesService,
     readonly session: SessionService,
     readonly agent: AgentToolsService,
+    readonly ai: AgentProvidersService,
     readonly vcs: ChangeControlService,
   ) {
     effect(() => {
@@ -439,6 +447,11 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     effect(() => {
       // The prompt library loads the first time the AI Tools tab is shown to a licensed user.
       if (this.inspectorTab() === "ai" && session.capability("ai-tools").allowed) void agent.loadPrompts();
+    });
+    effect(() => {
+      // The providers are read with the panel, and forgotten when the user or the licence goes.
+      const allowed = session.capability("ai-tools").allowed, shown = this.inspectorTab() === "ai";
+      untracked(() => { if (!allowed) ai.reset(); else if (shown) void ai.load(); });
     });
     effect(() => {
       const config: SnapConfig = {
@@ -1408,54 +1421,23 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void this.agent.generate(); }
   }
 
-  /** Settings > External tokens: the user's own provider token, of which the browser only sees the state. */
-  readonly tokenState = signal<TokenStatus | null>(null);
-  readonly tokenMessage = signal("");
-  /** What the token form is doing, so it can say so while the server works. */
-  readonly tokenBusy = signal<"" | "saving" | "testing" | "removing">("");
-  readonly tokenOutcome = signal<"" | "ok" | "error">("");
-  tokenDraft = "";
-  async loadTokenState() {
-    this.tokenMessage.set("");
-    try { this.tokenState.set(await this.session.tokenStatus()); } catch (error) { this.tokenMessage.set(error instanceof Error ? error.message : String(error)); }
-  }
-  /** Runs one token action, saying what happens while it runs and how it ended. */
-  private async tokenAction(busy: "saving" | "testing" | "removing", work: () => Promise<{ ok: boolean; message: string }>) {
-    this.tokenBusy.set(busy);
-    this.tokenOutcome.set("");
-    this.tokenMessage.set(busy === "testing" ? "Contacting OpenAI with your token…" : busy === "saving" ? "Saving the token…" : "Removing the token…");
-    try {
-      const result = await work();
-      this.tokenOutcome.set(result.ok ? "ok" : "error");
-      this.tokenMessage.set(result.message);
-    } catch (error) {
-      this.tokenOutcome.set("error");
-      this.tokenMessage.set(error instanceof Error ? error.message : String(error));
-    } finally {
-      this.tokenBusy.set("");
-    }
-  }
-  saveToken() {
-    const value = this.tokenDraft.trim();
-    this.tokenDraft = "";
-    return this.tokenAction("saving", async () => {
-      this.tokenState.set(await this.session.saveToken(value));
-      return { ok: true, message: "The token was saved." };
-    });
-  }
-  testToken() {
-    return this.tokenAction("testing", async () => {
-      const result = await this.session.testToken();
-      return { ok: result.ok, message: result.detail };
-    });
-  }
+  /** The token form, shown in Settings > External tokens and in the panel while no provider is connected. */
+  readonly providerTokens = PROVIDER_TOKENS;
+  readonly providerTitle = providerTitle;
+  readonly receiverText = receiverText;
+  readonly dataPolicies = DATA_POLICIES;
+  /** What AI Tools does, told to whoever cannot use it yet. */
+  readonly agentOffer = AGENT_OFFER;
+  providerText(text: string, name: string | undefined) { return this.t(text).replaceAll("{provider}", name ?? ""); }
+  providerId(event: Event): ProviderId { return (event.target as HTMLSelectElement).value as ProviderId; }
   removeToken() {
-    this.askConfirmation("Remove the token", this.t("The agent tools stop using your OpenAI API token until you enter one again."), "Remove",
-      () => this.tokenAction("removing", async () => {
-        await this.session.removeToken();
-        this.tokenState.set({ provider: "openai", configured: false, updatedAt: null });
-        return { ok: true, message: "The token was removed." };
-      }));
+    const name = this.ai.edited()?.name;
+    this.askConfirmation("Remove the token", this.providerText("The agent tools stop using your {provider} API token until you enter one again.", name), "Remove", () => this.ai.remove());
+  }
+  /** Opens Settings on the tokens, from the AI Tools panel. */
+  manageProviders() {
+    this.openSettings();
+    this.selectSettingsCategory("tokens");
   }
   /** Convert to pixel image and its values, as Object > Rasterize offers them in Illustrator. */
   readonly rasterizeDialog = signal(false);
@@ -3045,7 +3027,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   selectSettingsCategory(id: "cursor" | "selection" | "anchors" | "measurement" | "appearance" | "shortcuts" | "tokens") {
     this.recording.set(null);
     this.settingsCategory.set(id);
-    if (id === "tokens") void this.loadTokenState();
+    if (id === "tokens") { this.ai.edit(this.ai.active() ?? this.ai.editing()); void this.ai.load(); }
     const panel = document.getElementById("settings-panel");
     if (panel) panel.scrollTop = 0;
   }

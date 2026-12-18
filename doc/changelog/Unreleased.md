@@ -16,7 +16,7 @@ capability_status: "local-preview"
 
 # Unreleased — Pending changes
 
-Changes after 0.13.8 are recorded here until the next release.
+Changes after 0.14.0 are recorded here until the next release.
 
 ## Breaking changes
 
@@ -24,13 +24,11 @@ None.
 
 ## New features
 
-- The header offers Create account beside Sign in and, signed in, Manage my account and Change password in the user's menu. Keycloak shows those pages; the editor never sees a password.
-- A button in the header shows the editor in full screen and leaves it, as F11 does. It follows Escape, and is hidden where the browser has no full screen.
+None.
 
 ## Improvements
 
-- The user's menu closes when the press lands outside it, like the other menus.
-- The icon of the Sign in button has the accent colour, like its text.
+None.
 
 ## Fixes
 

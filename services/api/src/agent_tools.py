@@ -1,8 +1,8 @@
 """Agent tools: requests to an external model with the context the user chose (FEAT-0029, ADR-0037).
 
 The browser sends a prompt, a quick action, the scope and the attachments it shows (the selected
-objects as data and as a PNG, and the whole document as a PNG). The service calls OpenAI with the
-token of the user who asks, validates what comes back and returns one new object for the editor
+objects as data and as a PNG, and the whole document as a PNG). The service calls the provider the
+request names, OpenAI, Claude or OpenRouter, with the token of the user who asks, validates what comes back and returns one new object for the editor
 to insert: a PNG picture, or an SVG drawing the editor imports as editable paths and groups.
 Model output is untrusted data (SEC-0012); prompts and pixels are never logged or audited.
 """
@@ -13,14 +13,10 @@ import hashlib
 import json
 import logging
 import os
-import re
 import threading
-import uuid
-import urllib.error
-import urllib.request
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any, Callable, Literal, Protocol
+from typing import Annotated, Any, Callable, Literal, Mapping
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.concurrency import run_in_threadpool
@@ -29,23 +25,15 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .external_tokens import TokenVault
 from .identity import AuditLog, IdentityError, require_permission
+# The adapters live in providers; the names below stay importable from here.
+from .providers import (PROVIDERS, DataPolicy, OpenAiProvider, Provider, ProviderId, model_pool, provider_refusal, required_models,  # noqa: F401
+                        svg_from)
 
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
-MAX_SVG_CHARS = 2_000_000
-# OpenAI's recommended image model for editing, current in September 2026.
 LOG = logging.getLogger('xds.agent_tools')
-DEFAULT_IMAGE_MODEL = 'gpt-image-2.5-flare'
-# The balanced model with image input that draws editable vectors.
-DEFAULT_TEXT_MODEL = 'gpt-6-sol'
-# The pools tried in order when a project cannot use a model (owner request of 2026-09-24): the
-# current models first, then earlier ones that most projects can use.
-IMAGE_MODELS = ('gpt-image-2.5-flare', 'gpt-image-2.5-sunburst', 'gpt-image-2', 'gpt-image-1.5', 'gpt-image-1')
-TEXT_MODELS = ('gpt-6-sol', 'gpt-6-luna', 'gpt-6-astra', 'gpt-4.1')
-UNAVAILABLE = ('does not have access to model', 'must be verified', 'does not exist or you do not have access', 'model_not_found')
 PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 # Seconds of silence after which a streamed request sends a heartbeat line.
 HEARTBEAT_SECONDS = 15.0
-OPENAI = 'https://api.openai.com/v1'
 
 Action = Literal['free', 'style', 'reinterpret', 'upscale', 'enhance', 'remove-watermark', 'remove-background', 'remove-object', 'vectorize']
 ACTIONS: dict[str, str] = {
@@ -63,6 +51,10 @@ ACTIONS: dict[str, str] = {
 
 class GenerationRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    # The provider the panel showed as the receiver; without it, the one the user has active.
+    provider: ProviderId | None = None
+    # The data option the panel showed beside it, for the provider that has one.
+    dataPolicy: DataPolicy | None = None
     prompt: Annotated[str, Field(max_length=4000)] = ''
     action: Action = 'free'
     scope: Literal['selection', 'document'] = 'selection'
@@ -168,165 +160,14 @@ def vector_instruction(request: GenerationRequest, has_selection: bool) -> str:
     return '\n\n'.join(parts)
 
 
-def model_pool(setting: str, pool: tuple[str, ...]) -> tuple[str, ...]:
-    """The models to try, in order: a comma-separated setting when given, otherwise the pool."""
-    chosen = tuple(model.strip() for model in os.environ.get(setting, '').split(',') if model.strip())
-    return chosen or pool
-
-
-def required_models() -> dict[str, tuple[str, ...]]:
-    """The pools the agent tools call: image models for bitmaps and text models for vectors."""
-    return {'image': model_pool('XDS_OPENAI_IMAGE_MODEL', IMAGE_MODELS), 'text': model_pool('XDS_OPENAI_TEXT_MODEL', TEXT_MODELS)}
-
-
-def model_unavailable(reason: str) -> bool:
-    """Whether a refusal says the project cannot use the model, so that another model may work."""
-    return any(marker in reason for marker in UNAVAILABLE)
-
-
 def provider_name(provider: Any, vector: bool) -> str:
     """The models a request could go to, for the log."""
     pool = getattr(provider, 'text_models' if vector else 'image_models', None)
     return '|'.join(pool) if pool else type(provider).__name__
 
 
-def svg_from(text: str) -> str:
-    """The SVG a vision model answered with, refused when it carries scripts or is too large."""
-    match = re.search(r'<svg[\s\S]*?</svg>', text, re.IGNORECASE)
-    if not match:
-        raise IdentityError(502, 'The model did not answer with an SVG drawing')
-    svg = match.group(0)
-    if len(svg) > MAX_SVG_CHARS:
-        raise IdentityError(502, 'The drawing the model answered with is too large')
-    if re.search(r'<script|<foreignObject|\son[a-z]+\s*=|javascript:', svg, re.IGNORECASE):
-        raise IdentityError(502, 'The drawing the model answered with carries active content and was refused')
-    return svg
-
-
-class Provider(Protocol):
-    def edit_image(self, token: str, images: list[bytes], prompt: str, transparent: bool, on_model: Callable[[str], None] | None = None) -> bytes: ...
-    def vectorize(self, token: str, image: bytes, prompt: str, temperature: float, on_model: Callable[[str], None] | None = None) -> str: ...
-
-
-def provider_refusal(error: urllib.error.HTTPError) -> IdentityError:
-    try:
-        detail = json.loads(error.read() or b'{}').get('error', {})
-        message = str(detail.get('message', ''))[:200]
-        code = str(detail.get('code') or detail.get('type') or '')
-    except (ValueError, AttributeError, OSError):
-        message, code = '', ''
-    if error.code == 401:
-        return IdentityError(502, 'OpenAI refused the token')
-    if error.code == 429:
-        # OpenAI answers 429 both for an account without API credit and for too many requests;
-        # the size of the prompt has nothing to do with either.
-        if code == 'insufficient_quota':
-            return IdentityError(502, 'The OpenAI account of this token has no API credit left; add credit or raise its limit in the OpenAI billing settings')
-        if code == 'rate_limit_exceeded':
-            return IdentityError(502, 'OpenAI limits how many requests this token can make per minute; wait a moment and try again')
-        return IdentityError(502, 'OpenAI limits the rate or quota of this token' + (': ' + message if message else ''))
-    if error.code in (400, 403, 404) and message:
-        if 'does not have access to model' in message or 'must be verified' in message:
-            return IdentityError(502, 'OpenAI refused the request: ' + message + '. Allow the model in the limits of the OpenAI project,'
-                                 ' or verify the organization in its general settings')
-        return IdentityError(502, 'OpenAI refused the request: ' + message)
-    return IdentityError(502, f'OpenAI answered {error.code}')
-
-
-class OpenAiProvider:
-    """OpenAI over HTTPS: the image edit endpoint for pictures, the Responses API for drawings."""
-
-    def __init__(self, image_model: str | None = None, text_model: str | None = None, timeout: float = 180):
-        pools = required_models()
-        self.image_models = tuple(model.strip() for model in image_model.split(',')) if image_model else pools['image']
-        self.text_models = tuple(model.strip() for model in text_model.split(',')) if text_model else pools['text']
-        self.timeout = timeout
-        # The model that last worked for each token, by digest, tried first next time.
-        self.working: dict[tuple[str, str], str] = {}
-        self.last_model = ''
-
-    @property
-    def image_model(self) -> str:
-        return self.image_models[0]
-
-    @property
-    def text_model(self) -> str:
-        return self.text_models[0]
-
-    def _pooled(self, kind: str, token: str, models: tuple[str, ...], call: Callable[[str], Any], on_model: Callable[[str], None] | None = None) -> Any:
-        """Calls each model of the pool in turn while the project cannot use it, until one answers."""
-        key = (kind, hashlib.sha256(token.encode()).hexdigest()[:16])
-        known = self.working.get(key)
-        order = ([known] if known in models else []) + [model for model in models if model != known]
-        refused = []
-        for model in order:
-            if on_model:
-                on_model(model)
-            try:
-                result = call(model)
-            except IdentityError as error:
-                if not model_unavailable(error.reason):
-                    raise
-                refused.append(model)
-                LOG.warning('Model %s is not available to the project of a token; trying the next one', model)
-                continue
-            self.working[key] = model
-            self.last_model = model
-            return result
-        raise IdentityError(502, 'The OpenAI project of this token cannot use any of these models: ' + ', '.join(refused)
-                            + '. Allow one of them in the limits of the OpenAI project, or verify the organization')
-
-    def _send(self, request: urllib.request.Request) -> dict:
-        try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as answer:  # noqa: S310 - fixed provider URL
-                return json.loads(answer.read())
-        except urllib.error.HTTPError as error:
-            raise provider_refusal(error) from None
-        except (urllib.error.URLError, TimeoutError, OSError):
-            raise IdentityError(504, 'OpenAI did not answer in time or is unreachable') from None
-
-    def edit_image(self, token: str, images: list[bytes], prompt: str, transparent: bool, on_model: Callable[[str], None] | None = None) -> bytes:
-        return self._pooled('image', token, self.image_models, lambda model: self._edit_image(model, token, images, prompt, transparent), on_model)
-
-    def _edit_image(self, model: str, token: str, images: list[bytes], prompt: str, transparent: bool) -> bytes:
-        boundary = 'xds' + uuid.uuid4().hex
-        fields = [('model', model), ('prompt', prompt), ('size', 'auto'), ('output_format', 'png'),
-                  ('background', 'transparent' if transparent else 'auto')]
-        body = b''
-        for name, value in fields:
-            body += f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
-        for index, image in enumerate(images):
-            body += (f'--{boundary}\r\nContent-Disposition: form-data; name="image[]"; filename="image-{index + 1}.png"\r\n'
-                     'Content-Type: image/png\r\n\r\n').encode() + image + b'\r\n'
-        body += f'--{boundary}--\r\n'.encode()
-        answer = self._send(urllib.request.Request(OPENAI + '/images/edits', data=body, method='POST', headers={
-            'Authorization': 'Bearer ' + token, 'Content-Type': 'multipart/form-data; boundary=' + boundary}))
-        try:
-            return base64.b64decode(answer['data'][0]['b64_json'])
-        except (KeyError, IndexError, TypeError, binascii.Error):
-            raise IdentityError(502, 'OpenAI answered without an image') from None
-
-    def vectorize(self, token: str, image: bytes, prompt: str, temperature: float, on_model: Callable[[str], None] | None = None) -> str:
-        return self._pooled('text', token, self.text_models, lambda model: self._vectorize(model, token, image, prompt, temperature), on_model)
-
-    def _vectorize(self, model: str, token: str, image: bytes, prompt: str, temperature: float) -> str:
-        content = [{'type': 'input_text', 'text': prompt},
-                   {'type': 'input_image', 'image_url': 'data:image/png;base64,' + base64.b64encode(image).decode()}]
-
-        def ask(settings: dict) -> dict:
-            body = json.dumps({'model': model, **settings, 'input': [{'role': 'user', 'content': content}]}).encode()
-            return self._send(urllib.request.Request(OPENAI + '/responses', data=body, method='POST', headers={
-                'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'}))
-        try:
-            answer = ask({'temperature': temperature})
-        except IdentityError as refused:
-            # Reasoning models refuse a temperature; the instruction already carries the creativity.
-            if 'temperature' not in refused.reason:
-                raise
-            answer = ask({})
-        text = answer.get('output_text') or ''.join(part.get('text', '') for item in answer.get('output', []) if isinstance(item, dict)
-                                                    for part in item.get('content', []) if isinstance(part, dict))
-        return svg_from(text)
+class RequestCancelled(Exception):
+    """The person cancelled while the models of a pool were still being tried."""
 
 
 class PromptStore:
@@ -355,7 +196,7 @@ class PromptStore:
 
 
 def agent_router(session: Callable, vault: TokenVault, prompts: PromptStore, audit: AuditLog, clock: Callable[[], datetime],
-                 provider: Provider) -> APIRouter:
+                 providers: Mapping[str, Provider]) -> APIRouter:
     router = APIRouter(tags=['agent tools'])
     running = threading.BoundedSemaphore(4)
 
@@ -375,20 +216,35 @@ def agent_router(session: Callable, vault: TokenVault, prompts: PromptStore, aud
             raise IdentityError(422, 'The document image is missing')
         if body.action in ('free', 'style', 'reinterpret', 'remove-object') and not body.prompt.strip():
             raise IdentityError(422, 'Write what the model should do')
-        token = await run_in_threadpool(vault.get, current['subject'], 'openai')
+        chosen = await run_in_threadpool(vault.active, current['subject'])
+        if not chosen:
+            raise IdentityError(409, 'Connect an AI provider first: OpenAI, Claude or OpenRouter')
+        info, provider = PROVIDERS[chosen], providers[chosen]
+        policy = await run_in_threadpool(vault.policy, current['subject'], chosen)
+        # Only the provider in use receives requests, and only as the panel said it would.
+        if (body.provider or chosen) != chosen or (body.dataPolicy or policy) != policy:
+            raise IdentityError(409, 'The provider in use or its data option changed; check it in AI Tools and try again. Nothing was sent')
+        if policy:
+            provider = provider.under(policy)
+        vector = body.output == 'vector' or body.action == 'vectorize'
+        if not vector and info.no_bitmap:
+            raise IdentityError(422, info.no_bitmap)
+        token = await run_in_threadpool(vault.get, current['subject'], chosen)
         if not token:
-            raise IdentityError(409, 'Save your OpenAI API token in Settings > External tokens first')
+            raise IdentityError(409, f'Save your {info.name} API token first; nothing was sent')
         images = [selection, document] if body.scope == 'selection' else [document]
         images = [image for image in images if image is not None]
-        vector = body.output == 'vector' or body.action == 'vectorize'
         text = vector_instruction(body, selection is not None) if vector else instruction(body, selection is not None)
         if not running.acquire(blocking=False):
             raise IdentityError(429, 'Too many requests are running; wait for one to finish')
+        cancelled = threading.Event()
 
         def work(on_model: Callable[[str], None] | None = None) -> dict[str, Any]:
             used: list[str] = []
 
             def announce(model: str) -> None:
+                if cancelled.is_set():
+                    raise RequestCancelled
                 used.append(model)
                 if on_model:
                     on_model(model)
@@ -397,23 +253,27 @@ def agent_router(session: Callable, vault: TokenVault, prompts: PromptStore, aud
             else:
                 data = provider.edit_image(token, images, text, body.action == 'remove-background' or body.scope == 'selection', on_model=announce)
                 if not data.startswith(PNG_SIGNATURE) or len(data) > MAX_IMAGE_BYTES:
-                    raise IdentityError(502, 'OpenAI answered with an image that is not a PNG under 20 MB')
+                    raise IdentityError(502, f'{info.name} answered with an image that is not a PNG under 20 MB')
                 result = {'kind': 'image', 'png': 'data:image/png;base64,' + base64.b64encode(data).decode()}
+            result['provider'] = chosen
             if used:
                 result['model'] = used[-1]
             return result
+
+        def record(outcome: str) -> None:
+            # The audit keeps what was asked of whom, never the prompt or the pixels.
+            audit.record(current['subject'], current['subject'], 'agent-request',
+                         {'provider': chosen, **({'dataPolicy': policy} if policy else {}), 'action': body.action, 'scope': body.scope, 'output': 'vector' if vector else 'bitmap', 'images': len(images),
+                          'bytes': sum(len(image) for image in images), 'outcome': outcome}, clock())
 
         async def finish(outcome: str, refused: IdentityError | None = None) -> None:
             running.release()
             if refused is not None:
                 # The provider's own reason goes to the server log for diagnosis: never the prompt,
                 # the pictures or the token, which the reason does not carry.
-                LOG.warning('Agent request refused (%s, %s, %s): %s', body.action, 'vector' if vector else 'bitmap',
+                LOG.warning('Agent request refused (%s, %s, %s, %s): %s', chosen, body.action, 'vector' if vector else 'bitmap',
                             provider_name(provider, vector), refused.reason)
-            # The audit keeps what was asked of whom, never the prompt or the pixels.
-            await run_in_threadpool(audit.record, current['subject'], current['subject'], 'agent-request',
-                                    {'action': body.action, 'scope': body.scope, 'output': 'vector' if vector else 'bitmap', 'images': len(images),
-                                     'bytes': sum(len(image) for image in images), 'outcome': outcome}, clock())
+            await run_in_threadpool(record, outcome)
 
         if 'application/x-ndjson' not in request.headers.get('accept', ''):
             try:
@@ -433,30 +293,46 @@ def agent_router(session: Callable, vault: TokenVault, prompts: PromptStore, aud
             loop = asyncio.get_running_loop()
             queue: asyncio.Queue = asyncio.Queue()
             task = loop.run_in_executor(None, work, lambda model: loop.call_soon_threadsafe(queue.put_nowait, {'type': 'trying', 'model': model}))
-            quiet = 0.0
-            while True:
-                while not queue.empty():
-                    quiet = 0.0
-                    yield json.dumps(queue.get_nowait()) + '\n'
-                if task.done():
-                    break
-                await asyncio.sleep(0.25)
-                quiet += 0.25
-                if quiet >= HEARTBEAT_SECONDS:
-                    quiet = 0.0
-                    yield json.dumps({'type': 'waiting'}) + '\n'
+            settled = False
             try:
-                result = task.result()
-            except IdentityError as refused:
-                await finish('failed', refused)
-                yield json.dumps({'type': 'error', 'status': refused.status, 'detail': refused.reason}) + '\n'
-                return
-            except Exception:  # noqa: BLE001 - reported to the panel as a failure, never as a trace
-                await finish('failed')
-                yield json.dumps({'type': 'error', 'status': 500, 'detail': 'The request failed on the server'}) + '\n'
-                return
-            await finish('answered')
-            yield json.dumps({'type': 'result', **result}) + '\n'
+                quiet = 0.0
+                while True:
+                    while not queue.empty():
+                        quiet = 0.0
+                        yield json.dumps(queue.get_nowait()) + '\n'
+                    if task.done():
+                        break
+                    await asyncio.sleep(0.25)
+                    quiet += 0.25
+                    if quiet >= HEARTBEAT_SECONDS:
+                        quiet = 0.0
+                        yield json.dumps({'type': 'waiting'}) + '\n'
+                try:
+                    result = task.result()
+                except IdentityError as refused:
+                    settled = True
+                    await finish('failed', refused)
+                    yield json.dumps({'type': 'error', 'status': refused.status, 'detail': refused.reason}) + '\n'
+                    return
+                except Exception:  # noqa: BLE001 - reported to the panel as a failure, never as a trace
+                    settled = True
+                    await finish('failed')
+                    yield json.dumps({'type': 'error', 'status': 500, 'detail': 'The request failed on the server'}) + '\n'
+                    return
+                settled = True
+                await finish('answered')
+                yield json.dumps({'type': 'result', **result}) + '\n'
+            finally:
+                if not settled:
+                    # The person left: the place is free once the call under way ends, and no
+                    # further model is tried. The provider may still charge for that call.
+                    cancelled.set()
+
+                    def ended(done) -> None:
+                        done.cancelled() or done.exception()
+                        running.release()
+                        loop.run_in_executor(None, record, 'cancelled')
+                    task.add_done_callback(ended)
         return StreamingResponse(events(), media_type='application/x-ndjson', headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
 
     @router.get('/api/me/prompts')
