@@ -272,6 +272,11 @@ a {
 .menus summary::-webkit-details-marker {
   display: none;
 }
+/* Every menu has to fit beside the account on a tablet. */
+@media (min-width: 721px) and (max-width: 1100px) {
+  .menus { gap: 0; }
+  .menus summary { padding: 9px 5px; }
+}
 .menu-popover {
   position: absolute;
   top: 34px;
@@ -2603,7 +2608,7 @@ textarea,
   .credits { white-space: normal; font-size: 10px; }
   button.version { font-size: 10px; color: var(--muted); letter-spacing: 0.5px; padding: 2px 6px; min-height: 20px; white-space: nowrap; } }
 
-/* The legal documents: links in the footer while they fit, and a reading screen like About (SC-0160). */
+/* The legal documents and the guide: links in the footer while they fit, and a reading screen like About (SC-0160, SC-0161). */
 .legal-links {
   display: flex;
   flex-shrink: 0;
@@ -2614,7 +2619,7 @@ textarea,
   a:hover, a:focus-visible { color: var(--text); text-decoration: underline; }
 }
 @media (max-width: 1240px) { .studio-shell > footer .legal-links { display: none; } }
-.legal-tabs {
+.reading-tabs {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -2625,15 +2630,26 @@ textarea,
   a:hover { color: var(--text); }
   a[aria-current] { border-color: var(--accent); color: var(--text); }
 }
-.legal-dialog .about-head header > div { flex: 1; }
-.legal-dialog .legal-text {
+.reading-dialog .about-head header > div { flex: 1; }
+.reading-dialog .reading-text {
   padding: 4px 10px 4px 0;
   overflow-wrap: anywhere;
   h3 { font-size: 14px; }
   p, li { font-size: 13px; line-height: 1.65; }
   a { color: var(--text); text-underline-offset: 0.15em; }
 }
-@media (pointer: coarse) { .legal-tabs a { padding: 11px 12px; font-size: 12px; } }
+.reading-table {
+  margin: 12px 0;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  table { width: 100%; border-collapse: collapse; font-size: 12px; line-height: 1.4; }
+  th, td { padding: 9px 12px; text-align: start; border-top: 1px solid var(--border); overflow-wrap: normal; }
+  thead th { border-top: 0; color: var(--muted); font-weight: 600; }
+  tbody th { color: var(--text); font-weight: 600; }
+  td { color: var(--muted); }
+}
+@media (pointer: coarse) { .reading-tabs a { padding: 11px 12px; font-size: 12px; } }
 
 /* Sign-in, licence state and the users and licences of the Admin menu (FEAT-0032). */
 /* Sign in reads as a button, since advanced mode starts there. */

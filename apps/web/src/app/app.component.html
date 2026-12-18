@@ -151,14 +151,22 @@
         </div>
       </details>
       <details>
+        <summary>{{ t("Help") }}</summary>
+        <div class="menu-popover">
+          <button (click)="openReading('guide')">{{ t("How to use") }}</button>
+          <button (click)="openReading('account')">{{ t("Registration and licences") }}</button>
+        </div>
+      </details>
+      <details>
         <summary>{{ t("About") }}</summary>
         <div class="menu-popover">
           <button (click)="openAbout()">
             {{ t("About Ximply Design Studio") }}<kbd>{{ shortcut("about") }}</kbd>
           </button>
+          <button (click)="openReading('plans')">{{ t("Licence types") }}</button>
           <hr />
           @for (page of legalPages; track page.id) {
-            <button (click)="openLegal(page.id)">{{ t(page.label) }}</button>
+            <button (click)="openReading(page.id)">{{ t(page.label) }}</button>
           }
         </div>
       </details>
@@ -1611,7 +1619,7 @@
     <!-- Where they do not fit, the About menu keeps these links. -->
     <nav class="legal-links" [attr.aria-label]="t('Legal information')">
       @for (page of legalPages; track page.id) {
-        <a [href]="'/legal/' + page.id" (click)="followLegal($event, page.id)">{{ t(page.label) }}</a>
+        <a [href]="page.path" (click)="followReading($event, page.id)">{{ t(page.label) }}</a>
       }
     </nav>
     <ng-container *ngTemplateOutlet="footerCredits"></ng-container>
@@ -1732,38 +1740,49 @@
     </section>
   </div>
 }
-@if (legal()) {
+@if (reading()) {
   <div class="modal-backdrop">
-    <section class="about-dialog legal-dialog" role="dialog" aria-modal="true" aria-labelledby="legal-title" (keydown.escape)="closeLegal()">
+    <section class="about-dialog reading-dialog" role="dialog" aria-modal="true" aria-labelledby="reading-title" (keydown.escape)="closeReading()">
       <div class="about-head">
         <header>
           <div>
-            <h2 id="legal-title">{{ legalDocument()?.title }}</h2>
-            <p>{{ legalDocument()?.updated }}</p>
+            <h2 id="reading-title">{{ readingDocument()?.title }}</h2>
+            <p>{{ readingDocument()?.updated }}</p>
           </div>
-          <button class="about-close" (click)="closeLegal()" [attr.aria-label]="t('Close')">×</button>
+          <button class="about-close" (click)="closeReading()" [attr.aria-label]="t('Close')">×</button>
         </header>
-        <nav class="legal-tabs" [attr.aria-label]="t('Legal information')">
-          @for (page of legalPages; track page.id) {
-            <a [href]="'/legal/' + page.id" [attr.aria-current]="page.id === legal() ? 'page' : null" (click)="followLegal($event, page.id)">{{ t(page.label) }}</a>
+        <nav class="reading-tabs" [attr.aria-label]="t(readingGroup().label)">
+          @for (page of readingGroup().pages; track page.id) {
+            <a [href]="page.path" [attr.aria-current]="page.id === reading() ? 'page' : null" (click)="followReading($event, page.id)">{{ t(page.label) }}</a>
           }
         </nav>
       </div>
-      @if (legalError()) {<p role="alert">{{ t(legalError()) }}</p>}
+      @if (readingError()) {<p role="alert">{{ t(readingError()) }}</p>}
       <!-- Tracked by the document, so that another one starts from its top. -->
-      @for (document of legalDocuments(); track document.title) {
-        <article class="release-notes legal-text" tabindex="0" [attr.aria-label]="document.title">
+      @for (document of readingDocuments(); track document.title) {
+        <article class="release-notes reading-text" tabindex="0" [attr.aria-label]="document.title">
           @if (document.note) {<p><em>{{ document.note }}</em></p>}
           <p>{{ document.intro }}</p>
           @for (section of document.sections; track section.title) {
             <h3>{{ section.title }}</h3>
             @for (block of section.blocks; track $index) {
-              @if (block.list) {
+              @if (block.table) {
+                <div class="reading-table" tabindex="0" role="region" [attr.aria-label]="section.title">
+                  <table>
+                    <thead><tr>@for (cell of block.table.head; track $index) {<th scope="col">{{ cell }}</th>}</tr></thead>
+                    <tbody>
+                      @for (row of block.table.rows; track $index) {
+                        <tr>@for (cell of row; track $index) {@if ($first) {<th scope="row">{{ cell }}</th>} @else {<td>{{ cell }}</td>}}</tr>
+                      }
+                    </tbody>
+                  </table>
+                </div>
+              } @else if (block.list) {
                 <ul>
-                  @for (item of block.items; track $index) {<li><ng-container *ngTemplateOutlet="legalInline; context: { $implicit: item }"></ng-container></li>}
+                  @for (item of block.list; track $index) {<li><ng-container *ngTemplateOutlet="readingInline; context: { $implicit: item }"></ng-container></li>}
                 </ul>
               } @else {
-                <p><ng-container *ngTemplateOutlet="legalInline; context: { $implicit: block.items[0] }"></ng-container></p>
+                <p><ng-container *ngTemplateOutlet="readingInline; context: { $implicit: block.text }"></ng-container></p>
               }
             }
           }
@@ -1772,8 +1791,8 @@
     </section>
   </div>
 }
-<ng-template #legalInline let-parts>
-  @for (part of parts; track $index) {@if (part.page) {<a [href]="part.href" (click)="followLegal($event, part.page)">{{ part.text }}</a>} @else if (part.href) {<a [href]="part.href" target="_blank" rel="noopener noreferrer">{{ part.text }}</a>} @else {{{ part.text }}}}
+<ng-template #readingInline let-parts>
+  @for (part of parts; track $index) {@if (part.page) {<a [href]="part.href" (click)="followReading($event, part.page)">{{ part.text }}</a>} @else if (part.href) {<a [href]="part.href" target="_blank" rel="noopener noreferrer">{{ part.text }}</a>} @else {{{ part.text }}}}
 </ng-template>
 @if (dialog()) {
   <div class="modal-backdrop">
