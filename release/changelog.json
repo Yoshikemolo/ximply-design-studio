@@ -25,8 +25,16 @@
           "description": "The panel says which company receives the prompt and the drawing before they are sent, and changes the provider in use."
         },
         {
+          "type": "Feature",
+          "description": "The header offers Create account beside Sign in and, signed in, Manage my account and Change password in the user's menu. Keycloak shows those pages; the editor never sees a password."
+        },
+        {
+          "type": "Feature",
+          "description": "A button in the header shows the editor in full screen and leaves it, as F11 does. It follows Escape, and is hidden where the browser has no full screen."
+        },
+        {
           "type": "Improvement",
-          "description": "Before signing in, AI Tools explains what it does and what it needs, with a Sign in button as wide as the column."
+          "description": "Before signing in, AI Tools explains what it does and what it needs, with Sign in and Create account buttons as wide as the column."
         },
         {
           "type": "Improvement",
@@ -39,6 +47,14 @@
         {
           "type": "Improvement",
           "description": "OpenAI tokens saved before keep working without doing anything."
+        },
+        {
+          "type": "Improvement",
+          "description": "The user's menu closes when the press lands outside it, like the other menus."
+        },
+        {
+          "type": "Improvement",
+          "description": "The icon of the Sign in button has the accent colour, like its text."
         },
         {
           "type": "Fix",

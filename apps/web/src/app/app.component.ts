@@ -399,6 +399,9 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   readonly tools = TOOLS;
   readonly blends = BLENDS;
   readonly theme = signal(localStorage.getItem("xds-theme") ?? "dark");
+  /** Some browsers, such as those of the iPhone, show no page in full screen; the button is hidden there. */
+  readonly fullscreenAvailable = !!window.document.fullscreenEnabled;
+  readonly fullscreen = signal(false);
   readonly locale = signal(localStorage.getItem("xds-locale") ?? "en");
   readonly panels = signal(true);
   readonly workspace = signal("Drawing");
@@ -3331,7 +3334,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   private dismissMenus(except?: HTMLDetailsElement) {
     let dismissed = false;
     for (const menu of window.document.querySelectorAll<HTMLDetailsElement>(
-      ".menus details[open]",
+      ".menus details[open], details.account-menu[open]",
     )) {
       if (menu === except) continue;
       menu.open = false;
@@ -3354,7 +3357,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     event: PointerEvent,
   ) {
     const target = event.target;
-    if (!(target instanceof Element) || !target.closest(".menus details"))
+    if (!(target instanceof Element) || !target.closest(".menus details, details.account-menu"))
       this.dismissMenus();
   }
   @HostListener("document:click", ["$event"]) closeMenus(event: MouseEvent) {
@@ -3587,6 +3590,18 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   closeAbout() {
     this.about.set(false);
     history.pushState({}, "", "/");
+  }
+  /** Follows the browser, since Escape also leaves the full screen. */
+  @HostListener("document:fullscreenchange") fullscreenChanged() {
+    this.fullscreen.set(!!window.document.fullscreenElement);
+  }
+  async toggleFullscreen(): Promise<void> {
+    try {
+      if (window.document.fullscreenElement) await window.document.exitFullscreen();
+      else await window.document.documentElement.requestFullscreen();
+    } catch {
+      this.editor.status.set(this.t("The browser did not allow the full screen."));
+    }
   }
   @HostListener("window:popstate") route() {
     this.dismissContext();

@@ -206,6 +206,7 @@ describe('what the panel says of a provider', () => {
     const panel = template.slice(template.indexOf('class="agent-offer"'), template.indexOf('</section>', template.indexOf('class="agent-offer"')));
     for (const [, text] of panel.matchAll(/t\("([^"]+)"\)/g)) expect(translate(text, 'es'), text).not.toBe(text);
     expect(panel).toContain('(click)="session.signIn()"');
+    expect(panel).toContain('(click)="session.register()"');
     expect(panel).toContain('sign-in-icon');
   });
 
