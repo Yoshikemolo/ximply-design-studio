@@ -123,7 +123,21 @@ export class SessionService {
   }
 
   /** Starts the authorization code flow with PKCE; Keycloak's page also offers registration. */
-  async signIn(): Promise<void> {
+  signIn(): Promise<void> { return this.authorize(); }
+
+  /** The same flow, opened on Keycloak's registration page (OpenID Connect prompt=create). */
+  register(): Promise<void> { return this.authorize({ prompt: "create" }); }
+
+  /** Keycloak asks for the new password and comes back; the editor never sees either one. */
+  changePassword(): Promise<void> { return this.authorize({ kc_action: "UPDATE_PASSWORD" }); }
+
+  /** Keycloak's account page of the signed-in user: personal data, second factor and open sessions. */
+  accountUrl(): string {
+    if (this.state() !== "signed-in") return "";
+    return `${this.config.issuer}/account/?` + new URLSearchParams({ referrer: this.config.clientId!, referrer_uri: this.env.location.origin + "/" }).toString();
+  }
+
+  private async authorize(extra: Record<string, string> = {}): Promise<void> {
     if (!this.config.configured) return;
     const { verifier, challenge } = await pkcePair(this.env.crypto);
     const state = base64Url(this.env.crypto.getRandomValues(new Uint8Array(16)));
@@ -131,7 +145,7 @@ export class SessionService {
     const pending: Pending = { state, verifier, redirect };
     this.env.storage.setItem(PENDING, JSON.stringify(pending));
     const query = new URLSearchParams({ client_id: this.config.clientId!, response_type: "code", scope: "openid",
-      redirect_uri: redirect, state, code_challenge: challenge, code_challenge_method: "S256" });
+      redirect_uri: redirect, state, code_challenge: challenge, code_challenge_method: "S256", ...extra });
     this.env.location.assign(this.endpoint("auth") + "?" + query.toString());
   }
 

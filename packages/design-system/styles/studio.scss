@@ -2606,10 +2606,28 @@ textarea,
   border-radius: 6px;
   color: var(--accent);
 }
+/* The icon takes the colour of the text, which is the accent. */
+.sign-in-icon {
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  mask: url("/assets/icons/user.svg") no-repeat center / contain;
+  -webkit-mask: url("/assets/icons/user.svg") no-repeat center / contain;
+}
 .sign-in img {
   width: 14px;
   height: 14px;
   filter: var(--icon);
+}
+.sign-in.register {
+  border-color: var(--border);
+  color: inherit;
+}
+/* Where the header is short of room, Keycloak's sign-in page still offers the registration. */
+@media (max-width: 1100px) {
+  .sign-in.register {
+    display: none;
+  }
 }
 .advanced-note {
   font-size: 9px;
@@ -2645,6 +2663,15 @@ textarea,
   width: 16px;
   height: 16px;
   filter: var(--icon);
+}
+.account-popover a {
+  padding: 8px;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 6px;
+}
+.account-popover a:hover {
+  background: var(--panel-raised);
 }
 .account-popover {
   left: auto;

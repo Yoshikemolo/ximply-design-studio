@@ -200,6 +200,8 @@
             }
             @if (session.isAdmin()) {<span class="account-detail">{{ t("Administrator") }}</span>}
             <hr />
+            <a [href]="session.accountUrl()" target="_blank" rel="noopener">{{ t("Manage my account") }}</a>
+            <button (click)="session.changePassword()">{{ t("Change password") }}</button>
             <button (click)="session.signOut()">{{ t("Sign out") }}</button>
           </div>
         </details>
@@ -207,8 +209,12 @@
       @case ("not-configured") {}
       @case ("loading") {}
       @default {
-        <button class="sign-in" (click)="session.signIn()" [title]="t(session.message() || 'Sign in or register to use advanced capabilities.')"><img src="/assets/icons/user.svg" alt="" />{{ t("Sign in") }}</button>
+        <button class="sign-in" (click)="session.signIn()" [title]="t(session.message() || 'Sign in or register to use advanced capabilities.')"><span class="sign-in-icon" aria-hidden="true"></span>{{ t("Sign in") }}</button>
+        <button class="sign-in register" (click)="session.register()" [title]="t('Create an account to use advanced capabilities.')">{{ t("Create account") }}</button>
       }
+    }
+    @if (fullscreenAvailable) {
+      <button class="theme-toggle" (click)="toggleFullscreen()" [title]="t(fullscreen() ? 'Exit full screen' : 'Full screen')" [attr.aria-label]="t(fullscreen() ? 'Exit full screen' : 'Full screen')" [attr.aria-pressed]="fullscreen()"><img [src]="'/assets/icons/' + (fullscreen() ? 'fullscreen-exit' : 'fullscreen') + '.svg'" alt="" /></button>
     }
     <button class="theme-toggle" (click)="theme.set(theme() === 'dark' ? 'light' : 'dark')" [title]="t(theme() === 'dark' ? 'Light theme' : 'Dark theme')" [attr.aria-label]="t(theme() === 'dark' ? 'Light theme' : 'Dark theme')"><img [src]="'/assets/icons/' + (theme() === 'dark' ? 'moon' : 'sun') + '.svg'" alt="" /></button>
     <button class="primary small icon-action" [class.pressed]="inspectorTab() === 'ai' && panels()" [attr.aria-pressed]="inspectorTab() === 'ai' && panels()" (click)="showInspectorTab('ai')" [title]="t('AI Tools')" [attr.aria-label]="t('AI Tools')">

@@ -153,6 +153,32 @@ describe('sign-in with PKCE (SC-0135)', () => {
     expect([session.state(), session.message()]).toEqual(['signed-out', 'The sign-in has expired']);
   });
 
+  it('opens registration and the password change in Keycloak, each with its own PKCE challenge', async () => {
+    const world = environment({ '/api/identity': configured });
+    const session = service(world.env);
+    await session.start();
+    await session.register();
+    await session.changePassword();
+    await session.signIn();
+    const queries = world.assigned.map((url) => new URL(url).searchParams);
+    expect(queries.map((query) => [query.get('prompt'), query.get('kc_action')])).toEqual([['create', null], [null, 'UPDATE_PASSWORD'], [null, null]]);
+    expect(queries.every((query) => query.get('code_challenge_method') === 'S256' && query.get('redirect_uri') === 'http://localhost:8090/')).toBe(true);
+    expect(new Set(queries.map((query) => query.get('code_challenge'))).size).toBe(3);
+  });
+  it('links to the account page of the realm only while signed in, without any token', async () => {
+    const world = environment({ '/api/identity': configured, '/api/session': () => json(SESSION), [ISSUER + '/protocol/openid-connect/token']: () => tokens() });
+    const session = service(world.env);
+    await session.start();
+    expect(session.accountUrl()).toBe('');
+    await session.signIn();
+    const state = new URL(world.assigned[0]).searchParams.get('state');
+    world.env.location.href = 'http://localhost:8090/?code=c1&state=' + state;
+    await session.start();
+    expect(session.state()).toBe('signed-in');
+    const url = new URL(session.accountUrl());
+    expect(url.origin + url.pathname).toBe(ISSUER + '/account/');
+    expect(Object.fromEntries(url.searchParams)).toEqual({ referrer: 'xds-studio', referrer_uri: 'http://localhost:8090/' });
+  });
   it('signs out of Keycloak and forgets the tokens', async () => {
     const world = environment({ '/api/identity': configured, '/api/session': () => json(SESSION) });
     world.store.set('xds-session-tokens', JSON.stringify({ access: 'a', refresh: 'r', idToken: 'id-9', expiresAt: 2_000_000 }));
@@ -254,6 +280,13 @@ describe('PKCE pair', () => {
 
 describe('shell wiring (SC-0137)', () => {
   const template = readFileSync('apps/web/src/app/app.component.html', 'utf-8');
+  it('offers to create an account and, signed in, to manage it and change the password', () => {
+    const header = template.slice(template.indexOf('@switch (session.state())'), template.indexOf('class="theme-toggle"'));
+    const signedIn = header.slice(0, header.indexOf('@case ("not-configured")'));
+    for (const call of ['session.accountUrl()', 'session.changePassword()', 'session.signOut()']) expect(signedIn).toContain(call);
+    expect(header.slice(signedIn.length)).toContain('class="sign-in-icon"');
+    for (const call of ['session.signIn()', 'session.register()']) expect(header.slice(signedIn.length)).toContain(call);
+  });
   it('shows the Admin menu only to administrators and never a token in the page', () => {
     const menu = template.slice(template.indexOf('@if (session.isAdmin())'), template.indexOf('</details>', template.indexOf('@if (session.isAdmin())')));
     expect(menu).toContain('openAdmin(category.id)');
