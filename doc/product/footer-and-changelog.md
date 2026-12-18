@@ -38,6 +38,11 @@ The user requires the same bottom-row links: implementation acceptance requires 
 confirmed ordered label/URL mapping from the reference application or a supplied
 screenshot/export. Keep this requirement explicitly open until that evidence exists.
 
+The legal documents (SC-0160) come before the credits, at the owner's request of 2026-12-18:
+privacy policy, cookie policy, terms of use and legal notice. Where they do not fit they are
+left out of the footer, and the About menu, which replaces Help, always offers them. Their texts
+are in `apps/web/src/app/legal-texts.ts`.
+
 ## Version and changelog design
 
 `release/version.json` remains the single current-version source. Authoritative
