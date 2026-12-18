@@ -1,4 +1,11 @@
 const ES: Record<string, string> = {
+  "About Ximply Design Studio": "Acerca de Ximply Design Studio",
+  "Legal information": "Información legal",
+  "Privacy policy": "Política de privacidad",
+  "Cookie policy": "Política de cookies",
+  "Terms of use": "Condiciones de uso",
+  "Legal notice": "Aviso legal",
+  "The document could not be loaded. Check the connection and try again.": "No se ha podido cargar el documento. Comprueba la conexión y vuelve a intentarlo.",
   "Only the start and the last four characters are shown.": "Solo se muestran el comienzo y los cuatro últimos caracteres.",
   "Saving the token…": "Guardando el token…",
   "Removing the token…": "Quitando el token…",

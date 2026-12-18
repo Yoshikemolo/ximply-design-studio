@@ -55,6 +55,8 @@ import { ContextMenuComponent, ContextMenuEntry } from "./context-menu.component
 import { SmartTableComponent } from "./smart-table.component";
 import { TOOLS, ToolId, TOOL_FAMILIES, ToolFamily } from "./tools";
 import { translate } from "./i18n";
+import { LEGAL_PAGES, LegalPage, legalPage, legalParts } from "./legal";
+import type { LegalDocument } from "./legal-texts";
 import { BLENDS, Layer, StrokeStyle, blankDocument, defaultStrokeStyle, svgExport } from "../../../../packages/domain/src/document";
 import { LIQUIFY_DEFAULTS, LiquifyOptions, LiquifyTool } from "../../../../packages/domain/src/liquify";
 import { ZOOM_MAX, ZOOM_MIN, detailRegion, stepZoom } from "../../../../packages/domain/src/zoom";
@@ -1896,6 +1898,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     this.schedule();
     void this.loadReleaseIndex();
     if (location.pathname === "/about") this.about.set(true);
+    this.showLegal(legalPage(location.pathname));
     void this.session.start();
   }
   ngOnDestroy() {
@@ -2568,7 +2571,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       return;
     event.preventDefault();
     event.stopPropagation();
-    if (this.textEditing() || this.settings() || this.about() || this.dialog())
+    if (this.textEditing() || this.settings() || this.about() || this.legal?.() || this.dialog())
       return;
     this.setZoom(
       canvasWheelZoom(
@@ -2923,6 +2926,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       this.textEditing() ||
       this.settings() ||
       this.about() ||
+      this.legal?.() ||
       this.dialog() ||
       this.spatial()
     )
@@ -3418,6 +3422,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     if (
       event.isComposing ||
       this.about() ||
+      this.legal?.() ||
       this.dialog() ||
       this.settings() ||
       this.spatial()
@@ -3583,6 +3588,50 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       this.aboutError.set("Release notes unavailable");
     }
   }
+  /**
+   * The legal documents (SC-0160), each at an address of its own, so that the registration
+   * form can link to it. Their texts are a separate chunk, read when one is opened.
+   */
+  readonly legalPages = LEGAL_PAGES;
+  readonly legal = signal<LegalPage | null>(null);
+  readonly legalError = signal("");
+  private readonly legalTexts = signal<Record<string, Record<LegalPage, LegalDocument>> | null>(null);
+  readonly legalDocument = computed(() => {
+    const page = this.legal(), texts = this.legalTexts();
+    return page && texts ? (texts[this.locale()] ?? texts["en"])[page] : null;
+  });
+  readonly legalDocuments = computed(() => {
+    const found = this.legalDocument();
+    return found ? [{ ...found, sections: found.sections.map(({ title, blocks }) => ({ title,
+      blocks: blocks.map((block) => (typeof block === "string" ? { list: false, items: [legalParts(block)] } : { list: true, items: block.map(legalParts) })) })) }] : [];
+  });
+  private showLegal(page: LegalPage | null) {
+    this.legal.set(page);
+    if (!page) return;
+    this.about.set(false);
+    // A link from the registration form brings the language of that form.
+    const language = new URLSearchParams(location.search).get("lang");
+    if (language === "en" || language === "es") this.locale.set(language);
+    if (this.legalTexts()) return;
+    this.legalError.set("");
+    import("./legal-texts").then(({ LEGAL_TEXTS }) => this.legalTexts.set(LEGAL_TEXTS),
+      () => this.legalError.set("The document could not be loaded. Check the connection and try again."));
+  }
+  openLegal(page: LegalPage) {
+    this.dismissContext();
+    history.pushState({}, "", `/legal/${page}`);
+    this.showLegal(page);
+  }
+  /** A plain click stays in the studio; one that asks for a new tab follows the address. */
+  followLegal(event: MouseEvent, page: LegalPage) {
+    if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    this.openLegal(page);
+  }
+  closeLegal() {
+    this.legal.set(null);
+    history.pushState({}, "", "/");
+  }
   openAbout() {
     this.dismissContext();
     this.about.set(true);
@@ -3607,6 +3656,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   @HostListener("window:popstate") route() {
     this.dismissContext();
     this.about.set(location.pathname === "/about");
+    this.showLegal(legalPage(location.pathname));
     if (this.about())
       void this.selectVersion(
         new URLSearchParams(location.search).get("version") ??

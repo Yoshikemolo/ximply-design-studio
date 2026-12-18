@@ -5,6 +5,7 @@ Application data and bundled Markdown are generated; do not edit them.
 
 [Unreleased](doc/changelog/Unreleased.md)
 
+- [0.15.0 — Privacy policy, cookie policy, terms of use and legal notice, in English and Spanish, in the footer and the About menu](doc/changelog/0.15.0.md)
 - [0.14.1 — The online preview gets its API: sign in, save projects to your account and use the advanced tools with a licence](doc/changelog/0.14.1.md)
 - [0.14.0 — AI Tools works with each user's own OpenAI, Claude or OpenRouter token, connected from the panel itself](doc/changelog/0.14.0.md)
 - [0.13.8 — Symmetric Bezier: draw one side and see it mirrored about an axis you can move and turn while drawing](doc/changelog/0.13.8.md)

@@ -2446,6 +2446,7 @@ textarea,
   }
   .menu-footer .credits {
     display: block;
+    white-space: normal;
   }
   .menu-footer .socials {
     display: flex;
@@ -2601,6 +2602,38 @@ textarea,
 .about-credits { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); color: var(--muted); font-size: 10px; text-align: center;
   .credits { white-space: normal; font-size: 10px; }
   button.version { font-size: 10px; color: var(--muted); letter-spacing: 0.5px; padding: 2px 6px; min-height: 20px; white-space: nowrap; } }
+
+/* The legal documents: links in the footer while they fit, and a reading screen like About (SC-0160). */
+.legal-links {
+  display: flex;
+  flex-shrink: 0;
+  gap: 10px;
+  margin-right: 6px;
+  white-space: nowrap;
+  a { color: inherit; text-decoration: none; }
+  a:hover, a:focus-visible { color: var(--text); text-decoration: underline; }
+}
+@media (max-width: 1240px) { .studio-shell > footer .legal-links { display: none; } }
+.legal-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 14px 0 0;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+  a { padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); font-size: 11px; text-decoration: none; }
+  a:hover { color: var(--text); }
+  a[aria-current] { border-color: var(--accent); color: var(--text); }
+}
+.legal-dialog .about-head header > div { flex: 1; }
+.legal-dialog .legal-text {
+  padding: 4px 10px 4px 0;
+  overflow-wrap: anywhere;
+  h3 { font-size: 14px; }
+  p, li { font-size: 13px; line-height: 1.65; }
+  a { color: var(--text); text-underline-offset: 0.15em; }
+}
+@media (pointer: coarse) { .legal-tabs a { padding: 11px 12px; font-size: 12px; } }
 
 /* Sign-in, licence state and the users and licences of the Admin menu (FEAT-0032). */
 /* Sign in reads as a button, since advanced mode starts there. */

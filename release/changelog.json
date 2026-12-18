@@ -1,11 +1,46 @@
 {
-  "currentVersion": "0.14.1",
+  "currentVersion": "0.15.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "b6f77aae5f066cc5f5e8aa54699d8dcc84a96387007299d30cb78a4f3f7fd6ae"
   },
   "entries": [
+    {
+      "version": "0.15.0",
+      "date": "2026-12-18",
+      "summary": "Privacy policy, cookie policy, terms of use and legal notice, in English and Spanish, in the footer and the About menu",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Privacy policy, cookie policy, terms of use and legal notice, in English and Spanish, each at an address of its own under `/legal/`."
+        },
+        {
+          "type": "Feature",
+          "description": "The footer links to them where they fit. On narrow screens and phones they are in the About menu."
+        },
+        {
+          "type": "Improvement",
+          "description": "The Help menu is now About."
+        },
+        {
+          "type": "Improvement",
+          "description": "The credits at the foot of the phone menu wrap instead of being cut."
+        },
+        {
+          "type": "Security",
+          "description": "Links inside the legal documents accept only web, mail and own addresses."
+        },
+        {
+          "type": "Engineering",
+          "description": "The legal texts are a separate chunk, loaded when one is opened. A test compares the structure of every language and the browser storage the cookie policy names."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.15.0.md",
+      "source": "doc/changelog/0.15.0.md"
+    },
     {
       "version": "0.14.1",
       "date": "2026-12-18",
