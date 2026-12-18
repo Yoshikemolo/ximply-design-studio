@@ -2606,6 +2606,14 @@ textarea,
   border-radius: 6px;
   color: var(--accent);
 }
+/* The icon takes the colour of the text, which is the accent. */
+.sign-in-icon {
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  mask: url("/assets/icons/user.svg") no-repeat center / contain;
+  -webkit-mask: url("/assets/icons/user.svg") no-repeat center / contain;
+}
 .sign-in img {
   width: 14px;
   height: 14px;
@@ -3293,6 +3301,143 @@ option.destructive-option {
 }
 .agent-scope {
   display: flex;
+}
+/* What AI Tools offers, for whoever cannot use it yet. */
+.agent-offer {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 16px 12px;
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-y: auto;
+}
+.agent-offer h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+}
+.agent-offer p,
+.agent-offer ul {
+  margin: 0;
+  padding: 0;
+}
+.agent-offer ul {
+  display: grid;
+  gap: 10px;
+  list-style: none;
+}
+.agent-offer li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.agent-offer img {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  filter: var(--icon);
+}
+.agent-offer li strong,
+.agent-offer li span {
+  display: block;
+}
+.agent-offer li span,
+.agent-offer-needs {
+  color: var(--muted);
+}
+.agent-offer-reason {
+  font-weight: 600;
+}
+.agent-offer .sign-in {
+  width: 100%;
+  justify-content: center;
+  padding: 9px 12px;
+  font-size: 12px;
+}
+/* The choice of AI provider and its token, in Settings and, before the first one, in the panel. */
+.agent-connect {
+  padding: 12px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+}
+.agent-connect h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+.provider-policy {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+  padding: 0;
+  border: 0;
+}
+.provider-policy legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-size: 11px;
+}
+.provider-one {
+  margin: 0 0 10px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.provider-token .wide-label {
+  display: grid;
+  gap: 4px;
+}
+.provider-token .wide-label input {
+  width: 100%;
+}
+.agent-limit {
+  margin: 0;
+}
+.provider-choices {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+}
+.provider-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.provider-choice.active {
+  border-color: var(--accent);
+  background: var(--selected);
+}
+.provider-choice:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.provider-choice input {
+  flex: none;
+  width: auto;
+  margin: 0;
+}
+.provider-choice span {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.provider-choice small,
+.provider-choice .saved {
+  color: var(--muted);
+}
+.provider-choice em {
+  flex: none;
+  font-size: 10px;
+  font-style: normal;
+}
+.provider-token .token-actions {
+  flex-wrap: wrap;
 }
 .agent-scope button {
   flex: 1;

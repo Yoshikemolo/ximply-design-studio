@@ -16,7 +16,7 @@ capability_status: "local-preview"
 
 # Unreleased — Pending changes
 
-Changes after 0.13.8 are recorded here until the next release.
+Changes after 0.14.0 are recorded here until the next release.
 
 ## Breaking changes
 

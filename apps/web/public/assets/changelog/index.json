@@ -1,11 +1,86 @@
 {
-  "currentVersion": "0.13.8",
+  "currentVersion": "0.14.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "b6f77aae5f066cc5f5e8aa54699d8dcc84a96387007299d30cb78a4f3f7fd6ae"
   },
   "entries": [
+    {
+      "version": "0.14.0",
+      "date": "2026-12-18",
+      "summary": "AI Tools works with each user's own OpenAI, Claude or OpenRouter token, connected from the panel itself",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "AI Tools offers to connect OpenAI, Claude or OpenRouter with the user's own API token when no provider is connected, and its quick actions, prompts and results work with the one chosen."
+        },
+        {
+          "type": "Feature",
+          "description": "With OpenRouter, the user chooses when linking the token whether requests may only reach companies that do not train on them or store them routinely, which is marked by default, or any company their account allows."
+        },
+        {
+          "type": "Feature",
+          "description": "The panel says which company receives the prompt and the drawing before they are sent, and changes the provider in use."
+        },
+        {
+          "type": "Improvement",
+          "description": "Before signing in, AI Tools explains what it does and what it needs, with a Sign in button as wide as the column."
+        },
+        {
+          "type": "Improvement",
+          "description": "Settings > External tokens keeps one token per provider, and tests, replaces, removes or chooses each; only one is in use at a time."
+        },
+        {
+          "type": "Improvement",
+          "description": "A result the provider cannot give is disabled with the reason beside it."
+        },
+        {
+          "type": "Improvement",
+          "description": "OpenAI tokens saved before keep working without doing anything."
+        },
+        {
+          "type": "Fix",
+          "description": "Settings no longer takes the focus away from a field when the form around it changes, which interrupted typing a token."
+        },
+        {
+          "type": "Fix",
+          "description": "Cancelling a request gives its place back: four cancelled requests no longer block AI Tools until the service restarts."
+        },
+        {
+          "type": "Security",
+          "description": "Requests with a token do not follow redirects, and the answers of a provider have a size limit."
+        },
+        {
+          "type": "Security",
+          "description": "A request is never passed on to a provider other than the one shown, and a token is refused by a provider it does not belong to."
+        },
+        {
+          "type": "Security",
+          "description": "The private option of OpenRouter is applied by the service to every request and is never relaxed to obtain a result; a token without an option is private."
+        },
+        {
+          "type": "Security",
+          "description": "A request that names a provider or a data option other than those in use is refused."
+        },
+        {
+          "type": "Security",
+          "description": "The audit record names the provider and the data option, and keeps cancelled requests."
+        },
+        {
+          "type": "Engineering",
+          "description": "One provider port with three adapters and a shared contract suite over HTTP, without new dependencies."
+        },
+        {
+          "type": "Engineering",
+          "description": "`XDS_ANTHROPIC_TEXT_MODEL`, `XDS_OPENROUTER_IMAGE_MODEL` and `XDS_OPENROUTER_TEXT_MODEL` replace the model pools."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.14.0.md",
+      "source": "doc/changelog/0.14.0.md"
+    },
     {
       "version": "0.13.8",
       "date": "2026-12-18",

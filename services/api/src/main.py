@@ -19,8 +19,9 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from .administration import TIERS, administration_router, lift_expired_bans
-from .external_tokens import TokenVault, check_openai, tokens_router
-from .agent_tools import OpenAiProvider, PromptStore, Provider, agent_router
+from .external_tokens import CHECKERS, TokenVault, tokens_router
+from .agent_tools import PromptStore, agent_router
+from .providers import Provider, default_providers
 from .vcs import ProjectStore, VcsError, vcs_router
 from .identity import (PERMISSIONS, AuditLog, IdentityConfig, IdentityError, KeycloakAdmin, KeycloakAdminClient,
                        TokenVerifier, require_permission, session_from_claims)
@@ -831,7 +832,7 @@ def create_app(repository: DocumentRepository | None = None, token: str | None =
                identity: IdentityConfig | None | Literal['environment'] = 'environment',
                verifier: TokenVerifier | None = None, admin: KeycloakAdmin | None = None,
                clock=lambda: datetime.now(timezone.utc), lift_bans_every: float | None = 60,
-               token_checker=check_openai, provider: Provider | None = None) -> FastAPI:
+               token_checkers=CHECKERS, providers: dict[str, Provider] | None = None) -> FastAPI:
     configured_version = os.environ.get('XDS_VERSION_FILE')
     version_file = Path(configured_version) if configured_version else Path(__file__).resolve().parents[3]/'release/version.json'
     version = json.loads(version_file.read_text())['version']
@@ -927,9 +928,9 @@ def create_app(repository: DocumentRepository | None = None, token: str | None =
 
     app.include_router(administration_router(administrator, keycloak, store, audit, clock))
     vault = TokenVault(Path(os.environ.get('XDS_DATA_DIR', './data')) / 'tokens', os.environ.get('XDS_TOKEN_KEY', ''))
-    app.include_router(tokens_router(session, vault, audit, clock, token_checker))
+    app.include_router(tokens_router(session, vault, audit, clock, token_checkers))
     prompt_store = PromptStore(Path(os.environ.get('XDS_DATA_DIR', './data')) / 'prompts')
-    app.include_router(agent_router(session, vault, prompt_store, audit, clock, provider or OpenAiProvider()))
+    app.include_router(agent_router(session, vault, prompt_store, audit, clock, providers or default_providers()))
 
     def validate_document(raw: bytes) -> None:
         try:

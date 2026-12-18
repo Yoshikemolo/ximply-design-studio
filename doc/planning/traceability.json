@@ -1009,12 +1009,16 @@
         "SC-0152",
         "SC-0153",
         "SC-0154",
-        "SC-0157"
+        "SC-0157",
+        "SC-0159"
       ],
       "implementation": [
         "services/api/src/external_tokens.py",
         "apps/web/src/app/app.component.ts",
         "services/api/src/agent_tools.py",
+        "services/api/src/providers.py",
+        "packages/domain/src/agent-providers.ts",
+        "apps/web/src/app/agent-providers.service.ts",
         "packages/domain/src/agent-prompts.ts",
         "packages/domain/src/agent-result.ts",
         "apps/web/src/app/agent-tools.service.ts",
@@ -1025,6 +1029,8 @@
         "services/api/tests/test_external_tokens.py",
         "apps/web/tests/session.test.ts",
         "services/api/tests/test_agent_tools.py",
+        "services/api/tests/test_providers.py",
+        "apps/web/tests/agent-providers.test.ts",
         "packages/domain/tests/agent-prompts.test.ts",
         "packages/domain/tests/agent-result.test.ts",
         "apps/web/tests/agent-tools.test.ts"
@@ -1032,7 +1038,8 @@
       "evidence": [
         "doc/changelog/0.11.0.md",
         "doc/changelog/0.12.0.md",
-        "doc/changelog/0.13.3.md"
+        "doc/changelog/0.13.3.md",
+        "doc/changelog/0.14.0.md"
       ]
     },
     {

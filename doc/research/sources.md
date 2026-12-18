@@ -34,6 +34,12 @@ No benchmark, dependency installation or Adobe compatibility test was performed.
 | [Golden Layout](https://github.com/golden-layout/golden-layout) | Multi-window layout manager | Evaluate behind an adapter, not assumed Angular compatibility |
 | [Electron security](https://www.electronjs.org/docs/latest/tutorial/security) | Isolation and narrow privileged access matter | Sandboxed renderer and validated IPC |
 | [Keycloak JS adapter](https://www.keycloak.org/securing-apps/javascript-adapter) | Public clients and in-memory bearer tokens | Code + PKCE; no client secret or persistent browser tokens |
+| [Claude vision](https://platform.claude.com/docs/en/build-with-claude/vision) | Images are read, not created or edited; 10 MB each once encoded | Claude offers vector results only |
+| [Claude API errors](https://platform.claude.com/docs/en/api/errors) | Error types, long requests and streaming | Streamed adapter with explained refusals |
+| [OpenRouter images](https://openrouter.ai/docs/guides/overview/multimodal/image-generation) | Image API with input references, PNG and transparency | OpenRouter adapter for pictures |
+| [OpenRouter provider routing](https://openrouter.ai/docs/guides/routing/provider-selection) | `zdr` and `data_collection` restrict a request | Data option applied to every request |
+| [OpenRouter zero data retention](https://openrouter.ai/docs/guides/features/zdr) | Some endpoints keep requests only against abuse, unless the account says ZDR only | The private option is worded accordingly |
+| [OpenRouter errors](https://openrouter.ai/docs/api/reference/errors-and-debugging) | Errors also arrive inside a 200 answer | Both places are checked |
 | [MCP authorization](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization) | Authorization is a protocol boundary | Pin SDK/protocol and enforce resource-scoped delegated access |
 | [BroadcastChannel](https://developer.mozilla.org/en-US/docs/Web/API/Broadcast_Channel_API) | Same-origin browsing contexts exchange messages | Window coordination capability, not cross-origin token transport |
 | [SonarQube gates](https://docs.sonarsource.com/sonarqube-server/quality-standards-administration/managing-quality-gates/introduction-to-quality-gates) | Quality gates evaluate analysis conditions | Strict project policy plus explicit metrics checks |

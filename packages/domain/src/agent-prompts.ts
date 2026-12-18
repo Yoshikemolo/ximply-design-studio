@@ -9,6 +9,10 @@ export type AgentScope = "selection" | "document";
 export type AgentOutput = "bitmap" | "vector";
 
 export interface AgentRequest {
+  /** The provider the panel named as the receiver (SC-0159). */
+  provider?: "openai" | "anthropic" | "openrouter";
+  /** The data option the panel showed with it, for the provider that has one. */
+  dataPolicy?: "private" | "account";
   prompt: string;
   action: AgentAction;
   scope: AgentScope;
@@ -38,6 +42,15 @@ export const AGENT_ACTIONS: readonly { action: AgentAction; title: string; needs
   { action: "remove-background", title: "Clean the background", needsPrompt: false },
   { action: "remove-object", title: "Remove an object", needsPrompt: true },
   { action: "vectorize", title: "Convert to paths and groups", needsPrompt: false },
+];
+
+/** What the panel tells a visitor it can do. Every action is in one entry, and nothing else is promised. */
+export const AGENT_OFFER: readonly { icon: string; title: string; text: string; actions: readonly AgentAction[] }[] = [
+  { icon: "paintbrush", title: "Change the style", text: "Give a drawing another style, or have it reinterpreted in the style you name.", actions: ["style", "reinterpret"] },
+  { icon: "scale-up", title: "Improve pictures", text: "Rescale them to a higher resolution, sharpen them and remove noise.", actions: ["upscale", "enhance"] },
+  { icon: "eraser", title: "Clean them up", text: "Remove a watermark, the background or an object you name.", actions: ["remove-watermark", "remove-background", "remove-object"] },
+  { icon: "path", title: "Convert to paths", text: "Redraw a picture as editable paths and groups.", actions: ["vectorize"] },
+  { icon: "ai-tools", title: "Ask in your own words", text: "Write what to do with the selected objects or with the whole document.", actions: ["free"] },
 ];
 
 export const MAX_SAVED_PROMPTS = 200;
