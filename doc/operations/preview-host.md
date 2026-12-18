@@ -55,6 +55,23 @@ a shell with another Node still produces the same build; `-NodeVersion` changes 
 Useful switches: `-SkipTests` when the suite has just been run, `-KeepReleases`,
 `-Domain`, `-Server`, `-User` and `-IdentityFile` for another host or key.
 
+## The API and the sign-in
+
+Since 0.14.1 the page works with an API on the same host and signs in with x-iam, at
+`https://iam.ximplicity.es`, realm `xds`. Without them it falls back to demo mode.
+
+`scripts/deploy-preview-api.sh` publishes the API from a committed checkout, before the
+page. It builds the image locally, copies it, starts it on loopback and keeps the previous
+version when the new one does not start. Then it installs `infra/preview/xds.ximplicity.es.conf`
+if nginx accepts it. Everything lives in `/opt/xds-api`; the data is in the volume
+`xds-api_data`.
+
+- The secrets are in `/opt/xds-api/.env`, made on the host. Losing `XDS_TOKEN_KEY` makes the
+  provider tokens of every user unreadable.
+- Each account keeps up to 50 documents and 250 MB, and 30 projects. Nothing is stored when
+  the disk has less than 10 GB free, which protects the other sites.
+- There is no automatic backup of this volume yet.
+
 ## Returning to the release before it
 
 ```
@@ -66,6 +83,6 @@ nginx. Nothing is deleted, so the two can be swapped as often as needed.
 
 ## What this does not do
 
-It does not build a container, does not touch the sites that share the host, does not
+The page release builds no container, does not touch the sites that share the host, does not
 change any DNS record and does not publish a version number. A published preview is
 evidence that the build runs in a browser at that address, nothing more.

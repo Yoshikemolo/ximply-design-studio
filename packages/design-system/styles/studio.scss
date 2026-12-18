@@ -1634,6 +1634,15 @@ textarea {
   gap: 8px;
   margin: 18px 0;
 }
+.saved-project {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  img {
+    width: 14px;
+    height: 14px;
+  }
+}
 .project-row {
   display: flex;
   justify-content: space-between;

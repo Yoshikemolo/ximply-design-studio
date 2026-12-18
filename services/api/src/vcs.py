@@ -29,7 +29,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
 
-from .identity import AuditLog, IdentityError, require_permission
+from .identity import AuditLog, IdentityError, require_free_space, require_permission
 
 DOCUMENT_PATH = 'documents/main.xds.json'
 MANIFEST_PATH = 'xds-project.json'
@@ -39,6 +39,8 @@ MAX_COMMENT = 4000
 PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 MAX_DOCUMENT = 35_000_000
 MAX_LOG = 400
+# What one user may create where projects are private, which is where strangers may hold a licence.
+MAX_PROJECTS = 30
 GIT_TIMEOUT = 60
 RESOURCE = re.compile(r'^xds-resource:([0-9a-f]{64})\.(png|jpg|webp|gif)$')
 DATA_URL = re.compile(r'^data:image/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=\s]+)$')
@@ -194,6 +196,19 @@ class ProjectStore:
             raise VcsError(404, 'Unknown project')
         return folder
 
+    @property
+    def open_to_all(self) -> bool:
+        """Whether everyone with the licence works on every project, as a trusted local team does."""
+        return os.environ.get('XDS_PROJECTS_SHARED', '') == 'true'
+
+    def visible(self, project: str, subject: str) -> bool:
+        if self.open_to_all:
+            return True
+        try:
+            return json.loads((self.folder(project) / 'project.json').read_text(encoding='utf-8')).get('createdBy') == subject
+        except (OSError, ValueError, IdentityError):
+            return False
+
     def clone(self, project: str, subject: str) -> Path:
         """The user's own working clone, made from the shared repository the first time."""
         folder = self.folder(project)
@@ -203,16 +218,20 @@ class ProjectStore:
             self.git.run(folder, 'clone', '--quiet', '--', str(folder / 'origin.git'), str(clone))
         return clone
 
-    def projects(self) -> list[dict]:
+    def projects(self, subject: str) -> list[dict]:
         found = []
         for meta in sorted((self.root / 'projects').glob('*/project.json')):
             try:
-                found.append(json.loads(meta.read_text(encoding='utf-8')))
+                project = json.loads(meta.read_text(encoding='utf-8'))
             except (OSError, ValueError):
                 continue
+            if self.open_to_all or project.get('createdBy') == subject:
+                found.append(project)
         return sorted(found, key=lambda item: item.get('createdAt', ''), reverse=True)
 
     def create(self, name: str, document: Any, subject: str, author: tuple[str, str], now: datetime, thumbnail: bytes | None = None) -> dict:
+        if not self.open_to_all and len(self.projects(subject)) >= MAX_PROJECTS:
+            raise VcsError(507, f'An account keeps up to {MAX_PROJECTS} projects')
         project = uuid4().hex[:12]
         folder = self.root / 'projects' / project
         work = folder / 'clones' / hashlib.sha256(subject.encode()).hexdigest()[:24]
@@ -496,8 +515,13 @@ def vcs_router(session: Callable, store: ProjectStore, validate: Callable[[bytes
                clock: Callable[[], datetime]) -> APIRouter:
     router = APIRouter(tags=['change control'])
 
-    async def allowed(current: dict = Depends(session)) -> dict:
+    async def allowed(request: Request, current: dict = Depends(session)) -> dict:
         require_permission(current, 'change-control')
+        # Every route names its project here, so none can forget the check; one that belongs to
+        # someone else does not exist for this user.
+        project = request.path_params.get('project')
+        if project is not None and not await run_in_threadpool(store.visible, project, current['subject']):
+            raise VcsError(404, 'Unknown project')
         return current
 
     Current = Annotated[dict, Depends(allowed)]
@@ -508,6 +532,7 @@ def vcs_router(session: Callable, store: ProjectStore, validate: Callable[[bytes
         return name, email
 
     async def body_document(request: Request) -> tuple[Any, bytes]:
+        await run_in_threadpool(require_free_space, store.root)
         chunks, size = [], 0
         async for chunk in request.stream():
             size += len(chunk)
@@ -548,7 +573,7 @@ def vcs_router(session: Callable, store: ProjectStore, validate: Callable[[bytes
 
     @router.get('/api/vcs/projects')
     async def projects(current: Current):
-        return {'projects': await run_in_threadpool(store.projects)}
+        return {'projects': await run_in_threadpool(store.projects, current['subject'])}
 
     @router.post('/api/vcs/projects', status_code=201)
     async def create(request: Request, current: Current):

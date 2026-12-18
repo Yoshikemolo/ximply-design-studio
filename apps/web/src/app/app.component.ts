@@ -3015,7 +3015,8 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       }));
   }
   /** The badge states that this preview stores work locally; it opens the local service settings. */
-  openServerSettings() { this.dismissMenus(); this.dialog.set(true); void this.refreshProjects(); }
+  openServerSettings() { this.dismissMenus(); this.openServerDialog(); if (!this.serverAccount() && this.session.state() !== "signed-out") void this.refreshProjects(); }
+  openServerDialog() { this.dialog.set(true); if (this.serverAccount()) void this.refreshProjects(); }
   openSettings() {
     this.settings.set(true);
     this.recording.set(null);
@@ -3613,8 +3614,10 @@ export class AppComponent implements AfterViewInit, OnDestroy {
         false,
       );
   }
+  /** A signed-in user stores with their own session; without one, the operator's API token of a local server. */
+  readonly serverAccount = computed(() => this.session.state() === "signed-in");
   async serverRequest(path: string, method = "GET", body?: unknown) {
-    const response = await fetch("/api/" + path, {
+    const response = this.serverAccount() ? await this.session.request("/api/" + path, { method, ...(body ? { body: JSON.stringify(body) } : {}) }) : await fetch("/api/" + path, {
       method,
       headers: {
         Authorization: "Bearer " + this.apiToken(),
@@ -3622,18 +3625,21 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       },
       body: body ? JSON.stringify(body) : undefined,
     });
+    if (!response) throw new Error(this.t("The server is unreachable."));
     if (!response.ok)
       throw new Error(
         response.status === 401
-          ? "Enter the local API token from your environment file."
-          : `Server request failed (${response.status}).`,
+          ? this.serverAccount() ? this.t("Your sign-in has ended; sign in again.") : "Enter the local API token from your environment file."
+          : response.status === 507
+            ? this.t("There is no room left for your projects on the server; delete one first.")
+            : `Server request failed (${response.status}).`,
       );
-    return response.json();
+    return response.status === 204 ? null : response.json();
   }
   async refreshProjects() {
     try {
       this.projects.set(await this.serverRequest("projects"));
-      this.editor.status.set("Connected to local document service");
+      this.editor.status.set(this.t(this.serverAccount() ? "Your projects on the server are up to date" : "Connected to local document service"));
     } catch (error) {
       this.notify(error);
     }
@@ -3643,7 +3649,19 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       await this.serverRequest("projects", "POST", this.editor.document());
       this.editor.markSaved();
       await this.refreshProjects();
-      this.editor.status.set("Project saved to local server");
+      this.editor.status.set(this.t(this.serverAccount() ? "Project saved to your account" : "Project saved to local server"));
+    } catch (error) {
+      this.notify(error);
+    }
+  }
+  deleteServer(project: { id: string; name: string }) {
+    this.confirmation.set({ title: this.t("Delete the saved project?"), message: `${project.name}. ${this.t("It is deleted from the server and cannot be recovered; an open copy stays open.")}`,
+      action: this.t("Delete"), deletes: true, run: () => { void this.removeServer(project.id); } });
+  }
+  async removeServer(id: string) {
+    try {
+      await this.serverRequest("projects/" + encodeURIComponent(id), "DELETE");
+      await this.refreshProjects();
     } catch (error) {
       this.notify(error);
     }

@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import threading
 import time
 import urllib.error
@@ -403,6 +404,15 @@ class AuditLog:
                            'change': change, **detail}, sort_keys=True)
         with self._lock, self.path.open('a', encoding='utf-8') as handle:
             handle.write(line + '\n')
+
+
+def require_free_space(directory: Path) -> None:
+    """Refuses to store anything more when the disk, which a host may share, is nearly full."""
+    reserved = int(os.environ.get('XDS_MIN_FREE_MB', '0')) * 1_000_000
+    while not directory.exists() and directory != directory.parent:
+        directory = directory.parent
+    if reserved and shutil.disk_usage(directory).free < reserved:
+        raise IdentityError(507, 'The server has no room to store more; nothing was saved')
 
 
 def valid_user_id(user_id: str) -> str:

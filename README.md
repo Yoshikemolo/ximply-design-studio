@@ -85,8 +85,8 @@ keyboard shortcuts, cleanup and development commands.
 - Advanced mode with a local Keycloak: sign-in with PKCE, time-limited licences with tiers
   (Free, Pro, Teams, Studio and Enterprise, all equal for now), a Demo or tier badge after the
   logo, and an administration workspace for users, roles and permissions, licences and
-  documents, with bulk actions and typed filters. The online preview has no Keycloak and runs
-  in demo mode.
+  documents, with bulk actions and typed filters. The online preview signs in with
+  x-iam, the owner's identity service; visitors keep the demo mode.
 - Convert to pixel image, the advanced tools block, the Properties, AI Tools and History tabs
   and each user's own OpenAI, Claude or OpenRouter API token, set in AI Tools or in
   Settings > External tokens.

@@ -38,7 +38,7 @@ class ChangeControlTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(folder.cleanup)
         self.data = Path(folder.name)
-        patcher = mock.patch.dict('os.environ', {'XDS_DATA_DIR': folder.name, 'XDS_TOKEN_KEY': Fernet.generate_key().decode()})
+        patcher = mock.patch.dict('os.environ', {'XDS_DATA_DIR': folder.name, 'XDS_PROJECTS_SHARED': 'true', 'XDS_TOKEN_KEY': Fernet.generate_key().decode()})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.client = TestClient(create_app(FileDocumentRepository(self.data / 'p'), 'x' * 40, identity=CONFIG,
@@ -189,6 +189,33 @@ class ChangeControlTests(unittest.TestCase):
         bea_log = self.call('POST', project + '/pull', bearer=self.bea, expect=200)
         self.assertEqual('#0000ff', self.call('GET', project + '/document', bearer=self.bea)['document']['layers'][0]['fill'])
         self.assertFalse(bea_log['status']['merging'])
+
+    def test_projects_are_private_unless_the_server_shares_them(self):
+        project = self.project()
+        sha = self.call('GET', project + '/log')['commits'][0]['sha']
+        with mock.patch.dict('os.environ', {'XDS_PROJECTS_SHARED': ''}):
+            self.assertEqual([], self.call('GET', '/projects', bearer=self.bea, expect=200)['projects'])
+            self.assertEqual(1, len(self.call('GET', '/projects', expect=200)['projects']))
+            self.call('GET', project + '/document', expect=200)
+            # Every route of a project refuses a stranger, the administrator included, with the same answer.
+            routes = [(method.upper(), path) for path, methods in self.client.app.openapi()['paths'].items() for method in methods
+                      if path.startswith('/api/vcs/projects/{project}')]
+            self.assertGreater(len(routes), 18)
+            for bearer in (self.bea, admin_token()):
+                for method, path in routes:
+                    for name, value in (('project', project.split('/')[-1]), ('sha', sha), ('comment', 'x'), ('name', 'main')):
+                        path = path.replace('{' + name + '}', value)
+                    body = {'document': document(), 'message': 'm', 'name': 'b', 'ref': 'main', 'text': 't', 'path': 'p', 'side': 'mine'}
+                    answer = self.client.request(method, path, headers={'Authorization': 'Bearer ' + bearer}, json=body)
+                    self.assertEqual((404, 'Unknown project'), (answer.status_code, answer.json()['detail']), (method, path))
+            with mock.patch('src.vcs.MAX_PROJECTS', 1):
+                self.call('POST', '/projects', {'name': 'Second', 'document': document()}, expect=507)
+
+    def test_nothing_is_stored_when_the_disk_is_nearly_full(self):
+        project = self.project()
+        with mock.patch.dict('os.environ', {'XDS_MIN_FREE_MB': '999999999'}):
+            self.commit(project, '#ff0000', expect=507)
+            self.call('POST', '/projects', {'name': 'Second', 'document': document()}, expect=507)
 
     def test_undo_and_redo_follow_the_journal_and_spare_shared_commits(self):
         project = self.project()

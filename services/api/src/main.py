@@ -24,11 +24,14 @@ from .agent_tools import PromptStore, agent_router
 from .providers import Provider, default_providers
 from .vcs import ProjectStore, VcsError, vcs_router
 from .identity import (PERMISSIONS, AuditLog, IdentityConfig, IdentityError, KeycloakAdmin, KeycloakAdminClient,
-                       TokenVerifier, require_permission, session_from_claims)
+                       TokenVerifier, require_free_space, require_permission, session_from_claims)
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 MAX_DOCUMENT = 35_000_000
 MAX_STORAGE = 512_000_000
+# What one signed-in user may keep, so that nobody fills the store of everyone.
+MAX_OWNER_DOCUMENTS = 50
+MAX_OWNER_STORAGE = 250_000_000
 Color = Annotated[str, Field(pattern=r'^#[0-9a-fA-F]{6}$')]
 Paint = Annotated[str, Field(pattern=r'^(#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?|none)$')]
 Number = Annotated[float, Field(allow_inf_nan=False, strict=True)]
@@ -723,7 +726,8 @@ class Document(BaseModel):
 class DocumentRepository(Protocol):
     def create(self, document: Document, owner: str | None = None) -> str: ...
     def read(self, identifier: str) -> Document: ...
-    def list(self) -> list[dict]: ...
+    def owner(self, identifier: str) -> str | None: ...
+    def list(self, owner: str | None = None) -> list[dict]: ...
     def describe(self) -> list[dict]: ...
     def delete(self, identifier: str) -> None: ...
 
@@ -733,14 +737,23 @@ class FileDocumentRepository:
     def __init__(self, directory: Path):
         self.directory = directory
         self.lock = Lock()
+        # A host with many users gives the whole store more room; each user keeps the limit above.
+        self.max_storage = int(os.environ.get('XDS_MAX_STORAGE_MB', '0')) * 1_000_000
+        self.max_documents = int(os.environ.get('XDS_MAX_DOCUMENTS', '0')) or 500
 
     def create(self, document: Document, owner: str | None = None) -> str:
         payload = document.model_dump_json(exclude_none=True)
+        size = len(payload.encode())
         with self.lock:
             self.directory.mkdir(parents=True, exist_ok=True)
+            require_free_space(self.directory)
             files = list(self.directory.glob('*.json'))
-            if len(files) >= 500 or sum(path.stat().st_size for path in files) + len(payload.encode()) > MAX_STORAGE:
+            if len(files) >= self.max_documents or sum(path.stat().st_size for path in files) + size > (self.max_storage or MAX_STORAGE):
                 raise HTTPException(507, 'Local artifact storage limit reached')
+            if owner:
+                own = [path for path in files if self.owner(path.stem) == owner]
+                if len(own) >= MAX_OWNER_DOCUMENTS or sum(path.stat().st_size for path in own) + size > MAX_OWNER_STORAGE:
+                    raise HTTPException(507, 'You have reached the space of your account; delete a saved project first')
             identifier = str(uuid4())
             temporary = None
             try:
@@ -761,6 +774,8 @@ class FileDocumentRepository:
             return identifier
 
     def owner(self, identifier: str) -> str | None:
+        if not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', identifier):
+            return None
         try:
             return json.loads((self.directory / 'meta' / f'{identifier}.json').read_text(encoding='utf-8')).get('owner')
         except (OSError, ValueError):
@@ -798,9 +813,11 @@ class FileDocumentRepository:
         except ValidationError:
             raise HTTPException(500, 'Stored project is invalid') from None
 
-    def list(self) -> list[dict]:
+    def list(self, owner: str | None = None) -> list[dict]:
+        """The newest documents: those of one owner, or of everyone for the operator and administration."""
         result = []
-        for path in sorted(self.directory.glob('*.json'), key=lambda p: p.stat().st_mtime, reverse=True)[:500]:
+        paths = [path for path in self.directory.glob('*.json') if owner is None or self.owner(path.stem) == owner]
+        for path in sorted(paths, key=lambda p: p.stat().st_mtime, reverse=True)[:self.max_documents]:
             try:
                 document = self.read(path.stem)
                 result.append({'id': path.stem, 'name': document.name,
@@ -866,11 +883,17 @@ def create_app(repository: DocumentRepository | None = None, token: str | None =
 
     @app.get('/api/health', tags=['health'])
     def health():
-        return {'status': 'ok', 'mode': 'single-user-local-preview', 'storageConfigured': len(secret) >= 32, 'version': version}
+        return {'status': 'ok', 'mode': 'single-user-local-preview', 'storageConfigured': len(secret) >= 32 or oidc is not None, 'version': version}
 
-    @app.get('/api/projects', dependencies=[Depends(storage_owner)], tags=['projects'])
-    async def projects():
-        return await run_in_threadpool(store.list)
+    async def owned(identifier: str, owner: str | None = Depends(storage_owner)) -> str:
+        """A signed-in user reaches only their own documents; those of others do not exist for them."""
+        if owner is not None and await run_in_threadpool(store.owner, identifier) != owner:
+            raise HTTPException(404, 'Project not found')
+        return identifier
+
+    @app.get('/api/projects', tags=['projects'])
+    async def projects(owner: str | None = Depends(storage_owner)):
+        return await run_in_threadpool(store.list, owner)
 
     @app.post('/api/projects', status_code=201, tags=['projects'],
               openapi_extra={'requestBody': {'required': True, 'content': {'application/json': {'schema': inline_document_schema()}}}})
@@ -888,9 +911,13 @@ def create_app(repository: DocumentRepository | None = None, token: str | None =
         identifier = await run_in_threadpool(store.create, document, owner)
         return {'id': identifier, 'name': document.name}
 
-    @app.get('/api/projects/{identifier}', dependencies=[Depends(storage_owner)], response_model=Document, response_model_exclude_none=True, tags=['projects'])
-    async def read(identifier: str):
+    @app.get('/api/projects/{identifier}', response_model=Document, response_model_exclude_none=True, tags=['projects'])
+    async def read(identifier: str = Depends(owned)):
         return await run_in_threadpool(store.read, identifier)
+
+    @app.delete('/api/projects/{identifier}', status_code=204, tags=['projects'])
+    async def remove(identifier: str = Depends(owned)):
+        await run_in_threadpool(store.delete, identifier)
 
     async def session(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> dict:
         if oidc is None or tokens is None:

@@ -194,6 +194,31 @@ class AdministrationTests(unittest.TestCase):
         self.assertEqual(404, self.call('DELETE', '/api/admin/documents/not-an-id').status_code)
         self.assertEqual(0, next(user for user in self.call('GET', '/api/admin/users').json()['users'] if user['id'] == USER)['documents'])
 
+    def test_a_user_reaches_only_their_own_documents(self):
+        ana, bea = ({'Authorization': 'Bearer ' + bearer} for bearer in (licensed(), licensed(sub='11111111-2222-4333-8444-555555555555')))
+        operator = {'Authorization': 'Bearer ' + 'x' * 40}
+        mine = self.client.post('/api/projects', json=DOCUMENT, headers=ana).json()['id']
+        loose = self.client.post('/api/projects', json=DOCUMENT, headers=operator).json()['id']
+        self.assertEqual([mine], [entry['id'] for entry in self.client.get('/api/projects', headers=ana).json()])
+        self.assertEqual([], self.client.get('/api/projects', headers=bea).json())
+        self.assertEqual({mine, loose}, {entry['id'] for entry in self.client.get('/api/projects', headers=operator).json()})
+        for identifier, stranger in ((mine, bea), (loose, ana), ('..%2Fmeta', ana)):
+            for method in ('GET', 'DELETE'):
+                self.assertEqual(404, self.client.request(method, '/api/projects/' + identifier, headers=stranger).status_code)
+        self.assertEqual(200, self.client.get('/api/projects/' + mine, headers=ana).status_code)
+        self.assertEqual(204, self.client.delete('/api/projects/' + mine, headers=ana).status_code)
+        self.assertEqual(404, self.client.get('/api/projects/' + mine, headers=ana).status_code)
+
+    def test_one_account_cannot_fill_the_store_or_the_disk(self):
+        ana, bea = ({'Authorization': 'Bearer ' + bearer} for bearer in (licensed(), licensed(sub='11111111-2222-4333-8444-555555555555')))
+        save = lambda who: self.client.post('/api/projects', json=DOCUMENT, headers=who).status_code
+        with mock.patch('src.main.MAX_OWNER_DOCUMENTS', 1):
+            self.assertEqual([201, 507, 201], [save(ana), save(ana), save(bea)])
+        with mock.patch('src.main.MAX_OWNER_STORAGE', 10):
+            self.assertEqual(507, save(ana))
+        with mock.patch.dict('os.environ', {'XDS_MIN_FREE_MB': '999999999'}):
+            self.assertEqual(507, save(ana))
+
     def test_storage_refuses_invalid_sign_in(self):
         self.assertEqual(401, self.client.get('/api/projects', headers={'Authorization': 'Bearer ' + token(iss='other')}).status_code)
         self.assertEqual(401, self.client.get('/api/projects').status_code)

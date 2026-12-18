@@ -43,7 +43,7 @@
           ><button (click)="openExport()">{{ t("Export") }}…</button
           ><button (click)="printSelection()">{{ t("Print") }}</button>
           <hr />
-          <button (click)="dialog.set(true)">{{ t("Server") }}</button>
+          <button (click)="openServerDialog()">{{ t("Server") }}</button>
         </div>
       </details>
       <details>
@@ -1736,10 +1736,13 @@
           ×
         </button>
       </header>
-      <p>
-        Local preview: enter the token from your environment file. It stays in
-        memory for this session.
-      </p>
+      @if (serverAccount()) {
+      <p>{{ t("Your projects are saved to your account; nobody else can open them. Each save keeps a new copy.") }}</p>
+      } @else if (session.state() === "signed-out") {
+      <p>{{ t("Sign in to save your projects to your account.") }}</p>
+      <button class="sign-in" (click)="session.signIn()"><span class="sign-in-icon" aria-hidden="true"></span>{{ t("Sign in") }}</button>
+      } @else {
+      <p>{{ t("Local preview: enter the token from your environment file. It stays in memory for this session.") }}</p>
       <label class="wide-label"
         >{{ t("API token")
         }}<input
@@ -1748,16 +1751,22 @@
           [value]="apiToken()"
           (input)="apiToken.set(text($event))"
       /></label>
+      }
+      @if (session.state() !== "signed-out") {
       <div class="server-actions">
         <button class="primary" (click)="refreshProjects()">
-          {{ t("Connect") }}</button
+          {{ t(serverAccount() ? "Refresh" : "Connect") }}</button
         ><button (click)="saveServer()">{{ t("Save to server") }}</button>
       </div>
       <h3>{{ t("Saved projects") }}</h3>
       @for (project of projects(); track project.id) {
-        <button class="project-row" (click)="openServer(project.id)">
-          {{ project.name }}<span>{{ project.updatedAt.slice(0, 10) }}</span>
-        </button>
+        <div class="saved-project">
+          <button class="project-row" (click)="openServer(project.id)">
+            {{ project.name }}<span>{{ project.updatedAt.slice(0, 10) }}</span>
+          </button>
+          <button class="destructive" (click)="deleteServer(project)" [title]="t('Delete')" [attr.aria-label]="t('Delete') + ': ' + project.name"><img class="destructive-icon" src="/assets/icons/delete.svg" alt="" /></button>
+        </div>
+      }
       }
     </section>
   </div>
