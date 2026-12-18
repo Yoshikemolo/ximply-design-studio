@@ -24,11 +24,12 @@ None.
 
 ## New features
 
-None.
+- The header offers Create account beside Sign in and, signed in, Manage my account and Change password in the user's menu. Keycloak shows those pages; the editor never sees a password.
+- A button in the header shows the editor in full screen and leaves it, as F11 does. It follows Escape, and is hidden where the browser has no full screen.
 
 ## Improvements
 
-None.
+- The user's menu closes when the press lands outside it, like the other menus.
 
 ## Fixes
 
