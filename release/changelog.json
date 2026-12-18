@@ -30,6 +30,10 @@
         },
         {
           "type": "Engineering",
+          "description": "The pixel tests of text draw with the fonts the product carries, so they no longer depend on the fonts of the machine that runs them."
+        },
+        {
+          "type": "Engineering",
           "description": "Not tried on touch screens or in browsers other than Chrome."
         }
       ],
