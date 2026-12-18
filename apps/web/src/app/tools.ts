@@ -37,6 +37,7 @@ export type ToolId =
   | "selectLasso"
   | "direct"
   | "pen"
+  | "symmetricPen"
   | "addAnchor"
   | "deleteAnchor"
   | "convertAnchor"
@@ -110,6 +111,7 @@ export const TOOLS: ToolPlugin[] = [
   { id: "direct", label: "Direct selection", icon: "direct", group: "Select" },
   { id: "rotate", label: "Rotate", icon: "rotate", group: "Select" },
   { id: "hand", label: "Pan", icon: "hand", group: "Select" },
+  { id: "symmetricPen", label: "Symmetric Bézier", icon: "symmetricPen", group: "Draw" },
   ...(
     [
       "pen",
@@ -223,7 +225,7 @@ export const TOOL_FAMILIES: ToolFamily[] = [
   {
     id: "pen",
     label: "Bézier tools",
-    tools: ["pen", "addAnchor", "deleteAnchor", "convertAnchor"],
+    tools: ["pen", "symmetricPen", "addAnchor", "deleteAnchor", "convertAnchor"],
   },
   {
     id: "shape",

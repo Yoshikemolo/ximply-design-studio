@@ -1,11 +1,46 @@
 {
-  "currentVersion": "0.13.7",
+  "currentVersion": "0.13.8",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "b6f77aae5f066cc5f5e8aa54699d8dcc84a96387007299d30cb78a4f3f7fd6ae"
   },
   "entries": [
+    {
+      "version": "0.13.8",
+      "date": "2026-12-18",
+      "summary": "Symmetric Bezier: draw one side and see it mirrored about an axis you can move and turn while drawing",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Symmetric Bezier, beside the Pen: draw one side of a shape and the other appears mirrored about a red dashed axis, anchors and handles included."
+        },
+        {
+          "type": "Feature",
+          "description": "The axis changes while you draw: drag either end to move it or the round handle at its centre to turn it, with Shift to keep it on the angle increment."
+        },
+        {
+          "type": "Feature",
+          "description": "Returning to the axis closes the shape as one path; away from it, Enter, Escape or another tool leaves the two sides in a group."
+        },
+        {
+          "type": "Engineering",
+          "description": "The reflection geometry is a domain module checked against the reflection matrix; the axis is session state that undo restores and that no document or export contains."
+        },
+        {
+          "type": "Engineering",
+          "description": "The pixel tests of text draw with the fonts the product carries, so they no longer depend on the fonts of the machine that runs them."
+        },
+        {
+          "type": "Engineering",
+          "description": "Not tried on touch screens or in browsers other than Chrome."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.13.8.md",
+      "source": "doc/changelog/0.13.8.md"
+    },
     {
       "version": "0.13.7",
       "date": "2026-09-24",

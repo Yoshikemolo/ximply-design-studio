@@ -689,6 +689,22 @@ hr {
   stroke-dasharray: none;
   fill: none;
 }
+/* The axis of the symmetric Pen; its handles are those of the bounding box. */
+.symmetry-overlay .symmetry-axis {
+  stroke: #e5343d;
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+}
+.symmetry-overlay .symmetry-stem {
+  stroke: #0d59f2;
+  stroke-width: 1.5;
+  stroke-dasharray: none;
+}
+.symmetry-overlay .symmetry-handle {
+  fill: #ffffff;
+  stroke: #0d59f2;
+  stroke-width: 1.5;
+}
 .page-overlay { overflow: visible; }
 .page-overlay .page-shade {
   fill: #0b0e14aa;

@@ -161,3 +161,4 @@
 | [SC-0155 — A thumbnail kept with each commit](SC-0155.md) |
 | [SC-0156 — Comments on commits](SC-0156.md) |
 | [SC-0157 — Bitmap or vector result](SC-0157.md) |
+| [SC-0158 — Drawing about an axis of symmetry](SC-0158.md) |

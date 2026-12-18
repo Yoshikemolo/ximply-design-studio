@@ -167,7 +167,7 @@ export function nearestSegment(
   return nearest;
 }
 export function rotationFromDrag(
-  layer: Layer,
+  layer: Pick<Layer, "rotation" | "x" | "y" | "width" | "height">,
   start: Point,
   end: Point,
   snap = false,
