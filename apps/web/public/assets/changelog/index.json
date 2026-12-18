@@ -1,11 +1,54 @@
 {
-  "currentVersion": "0.14.0",
+  "currentVersion": "0.14.1",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "b6f77aae5f066cc5f5e8aa54699d8dcc84a96387007299d30cb78a4f3f7fd6ae"
   },
   "entries": [
+    {
+      "version": "0.14.1",
+      "date": "2026-12-18",
+      "summary": "The online preview gets its API: sign in, save projects to your account and use the advanced tools with a licence",
+      "breakingChanges": [
+        "Change control projects are private to whoever creates them. A local server for a trusted team keeps sharing them by setting `XDS_PROJECTS_SHARED` to `true`, as `compose.local.yaml` now does.",
+        "A signed-in user no longer sees the documents saved with the API token of a local server. The operator still sees them with that token.",
+        "Migration: on a server started in another way than `scripts/local`, set `XDS_PROJECTS_SHARED=true` for the API to keep sharing projects. Documents saved with the API token stay where they are: open them with that token and save them again once signed in."
+      ],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Signed in, Server saves projects to your account, lists them and deletes them. It no longer asks for an API token."
+        },
+        {
+          "type": "Improvement",
+          "description": "A visitor who opens Server is offered to sign in."
+        },
+        {
+          "type": "Security",
+          "description": "A signed-in user could list and open the documents of every other user through the API. Each one now reaches only their own. No public server was affected, as the API had only run locally."
+        },
+        {
+          "type": "Security",
+          "description": "A user with the change control licence could open the projects of everyone; see the breaking changes."
+        },
+        {
+          "type": "Security",
+          "description": "Each account has a limit of documents, space and projects, and a server can stop storing before its disk is full."
+        },
+        {
+          "type": "Security",
+          "description": "The online preview has a content security policy."
+        },
+        {
+          "type": "Engineering",
+          "description": "`infra/preview` and `scripts/deploy-preview-api.sh` publish the API of the online preview."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.14.1.md",
+      "source": "doc/changelog/0.14.1.md"
+    },
     {
       "version": "0.14.0",
       "date": "2026-12-18",

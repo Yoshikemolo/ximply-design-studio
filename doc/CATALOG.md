@@ -71,6 +71,7 @@ Generated titles and paths only; authoritative content remains in each linked do
 - [REL-0043 — Vector results from pictures](changelog/0.13.7.md)
 - [REL-0044 — Drawing with symmetry](changelog/0.13.8.md)
 - [REL-0045 — OpenAI, Claude or OpenRouter in AI Tools](changelog/0.14.0.md)
+- [REL-0046 — Accounts on the online preview](changelog/0.14.1.md)
 - [REL-0004 — First local drawing and image-retouching preview](changelog/0.2.0-alpha.1.md)
 - [REL-0005 — Validated local container preview](changelog/0.2.0-alpha.2.md)
 - [REL-0006 — Drawing workbench preview](changelog/0.3.0-alpha.1.md)
