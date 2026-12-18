@@ -33,6 +33,7 @@ export const COMMANDS: Command[] = [
     spray: ["Symbol sprayer", "Shift+S"],
   }).map(([id, [label, key]]) => ({ id: "tool." + id, label, keys: [key] })),
   ...Object.entries({
+    symmetricPen: "Symmetric Bézier",
     rounded: "Rounded rectangle",
     polygon: "Polygon",
     star: "Star",

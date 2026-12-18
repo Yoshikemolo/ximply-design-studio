@@ -209,7 +209,7 @@
       @case ("not-configured") {}
       @case ("loading") {}
       @default {
-        <button class="sign-in" (click)="session.signIn()" [title]="t(session.message() || 'Sign in or register to use advanced capabilities.')"><img src="/assets/icons/user.svg" alt="" />{{ t("Sign in") }}</button>
+        <button class="sign-in" (click)="session.signIn()" [title]="t(session.message() || 'Sign in or register to use advanced capabilities.')"><span class="sign-in-icon" aria-hidden="true"></span>{{ t("Sign in") }}</button>
         <button class="sign-in register" (click)="session.register()" [title]="t('Create an account to use advanced capabilities.')">{{ t("Create account") }}</button>
       }
     }
@@ -532,11 +532,21 @@
                 }
               </svg>
             }
-            @if (preferences.pivotVisible() && editor.selectedLayers().length) {
+            @if (preferences.pivotVisible() && editor.selectedLayers().length && !editor.axisHandles()) {
               @let pivot = editor.pivot();
               <svg class="dimension-overlay pivot-overlay" [attr.viewBox]="'0 0 ' + editor.document().width + ' ' + editor.document().height" aria-hidden="true">
                 <circle class="pivot-mark" [class.moved]="editor.pivotMoved()" [class.grabbable]="editor.pivotGrabbable()" [attr.cx]="pivot.x" [attr.cy]="pivot.y" [attr.r]="5 / editor.zoom()" vector-effect="non-scaling-stroke"></circle>
                 <path class="pivot-cross" [attr.d]="'M' + (pivot.x - 9 / editor.zoom()) + ',' + pivot.y + 'H' + (pivot.x + 9 / editor.zoom()) + 'M' + pivot.x + ',' + (pivot.y - 9 / editor.zoom()) + 'V' + (pivot.y + 9 / editor.zoom())" vector-effect="non-scaling-stroke"></path>
+              </svg>
+            }
+            @if (editor.axisHandles(); as axis) {
+              <svg class="dimension-overlay symmetry-overlay" [attr.viewBox]="'0 0 ' + editor.document().width + ' ' + editor.document().height" aria-hidden="true">
+                <path class="symmetry-axis" [attr.d]="'M' + axis.a.x + ',' + axis.a.y + 'L' + axis.b.x + ',' + axis.b.y" vector-effect="non-scaling-stroke"></path>
+                <path class="symmetry-stem" [attr.d]="'M' + axis.centre.x + ',' + axis.centre.y + 'L' + axis.rotate.x + ',' + axis.rotate.y" vector-effect="non-scaling-stroke"></path>
+                @for (end of [axis.a, axis.b]; track $index) {
+                  <rect class="symmetry-handle" [attr.x]="end.x - editor.handleSize() / editor.zoom()" [attr.y]="end.y - editor.handleSize() / editor.zoom()" [attr.width]="2 * editor.handleSize() / editor.zoom()" [attr.height]="2 * editor.handleSize() / editor.zoom()" vector-effect="non-scaling-stroke"></rect>
+                }
+                <circle class="symmetry-handle" [attr.cx]="axis.rotate.x" [attr.cy]="axis.rotate.y" [attr.r]="6 / editor.zoom()" vector-effect="non-scaling-stroke"></circle>
               </svg>
             }
             @if (editor.cutPending(); as cut) {
@@ -1009,6 +1019,10 @@
                   @if (procedural.host) {<p class="typography-note">{{ t('Attached to a wall') }} · {{ t('Move or rotate the opening independently to detach it.') }}</p>} @else {<p class="typography-note">{{ t('Free-standing opening') }}</p>}
                 }
               </fieldset>
+            }
+            @if (editor.tool() === "symmetricPen") {
+              <p>{{ t("Draw one side; the other is mirrored about the red axis. Drag its ends to move it and the round handle to turn it, with Shift to constrain the angle. Return to the axis to close the shape. Enter finishes.") }}</p>
+              <button (click)="editor.finishPath()">{{ t("Finish path") }}</button>
             }
             @if (editor.tool() === "pen") {
               <p>

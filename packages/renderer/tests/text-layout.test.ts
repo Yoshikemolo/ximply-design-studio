@@ -1,4 +1,5 @@
 import { createCanvas } from "@napi-rs/canvas";
+import "./bundled-fonts";
 import { describe, expect, it } from "vitest";
 import { blankDocument, Layer, newLayer } from "../../domain/src/document";
 import { defaultTextLayout, defaultTypography } from "../../domain/src/text-layout";

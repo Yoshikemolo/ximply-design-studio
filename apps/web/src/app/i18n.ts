@@ -1007,6 +1007,9 @@ const ES: Record<string, string> = {
   "Add anchor": "Añadir punto de ancla",
   "Delete anchor": "Eliminar punto de ancla",
   "Convert anchor": "Convertir punto de ancla",
+  "Symmetric Bézier": "Bézier simétrico",
+  "Draw one side; the other is mirrored about the red axis. Drag its ends to move it and the round handle to turn it, with Shift to constrain the angle. Return to the axis to close the shape. Enter finishes.":
+    "Dibuja un lado; el otro se refleja respecto al eje rojo. Arrastra sus extremos para moverlo y el tirador redondo para girarlo, con Mayús para restringir el ángulo. Vuelve al eje para cerrar la forma. Intro termina.",
   Rotate: "Rotar",
   "Rounded rectangle": "Rectángulo redondeado",
   Line: "Línea",

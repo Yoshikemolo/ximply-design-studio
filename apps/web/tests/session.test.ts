@@ -284,6 +284,7 @@ describe('shell wiring (SC-0137)', () => {
     const header = template.slice(template.indexOf('@switch (session.state())'), template.indexOf('class="theme-toggle"'));
     const signedIn = header.slice(0, header.indexOf('@case ("not-configured")'));
     for (const call of ['session.accountUrl()', 'session.changePassword()', 'session.signOut()']) expect(signedIn).toContain(call);
+    expect(header.slice(signedIn.length)).toContain('class="sign-in-icon"');
     for (const call of ['session.signIn()', 'session.register()']) expect(header.slice(signedIn.length)).toContain(call);
   });
   it('shows the Admin menu only to administrators and never a token in the page', () => {

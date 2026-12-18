@@ -1937,13 +1937,15 @@ export class AppComponent implements AfterViewInit, OnDestroy {
               "select",
               "direct",
               "pen",
+              "symmetricPen",
               "addAnchor",
               "deleteAnchor",
               "convertAnchor",
               "reshape",
             ].includes(this.activeTool()),
             showHandles: this.editor.showHandles(),
-            boundingBox: this.editor.boundingBoxVisible(),
+            // The axis has handles of the same kind, so those of the box, idle here, step aside.
+            boundingBox: this.editor.boundingBoxVisible() && this.activeTool() !== "symmetricPen",
             meshNode: this.editor.meshNode()?.index,
             quad: this.activeTool() === "freeTransform" ? (this.editor.freeQuad() ?? this.editor.freeTransformQuad() ?? undefined) : undefined,
             outline: this.editor.outlineView(),
@@ -2904,7 +2906,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     const tool = this.activeTool();
     // Alt turns a tool into its partner while it is held, as in Illustrator.
     if (this.altHeld?.()) {
-      const partner: Partial<Record<ToolId, ToolId>> = { pen: "convertAnchor", addAnchor: "deleteAnchor", deleteAnchor: "addAnchor", path: "smooth", direct: "groupSelect", scissors: "addAnchor" };
+      const partner: Partial<Record<ToolId, ToolId>> = { pen: "convertAnchor", symmetricPen: "convertAnchor", addAnchor: "deleteAnchor", deleteAnchor: "addAnchor", path: "smooth", direct: "groupSelect", scissors: "addAnchor" };
       const other = partner[tool];
       if (other) return this.tools.find((t) => t.id === other)?.icon ?? other;
     }
@@ -2921,6 +2923,15 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   }
   rulerCursorPoint() {
     return this.preferences.rulersVisible() ? this.canvasCursorPosition() : null;
+  }
+  /** The part of the page on screen, in page units; undefined before there is a canvas. */
+  private visiblePage() {
+    const canvas = this.canvas?.nativeElement.getBoundingClientRect(), view = this.viewport?.nativeElement.getBoundingClientRect();
+    const zoom = this.editor.zoom();
+    if (!canvas?.width || !view?.width) return undefined;
+    const left = Math.max(0, view.left - canvas.left), top = Math.max(0, view.top - canvas.top);
+    const width = Math.min(canvas.width, view.right - canvas.left) - left, height = Math.min(canvas.height, view.bottom - canvas.top) - top;
+    return width > 0 && height > 0 ? { x: left / zoom, y: top / zoom, width: width / zoom, height: height / zoom } : undefined;
   }
   private canvasCursorPosition() {
     const cursor = this.cursorPoint();
@@ -2966,7 +2977,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       ? "grab"
       : this.activeTool() === "text"
         ? "text"
-        : ["select", "direct"].includes(this.activeTool())
+        : ["select", "direct"].includes(this.activeTool()) || (this.activeTool() === "symmetricPen" && this.editor.axisHover())
           ? "default"
           : "crosshair";
   }
@@ -2979,6 +2990,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     if (this.mobile?.()) this.toolsOpen.set(false);
     this.commitText();
     this.editor.setTool(id);
+    if (id === "symmetricPen") this.editor.showSymmetryAxis(this.visiblePage());
     const mode = ({ selectRectangle: "rectangle", selectEllipse: "ellipse", selectLasso: "lasso" } as const)[id as "selectRectangle" | "selectEllipse" | "selectLasso"];
     if (mode) this.preferences.setAreaSelection(mode);
     const family = this.families.find((f) => f.tools.includes(id));

@@ -16,7 +16,7 @@ capability_status: "local-preview"
 
 # Unreleased — Pending changes
 
-Changes after 0.13.7 are recorded here until the next release.
+Changes after 0.13.8 are recorded here until the next release.
 
 ## Breaking changes
 
@@ -30,6 +30,7 @@ None.
 ## Improvements
 
 - The user's menu closes when the press lands outside it, like the other menus.
+- The icon of the Sign in button has the accent colour, like its text.
 
 ## Fixes
 

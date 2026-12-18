@@ -288,7 +288,8 @@
         "SC-0112",
         "SC-0114",
         "SC-0116",
-        "SC-0117"
+        "SC-0117",
+        "SC-0158"
       ],
       "implementation": [
         "apps/web/src/app/editor.service.ts",
@@ -320,7 +321,8 @@
         "packages/domain/src/liquify.ts",
         "packages/domain/src/envelope.ts",
         "packages/domain/src/gradient-mesh.ts",
-        "apps/web/src/app/paint-buffer.ts"
+        "apps/web/src/app/paint-buffer.ts",
+        "packages/domain/src/symmetry.ts"
       ],
       "tests": [
         "packages/domain/tests/document.test.ts",
@@ -380,7 +382,9 @@
         "packages/domain/tests/gradient-mesh.test.ts",
         "apps/web/tests/gradient-mesh-editor.test.ts",
         "packages/renderer/tests/gradient-mesh.test.ts",
-        "apps/web/tests/paint-bounds.test.ts"
+        "apps/web/tests/paint-bounds.test.ts",
+        "packages/domain/tests/symmetry.test.ts",
+        "apps/web/tests/symmetric-pen.test.ts"
       ],
       "evidence": [
         "doc/implementation/PLAN-0002-0001.md",
@@ -388,7 +392,8 @@
         "doc/implementation/PLAN-0008-0004.md",
         "doc/implementation/PLAN-0008-0005.md",
         "doc/implementation/PLAN-0008-0006.md",
-        "doc/implementation/PLAN-0008-0007.md"
+        "doc/implementation/PLAN-0008-0007.md",
+        "doc/implementation/PLAN-0008-0009.md"
       ]
     },
     {

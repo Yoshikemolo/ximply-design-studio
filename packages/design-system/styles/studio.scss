@@ -689,6 +689,22 @@ hr {
   stroke-dasharray: none;
   fill: none;
 }
+/* The axis of the symmetric Pen; its handles are those of the bounding box. */
+.symmetry-overlay .symmetry-axis {
+  stroke: #e5343d;
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+}
+.symmetry-overlay .symmetry-stem {
+  stroke: #0d59f2;
+  stroke-width: 1.5;
+  stroke-dasharray: none;
+}
+.symmetry-overlay .symmetry-handle {
+  fill: #ffffff;
+  stroke: #0d59f2;
+  stroke-width: 1.5;
+}
 .page-overlay { overflow: visible; }
 .page-overlay .page-shade {
   fill: #0b0e14aa;
@@ -2589,6 +2605,14 @@ textarea,
   border: 1px solid var(--accent);
   border-radius: 6px;
   color: var(--accent);
+}
+/* The icon takes the colour of the text, which is the accent. */
+.sign-in-icon {
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  mask: url("/assets/icons/user.svg") no-repeat center / contain;
+  -webkit-mask: url("/assets/icons/user.svg") no-repeat center / contain;
 }
 .sign-in img {
   width: 14px;

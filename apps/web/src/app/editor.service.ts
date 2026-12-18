@@ -7,6 +7,7 @@ import { DEFAULT_GRADIENTS, FillPaint, GradientPaint, MAX_PATTERNS, MAX_SWATCHES
 import { openingHost, wallSnapPoint, WallSnap } from "./procedural-placement";
 import { BrushSettings, BrushType, BRUSH_TYPES, brushStamps, defaultBrush, validBrushSettings } from "../../../../packages/domain/src/brush";
 import { wallAxis, wallBoolean, WallOperation } from "../../../../packages/domain/src/wall-boolean";
+import { Area, axisCrossing, axisDistance, axisRotationHandle, defaultAxis, mirrorPath, moveAxisEnd, ON_AXIS, projectOnAxis, rotateAxis, symmetricPaths, SymmetryAxis } from "../../../../packages/domain/src/symmetry";
 import { MarginGuides, MARGIN_GUIDE_PREFIX, marginGuidePositions, readPageSetup, PageEdges, PageSize, PAGE_MAXIMUM, PAGE_MINIMUM, pageSizeFits, RegistrationMarks, REGISTRATION_LAYER_NAME, registrationFits, registrationLayer, resizePage } from "../../../../packages/domain/src/page-setup";
 import { Dimension, DimensionFormat, defaultDimensionFormat, dimensionGeometry } from "../../../../packages/domain/src/dimensions";
 import { LineEnds, defaultLineEnds, validLineEnds } from "../../../../packages/domain/src/line-endings";
@@ -102,6 +103,10 @@ import {
 import { CanvasRenderer } from "../../../../packages/renderer/src/canvas-renderer";
 import { ToolId } from "./tools";
 export type StyleScope = "fill" | "stroke" | "both";
+/** The ends of the axis of symmetry and the handle that turns it. */
+export type AxisHandle = "a" | "b" | "rotate";
+/** What a history step remembers beside the document, so undo brings it back with it. */
+interface StepState { pivot: { key: string; point: Point } | null; axis: SymmetryAxis | null }
 export type ContextAction = "duplicateSeries" | "copy" | "cut" | "paste" | "pasteInFront" | "pasteInBack" | "duplicate" | "toggleBoundingBox" | "displacement" | "rotation" | "group" | "ungroup" | "regroup" | "hide" | "show" | "delete" | "backward" | "forward" | "toBack" | "toFront" | "corner" | "smooth" | "collapseIncoming" | "collapseOutgoing" | "expandIncoming" | "expandOutgoing" | "deleteNode";
 export type ContextTarget = { revision: number; layerId: string } & (
   { kind: "object"; groupPath?: string[]; selectionIds?: string[] } |
@@ -768,6 +773,13 @@ export class EditorService {
   readonly shapeOptions = signal<ShapeOptions>({ ...DEFAULT_SHAPE });
   readonly activeNodes = signal<string[]>([]);
   readonly penId = signal<string | null>(null);
+  /** The axis the symmetric Pen draws about. It belongs to the session and is never saved. */
+  readonly symmetryAxis = signal<SymmetryAxis | null>(null);
+  /** The axis handle under the pointer, which a press would take instead of drawing. */
+  readonly axisHover = signal<AxisHandle | null>(null);
+  private axisGesture?: { handle: AxisHandle; start: Point; axis: SymmetryAxis; before: StudioDocument };
+  /** The path last drawn with its mirror, which undo can bring back half done. */
+  private symmetryId: string | null = null;
   /** The Pen adds and deletes anchors over a selected path unless this is turned off. */
   readonly autoAddDelete = signal(true);
   /** What the pointer would do if pressed now, shown as a mark beside the cursor. */
@@ -1311,6 +1323,7 @@ export class EditorService {
     this.selectedIds.set(tab.selectedIds);
     this.activeNodes.set([]);
     this.penId.set(null);
+    this.resetSymmetryAxis();
     this.renderer.prune(tab.document.layers);
     this.revision.update((x) => x + 1);
     this.savedEdits.set(tab.dirty ? -1 : this.edits());
@@ -2772,27 +2785,31 @@ export class EditorService {
    * Every history step carries the pivot it was taken with, so undo and redo return the
    * pivot of that step together with the artwork it belongs to.
    */
-  private commitStep(before: StudioDocument, pivot = this.pivotOverride()) {
-    this.history.commit(before, pivot);
+  private commitStep(before: StudioDocument, pivot = this.pivotOverride(), axis = this.symmetryAxis()) {
+    this.history.commit(before, { pivot, axis } satisfies StepState);
   }
-  private restorePivot() {
-    const restored = this.history.restored as { key: string; point: Point } | null;
-    this.pivotOverride.set(restored ?? null);
+  private stepState(): StepState { return { pivot: this.pivotOverride(), axis: this.symmetryAxis() }; }
+  private restoreStepState() {
+    const restored = this.history.restored as StepState | null;
+    this.pivotOverride.set(restored?.pivot ?? null);
+    // A step taken before there was an axis leaves the present one where it is.
+    if (restored?.axis) this.symmetryAxis.set(restored.axis);
+    this.resumeSymmetry();
   }
   undo() {
     this.penId.set(null);
     this.cancel();
     if (!this.history.canUndo) return;
-    this.document.set(this.history.undo(this.document(), this.pivotOverride()));
-    this.restorePivot();
+    this.document.set(this.history.undo(this.document(), this.stepState()));
+    this.restoreStepState();
     this.changed();
   }
   redo() {
     this.penId.set(null);
     this.cancel();
     if (!this.history.canRedo) return;
-    this.document.set(this.history.redo(this.document(), this.pivotOverride()));
-    this.restorePivot();
+    this.document.set(this.history.redo(this.document(), this.stepState()));
+    this.restoreStepState();
     this.changed();
   }
   /** Clears the active document to a blank one; undoable, and the result counts as unmodified. */
@@ -2813,6 +2830,7 @@ export class EditorService {
     const doc = parseDocument(text);
     this.commitStep(this.document());
     this.document.set(doc);
+    this.resetSymmetryAxis();
     this.activeNodes.set([]);
     this.selectedId.set(null);
     this.changed();
@@ -2827,6 +2845,7 @@ export class EditorService {
     const tool = override ?? this.tool();
     if (this.beginPageGesture(point)) return;
     if (this.startPivotDrag(point)) return;
+    if (tool === "symmetricPen" && this.startAxisDrag(point)) return;
     if(["wall","door","window","pillar","stair"].includes(tool)){this.startProcedural(tool as Procedural["type"],point);return;}
     if (tool === "dimensionChain") { this.startChainDimension(point); return; }
     if (tool === "dimensionRadius" || tool === "dimensionDiameter") { this.startDimension(point, tool === "dimensionRadius" ? "radius" : "diameter"); return; }
@@ -2857,10 +2876,10 @@ export class EditorService {
     if ((tool === "direct" || tool === "mesh") && this.startMesh(point, tool, modifiers)) return;
     if (tool === "mesh") { this.status.set("Click inside a shape to make it a gradient mesh, or inside a mesh to add a mesh point."); return; }
     if (tool === "paintBucket") { this.applyStyleAt(point); return; }
-    if (["rectangle", "ellipse", "path", "paintbrush", "pen", "line", "rounded", "polygon", "star", "arc", "spiral", "grid", "polar", "flare", "text"].includes(tool)) point = this.snap(point);
+    if (["rectangle", "ellipse", "path", "paintbrush", "pen", "symmetricPen", "line", "rounded", "polygon", "star", "arc", "spiral", "grid", "polar", "flare", "text"].includes(tool)) point = this.snap(point);
     if (tool === "hand" || (tool === "brush" && ["none", "transparent"].includes(this.fill()))) return;
     const before = structuredClone(this.document());
-    if (tool !== "pen" && !override) this.penId.set(null);
+    if (tool !== "pen" && tool !== "symmetricPen" && !override) this.penId.set(null);
     // Ctrl-click away from every object leaves the path being drawn open, and deselects.
     if (override && this.penId() && !this.pointHitsArtwork(point)) {
       this.finishPath();
@@ -2889,7 +2908,7 @@ export class EditorService {
       return;
     }
     if (tool === "zoom") return;
-    if (tool === "pen") {
+    if (tool === "pen" || tool === "symmetricPen") {
       this.startPen(point, before, modifiers);
       return;
     }
@@ -3144,6 +3163,7 @@ export class EditorService {
     if (this.pageGesture) { this.updatePageGesture(point); return; }
     if (this.cutPending()?.tool === "knife") this.cutPreview.set(point);
     if (this.pivotGesture) { this.setPivot(this.pivotPoint(point)); return; }
+    if (this.axisGesture) { this.dragAxis(point, !!modifiers.shift); return; }
     if(this.proceduralGesture){const g=this.proceduralGesture;const end=modifiers.shift?snapDirection(g.start,point,this.snapAngle()):(g.type==='wall'?this.wallTarget(g.start,point,g.id):this.snap(point));try{const layer=this.proceduralLayer(g.type,g.start,end,g.id);const next=syncProcedurals({...g.before,layers:[...g.before.layers,layer]});parseDocument(JSON.stringify(next));this.document.set(next);this.selectedId.set(layer.id);this.selectedIds.set([layer.id]);}catch{/* Keep the last valid preview. */}return;}
     if(this.dimensionLabelGesture){const layer=this.document().layers.find(l=>l.id===this.dimensionLabelGesture!.id)!;this.setLayer(layer.id,{dimension:{...layer.dimension!,labelPosition:localPoint(layer,point)}});return;}
     if (this.gradientGesture) { this.moveGradient(point, !!modifiers.shift); return; }
@@ -3266,6 +3286,7 @@ export class EditorService {
     } else if (g.mode === "freehand" || g.mode === "freehandEdit") this.dragFreehand(point, modifiers);
     else if (g.mode === "smoothDrag") this.dragSmooth(point);
     else if (g.mode === "brush" || g.mode === "eraser") this.paint(point);
+    this.syncMirror(g);
     g.last = point;
   }
   private paint(point: Point) {
@@ -3316,6 +3337,7 @@ export class EditorService {
       this.revision.update((x) => x + 1);
       return;
     }
+    if (this.axisGesture) { this.endAxisDrag(); return; }
     if(this.proceduralGesture){const g=this.proceduralGesture;this.proceduralGesture=undefined;const drawn=this.document().layers.find(l=>l.id===g.id);if(drawn){this.commitStep(g.before);this.changed();if(g.type==='wall'&&drawn.procedural?.type==='wall')this.wallChain.set(worldPoint(drawn,drawn.procedural.end));}return;}
     if(this.dimensionLabelGesture){this.commitStep(this.dimensionLabelGesture.before);this.dimensionLabelGesture=undefined;this.changed();return;}
     if (this.gradientGesture) { this.endGradient(); return; }
@@ -3355,10 +3377,12 @@ export class EditorService {
       curves[+pi].nodes[+ni] = anchor(curves[+pi].nodes[+ni].point);
       this.setLayer(g.id, { curves });
     }
+    this.syncMirror(g);
     const layer = this.document().layers.find((l) => l.id === g.id);
     if (layer?.curves && (["pen", "penHandle", "penClose", "reshape"].includes(g.mode) || g.mode.startsWith("node:") || g.mode.startsWith("convert:") || g.mode.startsWith("segment:")))
       this.setLayer(g.id, fitCurves(layer, layer.curves));
-    if (g.mode === "penClose") { this.penId.set(null); this.activeNodes.set([]); }
+    const symmetryDone = this.symmetryComplete(g);
+    if (g.mode === "penClose" && !symmetryDone) { this.penId.set(null); this.activeNodes.set([]); }
     if (g.mode === "pathEraser") this.finishPathEraser(g);
     if (g.mode === "vectorEraser") this.finishVectorEraser();
     if (g.mode === "anchors") {
@@ -3397,6 +3421,8 @@ export class EditorService {
     this.movePivot = undefined;
     this.painting = undefined;
     this.duplicatingDrag.set(false);
+    // Reaching the axis again finishes the shape within the step of its last anchor.
+    if (symmetryDone) this.finishSymmetry();
     this.changed();
   }
   /**
@@ -3446,6 +3472,7 @@ export class EditorService {
     if (this.pageGesture) { this.cancelPageGesture(); this.pageMode.set(null); this.status.set("Page editing cancelled"); }
     this.clearCut();
     if (this.pivotGesture) { this.pivotOverride.set(this.pivotGesture.before); this.pivotGesture = undefined; }
+    if (this.axisGesture) { this.symmetryAxis.set(this.axisGesture.axis); this.document.set(this.axisGesture.before); this.axisGesture = undefined; }
     if(this.proceduralGesture){this.document.set(this.proceduralGesture.before);this.selectedId.set(this.proceduralGesture.selectedId);this.selectedIds.set(this.proceduralGesture.selectedIds);this.proceduralGesture=undefined;}
     this.finishWallRun();
     this.dimensionDraft.set(null);this.dimensionSnapTarget.set(null);
@@ -3712,12 +3739,137 @@ export class EditorService {
     if (tool !== this.tool()) { this.finishPath(); this.dimensionDraft.set(null); this.dimensionSnapTarget.set(null); this.finishWallRun(); this.clearCut(); }
     if (tool === "select" || tool === "direct") this.lastSelectionTool.set(tool);
     this.pathCursor.set(null);
+    this.axisHover.set(null);
     this.activeNodes.set([]);
     this.tool.set(tool);
+    if (tool === "symmetricPen") this.showSymmetryAxis();
   }
   finishPath() {
     this.end();
+    if (this.finishSymmetry()) this.changed();
     this.penId.set(null);
+  }
+
+  // The symmetric Pen: one drawn half, kept as the first path of the object, and its mirror,
+  // kept as the second until the drawing is finished.
+  private pageArea(): Area { return { x: 0, y: 0, width: this.document().width, height: this.document().height }; }
+  /**
+   * Puts the axis in the middle of what is on screen when there is none, or when none of it is
+   * in view. An axis the person can see stays where they left it.
+   */
+  showSymmetryAxis(visible: Area = this.pageArea()) {
+    const axis = this.symmetryAxis(), seen = (p: Point) => p.x >= visible.x && p.x <= visible.x + visible.width && p.y >= visible.y && p.y <= visible.y + visible.height;
+    if (axis && [axis.a, axis.b, { x: (axis.a.x + axis.b.x) / 2, y: (axis.a.y + axis.b.y) / 2 }].some(seen)) return;
+    if (this.drawingLayer()) return;
+    this.symmetryAxis.set(defaultAxis(visible));
+  }
+  private resetSymmetryAxis() {
+    this.axisGesture = undefined;
+    this.symmetryId = null;
+    this.symmetryAxis.set(this.tool() === "symmetricPen" ? defaultAxis(this.pageArea()) : null);
+  }
+  /** The handles of the axis: the two ends and, off its centre as on the bounding box, the rotation. */
+  readonly axisHandles = computed(() => {
+    const axis = this.symmetryAxis();
+    return this.tool() === "symmetricPen" && axis
+      ? { ...axis, centre: { x: (axis.a.x + axis.b.x) / 2, y: (axis.a.y + axis.b.y) / 2 }, rotate: axisRotationHandle(axis, 28 / this.zoom(), this.pageArea()) }
+      : null;
+  });
+  private axisHandleAt(point: Point): AxisHandle | null {
+    const handles = this.axisHandles();
+    if (!handles) return null;
+    const distance = (handle: AxisHandle) => Math.hypot(point.x - handles[handle].x, point.y - handles[handle].y);
+    const nearest = (["a", "b", "rotate"] as const).reduce((best, handle) => (distance(handle) < distance(best) ? handle : best));
+    return distance(nearest) < 10 / this.zoom() ? nearest : null;
+  }
+  private startAxisDrag(point: Point): boolean {
+    const handle = this.axisHandleAt(point), axis = this.symmetryAxis();
+    if (!handle || !axis) return false;
+    this.axisGesture = { handle, start: point, axis, before: structuredClone(this.document()) };
+    return true;
+  }
+  private dragAxis(point: Point, constrain: boolean) {
+    const { handle, start, axis } = this.axisGesture!;
+    const next = handle === "rotate"
+      ? rotateAxis(axis, start, point, this.pageArea(), constrain, this.snapAngle())
+      : moveAxisEnd(axis, handle, constrain ? point : this.snap(point), this.pageArea(), constrain ? this.snapAngle() : undefined);
+    if (!next) return;
+    this.symmetryAxis.set(next);
+    const drawing = this.mirroredLayer();
+    if (drawing) this.setLayer(drawing.id, { curves: this.withMirror(drawing, drawing.curves![0]) });
+  }
+  private endAxisDrag() {
+    const { axis, before } = this.axisGesture!, drawing = this.mirroredLayer();
+    this.axisGesture = undefined;
+    if (JSON.stringify(axis) === JSON.stringify(this.symmetryAxis())) return;
+    // Without a drawing the artwork is untouched, and the step exists only to bring the axis back.
+    this.commitStep(before, this.pivotOverride(), axis);
+    if (!drawing) { this.revision.update((x) => x + 1); return; }
+    this.setLayer(drawing.id, fitCurves(drawing, drawing.curves!));
+    this.changed();
+  }
+  /** The object the symmetric Pen is drawing. */
+  private mirroredLayer(): Layer | undefined {
+    return this.tool() === "symmetricPen" && this.symmetryAxis() ? this.drawingLayer() : undefined;
+  }
+  private withMirror(layer: Layer, half: CurvePath): CurvePath[] {
+    const world = mapCurves([half], (p) => worldPoint(layer, p))[0];
+    return [half, mapCurves([mirrorPath(world, this.symmetryAxis()!)], (p) => localPoint(layer, p))[0]];
+  }
+  /**
+   * Redraws the mirror after the drawn half changed. With Ctrl an anchor of either side can be
+   * moved; when it is one of the mirror, the drawn half follows it instead.
+   */
+  private syncMirror(g: { id: string; mode: string }) {
+    const layer = this.mirroredLayer();
+    if (!layer || layer.id !== g.id) return;
+    const [half, mirror] = layer.curves!;
+    const other = mirror && /^(node|segment|convert):1:/.test(g.mode);
+    this.setLayer(layer.id, { curves: other ? [this.withMirror(layer, mirror)[1], mirror] : this.withMirror(layer, half) });
+  }
+  /** A point near the axis goes onto it; a constrained one only along its own direction. */
+  private onSymmetryAxis(point: Point, from?: Point): Point {
+    const axis = this.symmetryAxis(), radius = 6 / this.zoom();
+    if (!axis) return point;
+    if (from) return axisCrossing(from, point, axis, radius) ?? point;
+    return axisDistance(point, axis) <= radius ? projectOnAxis(point, axis) : point;
+  }
+  /** Whether the half has nothing left to draw: it is closed, or it left the axis and came back. */
+  private symmetryComplete(g: { id: string; mode: string }): boolean {
+    const layer = this.mirroredLayer(), axis = this.symmetryAxis();
+    if (!layer || !axis || layer.id !== g.id || !["pen", "penClose"].includes(g.mode)) return false;
+    const half = mapCurves([layer.curves![0]], (p) => worldPoint(layer, p))[0];
+    return half.closed || symmetricPaths(half, axis)[0].closed;
+  }
+  /**
+   * Turns the drawn half and its mirror into the artwork they stand for: one path where they
+   * meet on the axis, otherwise two objects in a group. It belongs to the step of the last
+   * change, so undo takes it back together with it. Returns whether there was one to finish.
+   */
+  private finishSymmetry(): boolean {
+    const layer = this.mirroredLayer();
+    if (!layer) return false;
+    this.penId.set(null);
+    this.activeNodes.set([]);
+    const half = mapCurves([layer.curves![0]], (p) => worldPoint(layer, p))[0];
+    const paths = symmetricPaths(half, this.symmetryAxis()!);
+    if (paths.length > 1 && this.document().layers.length >= MAX_LAYERS) return false;
+    const flat: Layer = { ...layer, x: 0, y: 0, width: 1, height: 1, rotation: 0, skewX: 0, flipX: false, flipY: false };
+    const group = crypto.randomUUID();
+    const drawn = paths.map((path, index) => ({ ...fitCurves(structuredClone(flat), [path]), ...(index ? { id: crypto.randomUUID(), name: `${layer.name} mirror`.slice(0, 100) } : {}), ...(paths.length > 1 ? { groupPath: [group] } : {}) }));
+    this.document.update((d) => ({ ...d, layers: d.layers.flatMap((l) => (l.id === layer.id ? drawn : [l])) }));
+    this.selectedId.set(layer.id);
+    this.selectedIds.set(drawn.map((l) => l.id));
+    return true;
+  }
+  /** After undo or redo, goes on drawing when the step left a half and its mirror. */
+  private resumeSymmetry() {
+    const layer = this.document().layers.find((l) => l.id === this.symmetryId);
+    if (this.tool() === "symmetricPen" && layer?.curves?.length === 2) {
+      this.penId.set(layer.id);
+      this.selectedId.set(layer.id);
+      this.selectedIds.set([layer.id]);
+    }
   }
   /** An open path whose first or last anchor is under the pointer, so drawing continues from it. */
   penContinuation(point: Point): { layer: Layer; atStart: boolean } | null {
@@ -3822,17 +3974,19 @@ export class EditorService {
    */
   private startPen(point: Point, before: StudioDocument, modifiers: { shift?: boolean; alt?: boolean; ctrl?: boolean } = {}) {
     let layer = this.drawingLayer();
+    // With an axis the Pen always draws its own path: it never edits, continues or joins another.
+    const symmetric = this.tool() === "symmetricPen";
     if (!layer) {
       this.penId.set(null);
       // Alt makes the Pen the Convert Anchor tool, before any automatic add or delete.
-      if (modifiers.alt && this.startConvert(point, before)) return;
-      if (!modifiers.shift && this.autoAddDelete()) {
+      if (!symmetric && modifiers.alt && this.startConvert(point, before)) return;
+      if (!symmetric && !modifiers.shift && this.autoAddDelete()) {
         const target = this.penAutoTarget(point);
         if (target?.kind === "delete") { this.deleteAnchorAt(target.layer, target.path, target.index, before); return; }
         if (target?.kind === "add") { this.addAnchorAt(target.layer, target.path, target.segment, target.t, before); return; }
       }
       // Clicking an end of an unlocked open path carries on with it instead of starting another object.
-      const continuation = this.penContinuation(point);
+      const continuation = symmetric ? null : this.penContinuation(point);
       if (continuation) {
         const curves = structuredClone(continuation.layer.curves!);
         if (continuation.atStart) {
@@ -3851,7 +4005,8 @@ export class EditorService {
       const fresh = newLayer("path", crypto.randomUUID(), { x: 0, y: 0 }, this.fill(), this.stroke(), this.size());
       fresh.strokeStyle = { ...this.strokeStyle() };
       fresh.lineEnds = structuredClone(this.lineEnds());
-      fresh.name = "Bézier path";
+      fresh.name = symmetric ? "Symmetric path" : "Bézier path";
+      if (symmetric) this.symmetryId = fresh.id;
       fresh.curves = [{ nodes: [], closed: false }];
       this.document.update((d) => ({ ...d, layers: [...d.layers, fresh] }));
       this.penId.set(fresh.id);
@@ -3873,18 +4028,19 @@ export class EditorService {
       return;
     }
     if (path.nodes.length && under(path.nodes.at(-1)!)) { this.beginPenHandle(drawn, before, point); return; }
-    const join = this.penJoinTarget(point, drawn.id);
+    const join = symmetric ? null : this.penJoinTarget(point, drawn.id);
     if (join) { this.joinWhileDrawing(drawn, join, before); return; }
     if (modifiers.alt && this.startConvert(point, before)) return;
     if (path.nodes.length >= 2000) return;
-    const at = modifiers.shift && path.nodes.length
-      ? snapDirection(worldPoint(drawn, path.nodes.at(-1)!.point), point, this.snapAngle())
-      : point;
+    const previous = modifiers.shift && path.nodes.length ? worldPoint(drawn, path.nodes.at(-1)!.point) : undefined;
+    const target = previous ? snapDirection(previous, point, this.snapAngle()) : point;
+    const at = symmetric ? this.onSymmetryAxis(target, previous) : target;
     path.nodes.push(anchor(localPoint(drawn, at)));
     this.setLayer(drawn.id, { curves });
     this.activeNodes.set([]);
     this.penDrag = { shift: { x: 0, y: 0 }, handle: null, lastPointer: at, split: false, incoming: null };
     this.gesture = { before, start: at, last: at, id: drawn.id, points: [], original: { ...structuredClone(drawn), curves }, mode: "pen" };
+    this.syncMirror(this.gesture);
   }
   /** A press on the last anchor: a click takes its outgoing handle in, a drag pulls a new one. */
   private beginPenHandle(layer: Layer, before: StudioDocument, point: Point) {
@@ -3917,7 +4073,8 @@ export class EditorService {
     drag.lastPointer = point;
     const curves = structuredClone(g.original.curves!), node = curves[0].nodes.at(-1)!;
     const base = worldPoint(g.original, node.point);
-    const at = { x: base.x + drag.shift.x, y: base.y + drag.shift.y };
+    const moved = { x: base.x + drag.shift.x, y: base.y + drag.shift.y };
+    const at = this.mirroredLayer() && (drag.shift.x || drag.shift.y) ? this.onSymmetryAxis(moved) : moved;
     if (modifiers.alt && !drag.split) {
       // Alt splits the handles: the incoming one stays where it was, the outgoing one goes on.
       drag.split = true;
@@ -3973,7 +4130,8 @@ export class EditorService {
    * pressed on a handle, the handle moves on its own and the anchor becomes a corner.
    */
   private startConvert(point: Point, before: StudioDocument): boolean {
-    const candidates = [this.drawingLayer(), ...this.selectedLayers(), pick(this.document().layers, point)];
+    const mirrored = this.mirroredLayer();
+    const candidates = mirrored ? [mirrored] : [this.drawingLayer(), ...this.selectedLayers(), pick(this.document().layers, point)];
     for (const candidate of candidates) {
       if (!candidate || this.isEffectivelyLocked(candidate) || !candidate.visible || candidate.guide || candidate.dimension || candidate.procedural) continue;
       if (!["path", "rectangle", "ellipse"].includes(candidate.kind)) continue;
@@ -4049,7 +4207,20 @@ export class EditorService {
       return hit?.part === "point" ? { id: layer.id, key: `${hit.path}:${hit.index}` } : null;
     };
     for (const layer of this.selectedLayers()) { hover = anchorUnder(layer); if (hover) break; }
-    if (tool === "pen") {
+    this.axisHover.set(tool === "symmetricPen" ? this.axisHandleAt(point) : null);
+    if (tool === "symmetricPen") {
+      const drawing = this.drawingLayer(), axis = this.symmetryAxis();
+      if (this.axisHover()) { state = null; hover = null; }
+      else if (!drawing || !axis) state = "newPath";
+      else {
+        const nodes = drawing.curves![0].nodes.map((node) => worldPoint(drawing, node.point)), radius = 9 / this.zoom();
+        const under = (p: Point) => Math.hypot(p.x - point.x, p.y - point.y) <= radius;
+        const closes = axisDistance(nodes[0], axis) <= ON_AXIS && axisDistance(point, axis) <= 6 / this.zoom() && nodes.some((p) => axisDistance(p, axis) > ON_AXIS);
+        if (under(nodes.at(-1)!)) state = "convert";
+        else if ((nodes.length >= 2 && under(nodes[0])) || closes) state = "close";
+        else if (modifiers.alt && hover) state = "convert";
+      }
+    } else if (tool === "pen") {
       const drawing = this.drawingLayer();
       if (drawing) {
         const nodes = drawing.curves![0].nodes;
@@ -5104,6 +5275,8 @@ export class EditorService {
       | "cleanup"
       | "extend",
   ) {
+    // The commands act on finished artwork, not on a half that still waits for its mirror.
+    if (this.mirroredLayer()) this.finishPath();
     const layer = this.selected();
     if (!layer || this.isEffectivelyLocked(layer) || layer.guide || layer.dimension || layer.procedural || ["image", "text"].includes(layer.kind))
       return;
