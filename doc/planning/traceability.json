@@ -166,13 +166,15 @@
         "SC-0016",
         "SC-0017",
         "SC-0018",
-        "SC-0085"
+        "SC-0085",
+        "SC-0164"
       ],
       "implementation": [
         "apps/web/src/app/editor.service.ts",
         "packages/domain/src/document.ts",
         "packages/domain/src/page-setup.ts",
-        "apps/web/src/app/app.component.ts"
+        "apps/web/src/app/app.component.ts",
+        "apps/web/src/app/autosave.service.ts"
       ],
       "tests": [
         "packages/domain/tests/document.test.ts",
@@ -182,12 +184,14 @@
         "apps/web/tests/page-setup.test.ts",
         "apps/web/tests/page-editing.test.ts",
         "apps/web/tests/background-paint.test.ts",
-        "apps/web/tests/save-as.test.ts"
+        "apps/web/tests/save-as.test.ts",
+        "apps/web/tests/autosave.test.ts"
       ],
       "evidence": [
         "doc/implementation/PLAN-0002-0001.md",
         "doc/implementation/PLAN-0006-0001.md",
-        "doc/implementation/PLAN-0008-0006.md"
+        "doc/implementation/PLAN-0008-0006.md",
+        "doc/implementation/PLAN-0006-0002.md"
       ]
     },
     {

@@ -72,6 +72,8 @@ temporary directory and default work directory. These are recorded future needs,
 not implemented capabilities; directory controls require an appropriate filesystem
 capability and undo-memory controls require defined history accounting semantics.
 
+The Files category holds autosave and its frequency (SC-0164).
+
 Two planned categories follow the same structure: AI Tools ([FEAT-0029](../feat/FEAT-0029.md))
 and Change control ([FEAT-0031](../feat/FEAT-0031.md)). Their controls appear only when the
 behaviour behind them is implemented. Secret fields never show a stored value; they

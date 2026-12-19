@@ -4158,3 +4158,84 @@ option.destructive-option {
   font-size: 10px;
   font-variant-numeric: tabular-nums;
 }
+
+/*
+ * Autosave notice (SC-0164): it covers the tip of the footer for a few seconds and leaves the
+ * layout alone. A phone has no footer, so there it floats under the toolbar.
+ */
+.status-slot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 200px;
+  height: 100%;
+}
+.status-slot.covered .status-text {
+  opacity: 0;
+}
+.autosave-notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text);
+  font-weight: 600;
+  animation: autosave-in 0.25s ease-out;
+}
+.status-slot .autosave-notice {
+  position: absolute;
+  inset: 0;
+  white-space: nowrap;
+}
+.autosave-notice > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.autosave-notice img {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  filter: var(--icon);
+  animation: autosave-pop 0.6s ease-out;
+}
+/* A band of the accent colour crosses the letters twice and leaves them as plain text. */
+.autosave-notice:not(.problem) > span {
+  background: linear-gradient(100deg, var(--text) 40%, var(--accent) 50%, var(--text) 60%) 100% 0 / 300% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: autosave-sweep 1.5s ease-in-out 0.2s 2 both;
+}
+.autosave-float {
+  position: fixed;
+  top: 104px;
+  left: 12px;
+  right: 12px;
+  z-index: 60;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.autosave-float .autosave-notice {
+  padding: 8px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--panel-raised);
+  font-size: 12px;
+}
+@keyframes autosave-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+@keyframes autosave-pop {
+  0% { transform: scale(0.4); }
+  60% { transform: scale(1.35); }
+}
+@keyframes autosave-sweep {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .autosave-notice,
+  .autosave-notice img,
+  .autosave-notice:not(.problem) > span { animation: none; }
+}
