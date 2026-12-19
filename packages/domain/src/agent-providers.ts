@@ -51,5 +51,6 @@ export function providerTitle(provider: Pick<AgentProvider, "name" | "company">)
 
 /** The result a request will ask for: a provider without bitmaps only draws vectors. */
 export function providerOutput(provider: AgentProvider | undefined, action: AgentAction, output: AgentOutput): AgentOutput {
-  return provider?.noBitmap ? "vector" : effectiveOutput(action, output);
+  // Splitting only asks for the list of objects, which every provider can give.
+  return provider?.noBitmap && action !== "split" ? "vector" : effectiveOutput(action, output);
 }

@@ -1,11 +1,74 @@
 {
-  "currentVersion": "0.16.0",
+  "currentVersion": "0.17.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "b6f77aae5f066cc5f5e8aa54699d8dcc84a96387007299d30cb78a4f3f7fd6ae"
   },
   "entries": [
+    {
+      "version": "0.17.0",
+      "date": "2026-12-19",
+      "summary": "AI Tools work on pictures larger than the model paints, keep several objects separate and split a picture into its illustrations",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "AI Tools work on pictures larger than what the model paints: the picture is made in pieces that are joined at the end. Detail keeps the pixels of your pictures, or takes the size of the model, 150 or 300 ppi."
+        },
+        {
+          "type": "Feature",
+          "description": "Ask for several objects at once and each one arrives as a separate object with a transparent background, in its place and as soon as it is ready. Objects chooses one picture for all or one each."
+        },
+        {
+          "type": "Feature",
+          "description": "Split into objects cuts the illustrations of a picture out with their own pixels and a transparent background. A free prompt that asks for it does the same."
+        },
+        {
+          "type": "Feature",
+          "description": "Continue goes on with a request that stopped halfway and asks only for what is missing."
+        },
+        {
+          "type": "Improvement",
+          "description": "Before you generate, the panel says the size of the result and about how many requests it takes from your provider. While it works, it says how many are done."
+        },
+        {
+          "type": "Improvement",
+          "description": "A request that the provider refuses only for its pace is tried again after a short wait."
+        },
+        {
+          "type": "Fix",
+          "description": "A drawing of the model with one part that cannot be read is now inserted without that part, instead of failing with \"The result cannot be placed in this document\"."
+        },
+        {
+          "type": "Fix",
+          "description": "Results of more than about 4 MB failed with an error of the browser."
+        },
+        {
+          "type": "Fix",
+          "description": "Imported SVG drawings accept groups of the same name inside each other and opacities as percentages."
+        },
+        {
+          "type": "Security",
+          "description": "The list of objects that a model answers with is untrusted: the service limits its length, its texts and its boxes."
+        },
+        {
+          "type": "Engineering",
+          "description": "A free prompt with a bitmap result now takes one more request, which finds out whether it is about several objects."
+        },
+        {
+          "type": "Engineering",
+          "description": "The requests of one person go two at a time."
+        },
+        {
+          "type": "Engineering",
+          "description": "Two screenshots left by mistake at the root of the repository are removed."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.17.0.md",
+      "source": "doc/changelog/0.17.0.md"
+    },
     {
       "version": "0.16.0",
       "date": "2026-12-18",

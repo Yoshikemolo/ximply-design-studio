@@ -77,6 +77,11 @@ export async function pkcePair(random: SessionEnvironment["crypto"]): Promise<{ 
   return { verifier, challenge: base64Url(new Uint8Array(digest)) };
 }
 
+/** A refusal of the agent tools, and whether the same request may work after a short wait. */
+export class AgentRequestError extends Error {
+  constructor(message: string, readonly retry = false) { super(message); }
+}
+
 @Injectable({ providedIn: "root" })
 export class SessionService {
   readonly state = signal<SessionState>("loading");
@@ -308,7 +313,7 @@ export class SessionService {
     // works, so that no proxy closes a request of minutes, and then the result or the refusal.
     const answer = await this.request("/api/ai/generate", { method: "POST", body: JSON.stringify(request), signal, headers: { Accept: "application/x-ndjson" } });
     if (!answer) throw new Error(this.message() || "The server is unreachable.");
-    if (!answer.ok) throw new Error((await this.reason(answer)) || `The server refused the request (${answer.status}).`);
+    if (!answer.ok) throw new AgentRequestError((await this.reason(answer)) || `The server refused the request (${answer.status}).`, answer.status === 429);
     if (!answer.body || !(answer.headers.get("content-type") ?? "").includes("ndjson")) return answer.json();
     const reader = answer.body.getReader(), decoder = new TextDecoder();
     let buffer = "";
@@ -319,12 +324,12 @@ export class SessionService {
       buffer = done ? "" : lines.pop() ?? "";
       for (const line of lines) {
         if (!line.trim()) continue;
-        const event = JSON.parse(line) as { type: string; model?: string; detail?: string } & Partial<AgentResult>;
+        const event = JSON.parse(line) as { type: string; model?: string; detail?: string; retry?: boolean } & Partial<AgentResult>;
         if (event.type === "result") {
           const { type: _type, ...result } = event;
           return result as AgentResult;
         }
-        if (event.type === "error") throw new Error(event.detail || "The request failed on the server");
+        if (event.type === "error") throw new AgentRequestError(event.detail || "The request failed on the server", event.retry === true);
         if (event.type === "trying" || event.type === "waiting") onEvent?.(event as AgentEvent);
       }
       if (done) break;

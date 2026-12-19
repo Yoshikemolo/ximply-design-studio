@@ -368,10 +368,10 @@ function readNode(node: XmlNode, parent: Matrix, inherited: Appearance, state: R
     fill: fill.paint,
     stroke: stroke.paint,
     strokeWidth: read('stroke-width') === undefined ? inherited.strokeWidth : importLength(read('stroke-width'), inherited.strokeWidth),
-    opacity: read('opacity') === undefined ? inherited.opacity : Math.max(0, Math.min(1, Number(read('opacity')) || 0)),
+    opacity: read('opacity') === undefined ? inherited.opacity : readOpacity(read('opacity')!),
   };
   if (CONTAINERS.includes(node.name)) {
-    const named = node.attributes['id'] ? [...path, node.attributes['id'].slice(0, 40)] : path;
+    const named = node.attributes['id'] ? [...path, freshName(node.attributes['id'].slice(0, 40), path)] : path;
     for (const child of node.children) readNode(child, matrix, appearance, state, named);
     return;
   }
@@ -383,6 +383,17 @@ function readNode(node: XmlNode, parent: Matrix, inherited: Appearance, state: R
   if (!layer) return;
   layer.groupPath = [state.group, ...path].slice(0, 16);
   state.layers.push(layer);
+}
+/** A group inside another of the same name keeps a name of its own: a path holds each group once. */
+function freshName(name: string, path: readonly string[]): string {
+  let fresh = name;
+  for (let count = 2; path.includes(fresh); count++) fresh = `${name} ${count}`;
+  return fresh;
+}
+/** A number or a percentage; what is neither is ignored, as a browser does. */
+function readOpacity(text: string): number {
+  const value = parseFloat(text) / (text.trim().endsWith('%') ? 100 : 1);
+  return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 1;
 }
 function shapeLayer(node: XmlNode, matrix: Matrix, appearance: Appearance, state: ReaderState): Layer | null {
   const attribute = (key: string, fallback = 0) => importLength(node.attributes[key], fallback);

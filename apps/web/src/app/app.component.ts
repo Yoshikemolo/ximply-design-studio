@@ -15,7 +15,8 @@ import { AgentToolsService } from "./agent-tools.service";
 import { AgentProvidersService } from "./agent-providers.service";
 import { DATA_POLICIES, PROVIDER_TOKENS, ProviderId, providerTitle, receiverText } from "../../../../packages/domain/src/agent-providers";
 import { ChangeControlService, HistoryRow } from "./change-control.service";
-import { AGENT_OFFER, AgentAction, LibraryPrompt } from "../../../../packages/domain/src/agent-prompts";
+import { AGENT_OFFER, AgentAction, LibraryPrompt, AgentSeparation } from "../../../../packages/domain/src/agent-prompts";
+import type { AgentDetail } from "../../../../packages/domain/src/agent-surfaces";
 import { DEFAULT_SIMPLIFY, FreehandToolOptions, PAINTBRUSH_DEFAULTS, PENCIL_DEFAULTS, SMOOTH_DEFAULTS, SimplifyOptions, validFreehandTool } from "../../../../packages/domain/src/path-fit";
 import { BrushStroke, DEFAULT_BRUSH_STROKE } from "../../../../packages/domain/src/brush-stroke";
 import {
@@ -1388,8 +1389,33 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   readonly promptTitle = signal("");
   readonly libraryOpen = signal(false);
   readonly agentPhases: Record<string, string> = {
-    capturing: "Capturing the context…", sending: "Sending the context…", waiting: "Waiting for the model…", inserting: "Inserting the result…",
+    capturing: "Capturing the context…", sending: "Sending the context…", waiting: "Waiting for the model…", painting: "Working with the model…", inserting: "Inserting the result…",
   };
+  readonly separations: readonly { value: AgentSeparation; title: string }[] = [
+    { value: "auto", title: "Automatic" }, { value: "one", title: "One picture for all" }, { value: "each", title: "One picture each" },
+  ];
+  separation(event: Event): AgentSeparation { return (event.target as HTMLSelectElement).value as AgentSeparation; }
+  agentDetail(event: Event): AgentDetail {
+    const value = (event.target as HTMLSelectElement).value;
+    return value === "auto" || value === "model" ? value : (Number(value) as AgentDetail);
+  }
+  /** What a bitmap request will take, before it is sent, since every request is paid by the user. */
+  agentWorkNote(): string {
+    if (this.agent.result() !== "bitmap" || this.agent.action() === "split") return "";
+    const work = this.agent.work(), planned = this.agent.action() === "free" && this.agent.separate() !== "one";
+    const parts: string[] = [];
+    if (work && work.requests > 1) {
+      parts.push(work.objects > 1
+        ? this.t("{objects} objects, about {requests} requests to your provider.").replace("{objects}", String(work.objects)).replace("{requests}", String(work.requests))
+        : this.t("Result of about {size} px, in about {requests} requests to your provider.").replace("{size}", `${work.width} × ${work.height}`).replace("{requests}", String(work.requests)));
+    }
+    if (planned) parts.push(this.t("If you ask for several objects, each one is a request and stays separate."));
+    return parts.join(" ");
+  }
+  agentProgressNote(): string {
+    const progress = this.agent.progress();
+    return progress && progress.total > 1 ? " " + this.t("{done} of {total}").replace("{done}", String(progress.done)).replace("{total}", String(progress.total)) : "";
+  }
   agentSelectionCount(): number { return this.editor.selectedLayers().filter((layer) => !layer.guide).length; }
   creativityLabel(value: number): string {
     return value < 0.25 ? "Precise" : value < 0.5 ? "Faithful" : value < 0.75 ? "Balanced" : "Creative";

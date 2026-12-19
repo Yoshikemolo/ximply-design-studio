@@ -136,6 +136,51 @@ class ContractTests(HostCase):
             self.assertNotIn(TOKENS[name], request['path'])
             self.assertIn(TOKENS[name], ' '.join(request['headers'].values()))
 
+    def test_a_plan_is_asked_for_with_every_image_and_read_within_bounds(self):
+        listed = {'mode': 'create', 'style': 'ink', 'objects': [
+            {'name': ' Big\n sun ', 'description': 'round', 'box': [900, -50, 400, 500]}, {'name': 'Nothing', 'box': [10, 10, 0, 5]}, {'name': 'x' * 200, 'box': [0, 0, 10, 10]}]}
+        for name, provider, says, _ in self.each():
+            self.host.then(200, says('Sure:\n```json\n' + json.dumps(listed) + '\n```'))
+            plan = provider.plan(TOKENS[name], [PNG, PNG + b'second'], 'List them')
+            self.assertEqual(('create', 'ink', ['Big sun', 'x' * 80]), (plan['mode'], plan['style'], [item['name'] for item in plan['objects']]))
+            self.assertEqual([0.9, 0.0, 0.1, 0.5], plan['objects'][0]['box'])
+            self.assertIn(base64.b64encode(PNG + b'second'), self.host.requests[0]['body'])
+            self.assertNotIn(b'"temperature"', self.host.requests[0]['body'])
+
+    def test_a_plan_that_cannot_be_read_is_refused(self):
+        wrong = ['no list', '{"mode": "other", "objects": []}', '{"mode": "split", "objects": []}', '{"mode": "split", "objects": [{"name": "a"}]}',
+                 '{"mode": "split", "objects": [{"name": "a", "box": [0, 0, NaN, NaN]}]}', '{"mode": "split", "objects": ["a"]}', '[1]']
+        for text in wrong:
+            with self.assertRaises(IdentityError, msg=text) as caught:
+                providers.plan_from(text)
+            self.assertEqual(502, caught.exception.status)
+        self.assertEqual({'mode': 'single', 'style': '', 'objects': []}, providers.plan_from('{"mode": "single"}'))
+        many = {'mode': 'split', 'objects': [{'name': 'a', 'box': [0, 0, 10, 10]}] * 90}
+        self.assertEqual(providers.MAX_PLANNED, len(providers.plan_from(json.dumps(many))['objects']))
+
+    def test_only_a_refusal_for_pace_can_be_tried_again(self):
+        pace = {'openai': (429, {'error': {'code': 'rate_limit_exceeded'}}), 'anthropic': (429, {'error': {'type': 'rate_limit_error'}}), 'openrouter': (429, {'error': {'code': 429}})}
+        for name, provider, _, _ in self.each():
+            self.host.then(*pace[name])
+            self.assertTrue(self.refused(provider, name).retry)
+            self.host.then(401, {'error': {'message': 'no'}})
+            self.assertFalse(self.refused(provider, name).retry)
+        self.assertFalse(providers.provider_refusal(mock.Mock(code=429, read=lambda _: b'{"error": {"code": "insufficient_quota"}}')).retry)
+
+    def test_the_surface_is_asked_for_as_each_model_takes_it(self):
+        answer = {'data': [{'b64_json': base64.b64encode(PNG).decode()}]}
+        self.host.then(200, answer).then(200, answer).then(200, answer).then(200, answer)
+        OpenAiProvider(image_model='one').edit_image(TOKENS['openai'], [PNG], 'Paint', True, size='1536x1024')
+        OpenAiProvider(image_model='one').edit_image(TOKENS['openai'], [PNG], 'Paint', True)
+        for model in ('openai/one', 'google/one'):
+            OpenRouterProvider(image_model=model).edit_image(TOKENS['openrouter'], [PNG], 'Paint', True, size='1536x1024')
+        bodies = [request['body'] for request in self.host.requests]
+        self.assertIn(b'name="size"\r\n\r\n1536x1024', bodies[0])
+        self.assertIn(b'name="size"\r\n\r\nauto', bodies[1])
+        self.assertEqual('1536x1024', json.loads(bodies[2])['size'])
+        google = json.loads(bodies[3])
+        self.assertEqual(('3:2', '1K', False), (google['aspect_ratio'], google['resolution'], 'size' in google))
+
     def test_the_next_model_is_tried_and_remembered(self):
         for name, provider, says, missing in self.each():
             tried = []

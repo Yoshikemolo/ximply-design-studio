@@ -53,6 +53,11 @@ OPENROUTER_TEXT_MODELS = ('openai/gpt-6-sol', 'anthropic/claude-opus-5.5', 'anth
 UNAVAILABLE = ('does not have access to model', 'must be verified', 'does not exist or you do not have access', 'model_not_found')
 
 OnModel = Callable[[str], None]
+# The surfaces every image model of the pools paints: a larger picture is made of several, so that
+# it does not depend on which model the account may use (SC-0162).
+Surface = Literal['1024x1024', '1536x1024', '1024x1536']
+MAX_PLANNED = 60
+ASPECTS = {'1024x1024': '1:1', '1536x1024': '3:2', '1024x1536': '2:3'}
 
 
 @dataclass(frozen=True)
@@ -89,8 +94,9 @@ class ModelUnavailable(IdentityError):
 
 
 class Provider(Protocol):
-    def edit_image(self, token: str, images: list[bytes], prompt: str, transparent: bool, on_model: OnModel | None = None) -> bytes: ...
+    def edit_image(self, token: str, images: list[bytes], prompt: str, transparent: bool, on_model: OnModel | None = None, size: Surface | None = None) -> bytes: ...
     def vectorize(self, token: str, image: bytes, prompt: str, temperature: float, on_model: OnModel | None = None) -> str: ...
+    def plan(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict: ...
 
 
 class NoRedirects(urllib.request.HTTPRedirectHandler):
@@ -141,6 +147,31 @@ def svg_from(text: str) -> str:
     return svg
 
 
+def plan_from(text: str) -> dict:
+    """The list of objects a model answered with, reduced to bounded names, texts and boxes (SC-0163)."""
+    start, end = text.find('{'), text.rfind('}')
+    try:
+        answer = json.loads(text[start:end + 1])
+        mode, listed = answer.get('mode'), answer.get('objects') or []
+        if mode not in ('single', 'create', 'split') or not isinstance(listed, list):
+            raise ValueError('unknown plan')
+        objects = []
+        for item in listed[:MAX_PLANNED]:
+            x, y, width, height = (min(1000.0, max(0.0, float(value))) for value in item['box'])
+            width, height = min(width, 1000 - x), min(height, 1000 - y)
+            # A comparison with NaN is false, so a box that is not a number is left out here too.
+            if not (width >= 1 and height >= 1):
+                continue
+            objects.append({'name': ' '.join(str(item.get('name') or 'Object').split())[:80],
+                            'description': str(item.get('description') or '')[:1500],
+                            'box': [round(value / 1000, 5) for value in (x, y, width, height)]})
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise IdentityError(502, 'The model did not answer with a list of objects that can be read') from None
+    if mode != 'single' and not objects:
+        raise IdentityError(502, 'The model found no separate objects')
+    return {'mode': mode, 'style': str(answer.get('style') or '')[:1500], 'objects': [] if mode == 'single' else objects}
+
+
 def error_detail(error: urllib.error.HTTPError) -> dict:
     """The error object of a refusal, whatever shape the body has."""
     try:
@@ -163,7 +194,7 @@ def provider_refusal(error: urllib.error.HTTPError) -> IdentityError:
         if code == 'insufficient_quota':
             return IdentityError(502, 'The OpenAI account of this token has no API credit left; add credit or raise its limit in the OpenAI billing settings')
         if code == 'rate_limit_exceeded':
-            return IdentityError(502, 'OpenAI limits how many requests this token can make per minute; wait a moment and try again')
+            return IdentityError(502, 'OpenAI limits how many requests this token can make per minute; wait a moment and try again', retry=True)
         return IdentityError(502, 'OpenAI limits the rate or quota of this token' + (': ' + message if message else ''))
     if error.code in (400, 403, 404) and message:
         if 'does not have access to model' in message or 'must be verified' in message:
@@ -186,9 +217,9 @@ def anthropic_refusal(error: urllib.error.HTTPError) -> IdentityError:
     if error.code == 413:
         return IdentityError(502, 'The request is too large for Claude; choose a smaller selection')
     if error.code == 429:
-        return IdentityError(502, 'Claude limits how many requests this token can make; wait a moment and try again')
+        return IdentityError(502, 'Claude limits how many requests this token can make; wait a moment and try again', retry=True)
     if error.code == 529 or kind == 'overloaded_error':
-        return IdentityError(502, 'Claude is overloaded at the moment; try again in a few minutes')
+        return IdentityError(502, 'Claude is overloaded at the moment; try again in a few minutes', retry=True)
     if error.code in (400, 403) and message:
         return IdentityError(502, 'Claude refused the request: ' + message)
     return IdentityError(502, f'Claude answered {error.code}')
@@ -205,7 +236,7 @@ def openrouter_refusal(code: int, detail: dict, private: bool = False) -> Identi
     if code == 404 or 'is not a valid model' in message or 'data policy' in message or (private and code == 503):
         return ModelUnavailable(502, 'OpenRouter does not offer this model to the token')
     if code == 429:
-        return IdentityError(502, 'OpenRouter limits how many requests this token can make; wait a moment and try again')
+        return IdentityError(502, 'OpenRouter limits how many requests this token can make; wait a moment and try again', retry=True)
     if code in (400, 403) and message:
         return IdentityError(502, 'OpenRouter refused the request: ' + message)
     if code in (408, 502, 503):
@@ -319,12 +350,12 @@ class OpenAiProvider(HttpProvider):
         return ('The OpenAI project of this token cannot use any of these models: ' + ', '.join(refused)
                 + '. Allow one of them in the limits of the OpenAI project, or verify the organization')
 
-    def edit_image(self, token: str, images: list[bytes], prompt: str, transparent: bool, on_model: OnModel | None = None) -> bytes:
-        return self._pooled('image', token, self.image_models, lambda model: self._edit_image(model, token, images, prompt, transparent), on_model)
+    def edit_image(self, token: str, images: list[bytes], prompt: str, transparent: bool, on_model: OnModel | None = None, size: Surface | None = None) -> bytes:
+        return self._pooled('image', token, self.image_models, lambda model: self._edit_image(model, token, images, prompt, transparent, size), on_model)
 
-    def _edit_image(self, model: str, token: str, images: list[bytes], prompt: str, transparent: bool) -> bytes:
+    def _edit_image(self, model: str, token: str, images: list[bytes], prompt: str, transparent: bool, size: Surface | None) -> bytes:
         boundary = 'xds' + uuid.uuid4().hex
-        fields = [('model', model), ('prompt', prompt), ('size', 'auto'), ('output_format', 'png'),
+        fields = [('model', model), ('prompt', prompt), ('size', size or 'auto'), ('output_format', 'png'),
                   ('background', 'transparent' if transparent else 'auto')]
         body = b''
         for name, value in fields:
@@ -337,16 +368,19 @@ class OpenAiProvider(HttpProvider):
             'Authorization': 'Bearer ' + token, 'Content-Type': 'multipart/form-data; boundary=' + boundary}), MAX_IMAGE_ANSWER))
 
     def vectorize(self, token: str, image: bytes, prompt: str, temperature: float, on_model: OnModel | None = None) -> str:
-        return self._pooled('text', token, self.text_models, lambda model: self._vectorize(model, token, image, prompt, temperature), on_model)
+        return self._pooled('text', token, self.text_models, lambda model: svg_from(self._write(model, token, [image], prompt, temperature)), on_model)
 
-    def _vectorize(self, model: str, token: str, image: bytes, prompt: str, temperature: float) -> str:
-        content = [{'type': 'input_text', 'text': prompt}, {'type': 'input_image', 'image_url': png_url(image)}]
+    def plan(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
+        return self._pooled('text', token, self.text_models, lambda model: plan_from(self._write(model, token, images, prompt)), on_model)
+
+    def _write(self, model: str, token: str, images: list[bytes], prompt: str, temperature: float | None = None) -> str:
+        content = [{'type': 'input_text', 'text': prompt}, *({'type': 'input_image', 'image_url': png_url(image)} for image in images)]
 
         def ask(settings: dict) -> dict:
             return self._json(post(OPENAI + '/responses', {'model': model, **settings, 'input': [{'role': 'user', 'content': content}]},
                                    {'Authorization': 'Bearer ' + token}), MAX_TEXT_ANSWER)
         try:
-            answer = ask({'temperature': temperature})
+            answer = ask({} if temperature is None else {'temperature': temperature})
         except IdentityError as refused:
             # Reasoning models refuse a temperature; the instruction already carries the creativity.
             if 'temperature' not in refused.reason:
@@ -354,7 +388,7 @@ class OpenAiProvider(HttpProvider):
             answer = ask({})
         text = answer.get('output_text') or ''.join(part.get('text', '') for item in answer.get('output', []) if isinstance(item, dict)
                                                     for part in item.get('content', []) if isinstance(part, dict))
-        return svg_from(text)
+        return text
 
 
 class AnthropicProvider(HttpProvider):
@@ -369,17 +403,23 @@ class AnthropicProvider(HttpProvider):
     def _refusal(self, error: urllib.error.HTTPError) -> IdentityError:
         return anthropic_refusal(error)
 
-    def edit_image(self, token: str, images: list[bytes], prompt: str, transparent: bool, on_model: OnModel | None = None) -> bytes:
+    def edit_image(self, token: str, images: list[bytes], prompt: str, transparent: bool, on_model: OnModel | None = None, size: Surface | None = None) -> bytes:
         raise IdentityError(422, PROVIDERS['anthropic'].no_bitmap)
 
     def vectorize(self, token: str, image: bytes, prompt: str, temperature: float, on_model: OnModel | None = None) -> str:
-        data = base64.b64encode(image).decode()
-        if len(data) > ANTHROPIC_IMAGE_CHARS:
-            raise IdentityError(422, 'Claude accepts images of up to 10 MB; choose a smaller selection or another provider')
-        content = [{'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': data}}, {'type': 'text', 'text': prompt}]
+        return self._written(token, [image], prompt, svg_from, on_model)
 
-        def call(model: str) -> str:
-            return svg_from(self._exchange(post(ANTHROPIC + '/messages', {
+    def plan(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
+        return self._written(token, images, prompt, plan_from, on_model)
+
+    def _written(self, token: str, images: list[bytes], prompt: str, read: Callable[[str], Any], on_model: OnModel | None) -> Any:
+        encoded = [base64.b64encode(image).decode() for image in images]
+        if any(len(data) > ANTHROPIC_IMAGE_CHARS for data in encoded):
+            raise IdentityError(422, 'Claude accepts images of up to 10 MB; choose a smaller selection or another provider')
+        content = [*({'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': data}} for data in encoded), {'type': 'text', 'text': prompt}]
+
+        def call(model: str) -> Any:
+            return read(self._exchange(post(ANTHROPIC + '/messages', {
                 'model': model, 'max_tokens': ANTHROPIC_MAX_TOKENS, 'stream': True, 'messages': [{'role': 'user', 'content': content}]},
                 {'x-api-key': token, 'anthropic-version': ANTHROPIC_VERSION}), self._message))
         return self._pooled('text', token, self.text_models, call, on_model)
@@ -453,20 +493,30 @@ class OpenRouterProvider(HttpProvider):
             code = detail.get('code')
             raise openrouter_refusal(code if isinstance(code, int) else 502, detail, self.policy == 'private')
 
-    def edit_image(self, token: str, images: list[bytes], prompt: str, transparent: bool, on_model: OnModel | None = None) -> bytes:
+    def edit_image(self, token: str, images: list[bytes], prompt: str, transparent: bool, on_model: OnModel | None = None, size: Surface | None = None) -> bytes:
         references = [{'type': 'image_url', 'image_url': {'url': png_url(image)}} for image in images]
 
         def call(model: str) -> bytes:
             # The models of Google do not list an output format among what they accept.
-            wanted = {} if model.startswith('google/') else {'output_format': 'png'}
+            google = model.startswith('google/')
+            wanted = {} if google else {'output_format': 'png'}
+            if size:
+                # They take a shape and a tier; the others take the pixels.
+                wanted |= {'aspect_ratio': ASPECTS[size], 'resolution': '1K'} if google else {'size': size}
             return self._picture(self._ask('/images', {'model': model, 'prompt': prompt, 'input_references': references, **wanted,
                                                        'background': 'transparent' if transparent else 'auto'}, token, MAX_IMAGE_ANSWER))
         return self._pooled('image:' + self.policy, token, self.image_models, call, on_model)
 
     def vectorize(self, token: str, image: bytes, prompt: str, temperature: float, on_model: OnModel | None = None) -> str:
-        content = [{'type': 'text', 'text': prompt}, {'type': 'image_url', 'image_url': {'url': png_url(image)}}]
+        return self._written(token, [image], prompt, svg_from, on_model)
 
-        def call(model: str) -> str:
+    def plan(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
+        return self._written(token, images, prompt, plan_from, on_model)
+
+    def _written(self, token: str, images: list[bytes], prompt: str, read: Callable[[str], Any], on_model: OnModel | None) -> Any:
+        content = [{'type': 'text', 'text': prompt}, *({'type': 'image_url', 'image_url': {'url': png_url(image)}} for image in images)]
+
+        def call(model: str) -> Any:
             answer = self._ask('/chat/completions', {'model': model, 'messages': [{'role': 'user', 'content': content}]}, token, MAX_TEXT_ANSWER)
             try:
                 choice = answer['choices'][0]
@@ -476,7 +526,7 @@ class OpenRouterProvider(HttpProvider):
                 raise IdentityError(502, 'OpenRouter answered without a drawing') from None
             if ended == 'length':
                 raise IdentityError(502, 'The drawing is longer than one answer of the model; choose a smaller selection or a simpler result')
-            return svg_from(text if isinstance(text, str) else '')
+            return read(text if isinstance(text, str) else '')
         return self._pooled('text:' + self.policy, token, self.text_models, call, on_model)
 
 

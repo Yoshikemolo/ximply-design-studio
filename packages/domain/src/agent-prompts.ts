@@ -3,10 +3,22 @@
  * actions it offers, and the prompts a user keeps. Prompt texts are sent to the model and are
  * English; titles are shown in the panel and come from the EN/ES catalogs.
  */
-export type AgentAction = "free" | "style" | "reinterpret" | "upscale" | "enhance" | "remove-watermark" | "remove-background" | "remove-object" | "vectorize";
+import type { SurfaceSize } from "./agent-surfaces";
+
+export type AgentAction = "free" | "style" | "reinterpret" | "upscale" | "enhance" | "remove-watermark" | "remove-background" | "remove-object" | "vectorize" | "split";
 export type AgentScope = "selection" | "document";
 /** Pixels from the image model, or an editable drawing of paths and groups (SC-0157). */
 export type AgentOutput = "bitmap" | "vector";
+
+/** Whether the objects of a request share one picture, keep one each, or the model decides (SC-0163). */
+export type AgentSeparation = "auto" | "one" | "each";
+/** What a request paints when it is one of several (SC-0162, SC-0163). */
+export type AgentPart =
+  | { kind: "whole" }
+  | { kind: "tile"; column: number; row: number; columns: number; rows: number; guided: boolean; transparent: boolean }
+  | { kind: "object"; name: string; description: string; style: string };
+/** The objects the model found in a request; boxes are fractions of the picture they refer to. */
+export interface AgentPlan { mode: "single" | "create" | "split"; style: string; objects: { name: string; description: string; box: [number, number, number, number] }[] }
 
 export interface AgentRequest {
   /** The provider the panel named as the receiver (SC-0159). */
@@ -20,12 +32,16 @@ export interface AgentRequest {
   selectionPng?: string;
   documentPng?: string;
   selectionData?: string;
-  output?: AgentOutput;
+  output?: AgentOutput | "plan";
+  size?: SurfaceSize;
+  part?: AgentPart;
+  /** The same region before the change, for a piece of a large picture. */
+  originalPng?: string;
   selectionSvg?: string;
   /** The context holds pictures, which a vector result traces. */
   pictures?: boolean;
 }
-export type AgentResult = ({ kind: "image"; png: string } | { kind: "svg"; svg: string }) & { model?: string };
+export type AgentResult = ({ kind: "image"; png: string } | { kind: "svg"; svg: string } | ({ kind: "plan" } & AgentPlan)) & { model?: string };
 /** What a streamed request reports while it runs: each model tried, and heartbeats while it works. */
 export type AgentEvent = { type: "trying"; model: string } | { type: "waiting" };
 
@@ -42,6 +58,7 @@ export const AGENT_ACTIONS: readonly { action: AgentAction; title: string; needs
   { action: "remove-background", title: "Clean the background", needsPrompt: false },
   { action: "remove-object", title: "Remove an object", needsPrompt: true },
   { action: "vectorize", title: "Convert to paths and groups", needsPrompt: false },
+  { action: "split", title: "Split into objects", needsPrompt: false },
 ];
 
 /** What the panel tells a visitor it can do. Every action is in one entry, and nothing else is promised. */
@@ -50,6 +67,7 @@ export const AGENT_OFFER: readonly { icon: string; title: string; text: string; 
   { icon: "scale-up", title: "Improve pictures", text: "Rescale them to a higher resolution, sharpen them and remove noise.", actions: ["upscale", "enhance"] },
   { icon: "eraser", title: "Clean them up", text: "Remove a watermark, the background or an object you name.", actions: ["remove-watermark", "remove-background", "remove-object"] },
   { icon: "path", title: "Convert to paths", text: "Redraw a picture as editable paths and groups.", actions: ["vectorize"] },
+  { icon: "group", title: "Work with several objects", text: "Split a picture into its illustrations, or ask for several at once. Each one stays a separate object.", actions: ["split"] },
   { icon: "ai-tools", title: "Ask in your own words", text: "Write what to do with the selected objects or with the whole document.", actions: ["free"] },
 ];
 
@@ -63,6 +81,7 @@ export const DEFAULT_PROMPTS: readonly SavedPrompt[] = [
   { id: "default-photo", title: "Photographic", prompt: "Make it look like a realistic studio photograph with soft lighting.", action: "reinterpret", creativity: 0.6, favorite: false },
   { id: "default-sharpen", title: "Sharpen and denoise", prompt: "", action: "enhance", creativity: 0.1, favorite: false },
   { id: "default-cutout", title: "Cut out the subject", prompt: "", action: "remove-background", creativity: 0.1, favorite: false },
+  { id: "default-sprites", title: "Split into sprites", prompt: "", action: "split", creativity: 0.1, favorite: false },
   { id: "default-logo", title: "Logo to paths", prompt: "Keep the shapes of the logo and its colours exactly.", action: "vectorize", creativity: 0.2, favorite: false, output: "vector" },
   { id: "default-recolour", title: "Recolour the drawing", prompt: "Recolour the drawing with a harmonious palette of four colours, keeping every shape.", action: "style", creativity: 0.5, favorite: false, output: "vector" },
 ];
@@ -134,9 +153,9 @@ export function filterPrompts<T extends SavedPrompt>(prompts: readonly T[], quer
   });
 }
 
-/** The result a request asks for: Convert to paths and groups always draws vectors. */
+/** The result a request asks for: Convert to paths and groups always draws vectors, and Split into objects keeps pixels. */
 export function effectiveOutput(action: AgentAction, output: AgentOutput): AgentOutput {
-  return action === "vectorize" ? "vector" : output;
+  return action === "vectorize" ? "vector" : action === "split" ? "bitmap" : output;
 }
 
 /** Why a request cannot be sent yet, or an empty string when it can. */

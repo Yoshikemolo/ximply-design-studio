@@ -1,6 +1,6 @@
 import { alphaBounds, drawPaintSource, finishPaint, paintFrame } from "./paint-buffer";
 import { aboveOutermostGroup, clipboardLayers, contextPath, detachedCopies } from "../../../../packages/domain/src/group-copy";
-import { contextData, contextSvg, fitInto, fittedPicture, Frame } from "../../../../packages/domain/src/agent-result";
+import { contextData, contextSvg, fittedPicture, Frame, placeDrawing } from "../../../../packages/domain/src/agent-result";
 import { aliasPixels, alignToPixels, cropPixels, DEFAULT_RASTER_OPTIONS, rasterFrame, rasterPixels, rasterScale, rasterTarget, RasterOptions, validRasterOptions } from "../../../../packages/domain/src/rasterize";
 import { Procedural, defaultProcedural, generateProcedural, syncProcedurals, validProcedural } from "../../../../packages/domain/src/procedural";
 import { DEFAULT_GRADIENTS, FillPaint, GradientPaint, MAX_PATTERNS, MAX_SWATCHES, PatternDefinition, PresetPattern, Swatch, defaultSwatches, presetPattern, validFillPaint } from "../../../../packages/domain/src/paint";
@@ -88,6 +88,7 @@ import {
   bounds,
   DocumentHistory,
   MAX_LAYERS,
+  MIN_LAYER_SIZE,
   Layer,
   localPoint,
   newLayer,
@@ -6086,23 +6087,42 @@ export class EditorService {
       return picture.source;
     }
   }
+  /** The objects a request of the agent tools is about: the selected ones or all, when they are drawn. */
+  agentLayers(scope: "selection" | "document"): Layer[] {
+    return (scope === "selection" ? this.selectedLayers() : this.document().layers).filter((layer) => !layer.guide && layer.visible);
+  }
   /** Where a result goes: above the topmost selected object, outside its groups, or at the top. */
-  private agentInsertIndex(layers: readonly Layer[]): number {
-    const selected = new Set(this.selectedLayers().map((layer) => layer.id));
+  private agentInsertIndex(layers: readonly Layer[], over: readonly string[] = this.selectedLayers().map((layer) => layer.id)): number {
+    const selected = new Set(over);
     const indexes = layers.map((layer, index) => (selected.has(layer.id) ? index : -1)).filter((index) => index >= 0);
     return indexes.length ? aboveOutermostGroup(layers, Math.max(...indexes)) : layers.length;
   }
-  private insertAgentLayers(created: Layer[], status: string): boolean {
+  /**
+   * Inserts pictures as objects of their own, in one undo step, and returns their identifiers, or
+   * null with the reason in the status line. A batch that arrives in parts says what it goes over
+   * or under, so that the order is that of the request whatever arrives first, and it leaves the
+   * selection alone, since the person may be working meanwhile (SC-0163).
+   */
+  insertAgentObjects(objects: readonly { source: string; frame: Frame; name: string }[], place: { over?: readonly string[]; under?: string; select?: boolean } = {}): string[] | null {
+    const created = objects.map(({ source, frame, name }) => Object.assign(newLayer("image", crypto.randomUUID(), { x: frame.x, y: frame.y }),
+      { name: name.slice(0, 150), width: Math.max(MIN_LAYER_SIZE, frame.width), height: Math.max(MIN_LAYER_SIZE, frame.height), source }));
+    const layers = this.document().layers, under = place.under ? layers.findIndex((layer) => layer.id === place.under) : -1;
+    const at = under >= 0 ? under : this.agentInsertIndex(layers, place.over);
+    return this.insertAgentLayers(created, "The result was inserted as a new object.", at, place.select ?? true) ? created.map((layer) => layer.id) : null;
+  }
+  private insertAgentLayers(created: Layer[], status: string, at?: number, select = true): boolean {
     const before = this.document();
     if (before.layers.length + created.length > MAX_LAYERS) { this.status.set("The document cannot hold more layers."); return false; }
     const layers = [...before.layers];
-    layers.splice(this.agentInsertIndex(before.layers), 0, ...created);
+    layers.splice(at ?? this.agentInsertIndex(before.layers), 0, ...created);
     const next = { ...before, layers };
     try { parseDocument(JSON.stringify(next)); } catch { this.status.set("The result cannot be placed in this document."); return false; }
     this.commitStep(before);
     this.document.set(next);
-    this.selectedIds.set(created.map((layer) => layer.id));
-    this.selectedId.set(created[0].id);
+    if (select) {
+      this.selectedIds.set(created.map((layer) => layer.id));
+      this.selectedId.set(created[0].id);
+    }
     this.status.set(status);
     this.changed();
     return true;
@@ -6119,8 +6139,9 @@ export class EditorService {
     let imported;
     try { imported = importSvg(svg, { name: name.slice(0, 80) }); } catch { this.status.set("The drawing the model returned cannot be read."); return false; }
     if (!imported.layers.length) { this.status.set("The drawing the model returned is empty."); return false; }
-    const placed = affineLayers(imported.layers, fitInto(selectionBounds(imported.layers), frame), { scaleStrokes: true });
-    return this.insertAgentLayers(placed, "The result was inserted as editable paths.");
+    const { layers, left } = placeDrawing(imported.layers, frame);
+    if (!layers.length) { this.status.set("The drawing the model returned cannot be read."); return false; }
+    return this.insertAgentLayers(layers, left ? "The result was inserted as editable paths, without the parts that could not be read." : "The result was inserted as editable paths.");
   }
   /**
    * Imports a drawing or an image. The file is data: vector readers parse it in the domain,

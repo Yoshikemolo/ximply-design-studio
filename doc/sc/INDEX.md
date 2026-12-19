@@ -165,3 +165,5 @@
 | [SC-0159 — Choosing and connecting an AI provider](SC-0159.md) |
 | [SC-0160 — Legal documents in every language](SC-0160.md) |
 | [SC-0161 — User guide and licence types](SC-0161.md) |
+| [SC-0162 — Pictures larger than the model paints](SC-0162.md) |
+| [SC-0163 — Several objects that stay separate](SC-0163.md) |

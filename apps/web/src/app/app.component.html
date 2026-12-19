@@ -685,9 +685,26 @@
                 <legend>{{ t("Result") }}</legend>
                 <div class="segmented agent-scope" role="radiogroup" [attr.aria-label]="t('Result')">
                   <button type="button" role="radio" [attr.aria-checked]="agent.result() === 'bitmap'" [class.active]="agent.result() === 'bitmap'" [disabled]="agent.busy() || agent.action() === 'vectorize' || !!ai.current()?.noBitmap" [title]="t(ai.current()?.noBitmap ?? '')" (click)="agent.output.set('bitmap')">{{ t("Bitmap") }}</button>
-                  <button type="button" role="radio" [attr.aria-checked]="agent.result() === 'vector'" [class.active]="agent.result() === 'vector'" [disabled]="agent.busy()" (click)="agent.output.set('vector')">{{ t("Vector") }}</button>
+                  <button type="button" role="radio" [attr.aria-checked]="agent.result() === 'vector'" [class.active]="agent.result() === 'vector'" [disabled]="agent.busy() || agent.action() === 'split'" (click)="agent.output.set('vector')">{{ t("Vector") }}</button>
                 </div>
-                <p class="hint">{{ t(agent.result() === 'vector' ? (agent.pictures() ? 'The model traces the pictures into editable paths and groups with flat colours.' : 'The model draws editable paths and groups from the drawing itself, sent as SVG.') : 'The model paints a picture, inserted as an image.') }}</p>
+                <p class="hint">{{ t(agent.result() === 'vector' ? (agent.pictures() ? 'The model traces the pictures into editable paths and groups with flat colours.' : 'The model draws editable paths and groups from the drawing itself, sent as SVG.') : agent.action() === 'split' ? 'Each illustration is cut out with its own pixels and a transparent background.' : 'The model paints a picture, inserted as an image.') }}</p>
+                @if (agent.canSeparate()) {
+                  <div class="agent-choice">
+                    <label for="agent-separate">{{ t("Objects") }}</label>
+                    <select id="agent-separate" [disabled]="agent.busy()" (change)="agent.separate.set(separation($event))">
+                      @for (item of separations; track item.value) {<option [value]="item.value" [selected]="item.value === agent.separate()">{{ t(item.title) }}</option>}
+                    </select>
+                  </div>
+                }
+                @if (agent.result() === 'bitmap' && agent.action() !== 'split') {
+                  <div class="agent-choice">
+                    <label for="agent-detail">{{ t("Detail") }}</label>
+                    <select id="agent-detail" [disabled]="agent.busy()" (change)="agent.detail.set(agentDetail($event))">
+                      @for (item of agent.details; track item.detail) {<option [value]="item.detail" [selected]="item.detail === agent.detail()">{{ t(item.title) }}</option>}
+                    </select>
+                  </div>
+                }
+                @if (agentWorkNote(); as note) {<p class="hint" aria-live="polite">{{ note }}</p>}
                 @if (ai.current()?.noBitmap; as reason) {<p class="panel-tip agent-limit"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t(reason) }}</span></p>}
               </fieldset>
               <fieldset class="agent-block">
@@ -748,10 +765,11 @@
             <div class="agent-footer">
               @if (agent.busy()) {
                 <div class="agent-progress" role="progressbar" [attr.aria-valuetext]="t(agentPhases[agent.phase()])"><span></span></div>
-                <p class="agent-status" aria-live="polite">{{ t(agentPhases[agent.phase()]) }}@if (agent.elapsed() > 2) { · {{ agent.elapsed() }} s}</p>
+                <p class="agent-status" aria-live="polite">{{ t(agentPhases[agent.phase()]) }}{{ agentProgressNote() }}@if (agent.elapsed() > 2) { · {{ agent.elapsed() }} s}</p>
                 @if (agentModelNote(); as note) {<p class="agent-status muted agent-model" aria-live="polite">{{ note }}</p>}
               } @else if (agent.outcome(); as outcome) {
                 <p class="agent-status" [class.error]="!outcome.ok" aria-live="polite">{{ t(outcome.text) }}</p>
+                @if (agent.canContinue()) {<p class="agent-status muted">{{ t("Continue asks only for what is missing.") }}</p>}
                 @if (outcome.ok && agent.usedModel()) {<p class="agent-status muted agent-model">{{ t("Made with {model}").replace("{model}", agent.usedModel()) }}</p>}
               } @else if (agent.problem()) {
                 <p class="agent-status muted">{{ t(agent.problem()) }}</p>
@@ -759,6 +777,8 @@
               <div class="agent-buttons">
                 @if (agent.busy()) {
                   <button type="button" class="secondary" (click)="agent.cancel()"><img src="/assets/icons/close.svg" alt="" />{{ t("Cancel") }}</button>
+                } @else if (agent.canContinue()) {
+                  <button type="button" class="secondary" (click)="agent.continue()"><img src="/assets/icons/repeat.svg" alt="" />{{ t("Continue") }}</button>
                 } @else {
                   <button type="button" class="secondary" [disabled]="!agent.canRepeat()" (click)="agent.repeat()" [title]="t('Send the last request again')"><img src="/assets/icons/repeat.svg" alt="" />{{ t("Repeat") }}</button>
                 }

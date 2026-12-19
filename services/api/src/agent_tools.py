@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .external_tokens import TokenVault
 from .identity import AuditLog, IdentityError, require_permission
 # The adapters live in providers; the names below stay importable from here.
-from .providers import (PROVIDERS, DataPolicy, OpenAiProvider, Provider, ProviderId, model_pool, provider_refusal, required_models,  # noqa: F401
+from .providers import (PROVIDERS, DataPolicy, OpenAiProvider, Provider, ProviderId, Surface, model_pool, provider_refusal, required_models,  # noqa: F401
                         svg_from)
 
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
@@ -35,7 +35,7 @@ PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 # Seconds of silence after which a streamed request sends a heartbeat line.
 HEARTBEAT_SECONDS = 15.0
 
-Action = Literal['free', 'style', 'reinterpret', 'upscale', 'enhance', 'remove-watermark', 'remove-background', 'remove-object', 'vectorize']
+Action = Literal['free', 'style', 'reinterpret', 'upscale', 'enhance', 'remove-watermark', 'remove-background', 'remove-object', 'vectorize', 'split']
 ACTIONS: dict[str, str] = {
     'free': 'Apply the instruction of the user.',
     'style': 'Change the visual style of the artwork as the user describes, keeping its composition and what it depicts.',
@@ -46,7 +46,36 @@ ACTIONS: dict[str, str] = {
     'remove-background': 'Remove the background completely and keep only the main subject on a transparent background.',
     'remove-object': 'Remove the object the user names and fill its area so that it blends with its surroundings.',
     'vectorize': 'Redraw the image as a clean vector drawing.',
+    'split': 'Find every separate illustration of the image, so that each one becomes an object of its own.',
 }
+
+
+class TilePart(BaseModel):
+    """One piece of a picture larger than a surface of the model (SC-0162)."""
+    model_config = ConfigDict(extra='forbid')
+    kind: Literal['tile']
+    column: Annotated[int, Field(ge=1, le=64)]
+    row: Annotated[int, Field(ge=1, le=64)]
+    columns: Annotated[int, Field(ge=1, le=64)]
+    rows: Annotated[int, Field(ge=1, le=64)]
+    # Image 1 already shows the finished change, enlarged, and only needs its detail.
+    guided: bool
+    transparent: bool
+
+
+class ObjectPart(BaseModel):
+    """One object of several, painted alone on its own surface (SC-0163)."""
+    model_config = ConfigDict(extra='forbid')
+    kind: Literal['object']
+    name: Annotated[str, Field(min_length=1, max_length=80)]
+    description: Annotated[str, Field(max_length=1500)] = ''
+    style: Annotated[str, Field(max_length=1500)] = ''
+
+
+class WholePart(BaseModel):
+    """The whole picture at the size of one surface, which the pieces then follow (SC-0162)."""
+    model_config = ConfigDict(extra='forbid')
+    kind: Literal['whole']
 
 
 class GenerationRequest(BaseModel):
@@ -63,7 +92,13 @@ class GenerationRequest(BaseModel):
     documentPng: Annotated[str, Field(max_length=30_000_000)] | None = None
     selectionData: Annotated[str, Field(max_length=400_000)] | None = None
     # What the user wants back: pixels from the image model, or an editable drawing (FEAT-0029, SC-0157).
-    output: Literal['bitmap', 'vector'] = 'bitmap'
+    # A plan lists the objects of a request and paints nothing (SC-0163).
+    output: Literal['bitmap', 'vector', 'plan'] = 'bitmap'
+    # The exact surface to paint; without it the model chooses.
+    size: Surface | None = None
+    part: Annotated[TilePart | ObjectPart | WholePart, Field(discriminator='kind')] | None = None
+    # The same region before the change, for the pieces of a large picture.
+    originalPng: Annotated[str, Field(max_length=30_000_000)] | None = None
     selectionSvg: Annotated[str, Field(max_length=600_000)] | None = None
     # The context holds pictures: a vector result redraws them as shapes (owner decision of 2026-09-24).
     pictures: bool = False
@@ -104,6 +139,10 @@ def png_bytes(data_url: str | None, name: str) -> bytes | None:
 
 def instruction(request: GenerationRequest, has_selection: bool) -> str:
     """The text sent with the images: the action, the user's words and what each image is."""
+    if isinstance(request.part, TilePart):
+        return tile_instruction(request, request.part)
+    if isinstance(request.part, ObjectPart):
+        return object_instruction(request, request.part, has_selection)
     parts = [ACTIONS[request.action]]
     if request.prompt.strip():
         parts.append('Instruction of the user: ' + request.prompt.strip())
@@ -112,12 +151,73 @@ def instruction(request: GenerationRequest, has_selection: bool) -> str:
                      'change only them. Image 2, when present, is the whole document, for context only.')
     else:
         parts.append('Image 1 is the whole design document rendered as a PNG; apply the change to it.')
+    if isinstance(request.part, WholePart):
+        parts.append('Keep every part exactly where it is in Image 1, at the same size, and keep any empty margin empty: '
+                     'the result is laid over the original.')
     if request.selectionData and request.scope == 'selection':
         parts.append('Structured data of the selected objects, as the editor stores them (JSON): ' + request.selectionData[:20000])
     if request.creativity < 0.34:
         parts.append('Follow the instruction strictly and change nothing else.')
     elif request.creativity > 0.66:
         parts.append('You may take creative liberties while keeping the intent.')
+    return '\n\n'.join(parts)
+
+
+def tile_instruction(request: GenerationRequest, part: TilePart) -> str:
+    """One piece of a large picture: the same content as its draft, with its full detail."""
+    where = f'This is the piece in column {part.column} of {part.columns} and row {part.row} of {part.rows} of one larger picture.'
+    keep = ('Return the same piece, framed exactly as Image 1: every edge, shape and colour stays in its place, nothing is added, '
+            'removed, moved, centred or completed, and shapes cut by the border stay cut there, because the pieces are joined afterwards.')
+    if part.guided:
+        others = ('Image 2 is the same region of the original before the change, only to recover details. ' if request.originalPng else '')
+        parts = [where + ' Image 1 is that piece with the change already made, enlarged and therefore soft. Paint it again sharp, with full detail.', keep,
+                 others + 'The last image is the whole finished picture, only so that you understand what the piece belongs to.',
+                 'The change already made, for reference; do not apply it again: ' + ACTIONS[request.action]
+                 + (' ' + request.prompt.strip() if request.prompt.strip() else '')]
+    else:
+        parts = [where + ' Image 1 is that piece, enlarged. ' + ACTIONS[request.action], keep,
+                 'The last image is the whole picture, only so that you understand what the piece belongs to.']
+        if request.prompt.strip():
+            parts.append('Instruction of the user: ' + request.prompt.strip())
+    if part.transparent:
+        parts.append('Keep the transparent areas of Image 1 transparent.')
+    return '\n\n'.join(parts)
+
+
+def object_instruction(request: GenerationRequest, part: ObjectPart, has_selection: bool) -> str:
+    """One object of several: alone, complete and on a transparent background."""
+    parts = [f'Paint exactly one object: {part.name}.' + (' ' + part.description if part.description else ''),
+             'Show it alone and complete, filling most of the surface without touching its borders, on a fully transparent background: '
+             'no scene, frame, caption, shadow on the ground or any other object.']
+    if part.style:
+        parts.append('It belongs to a set that shares this style: ' + part.style)
+    parts.append('The images are references of the design document it is for' + (': first the objects the user selected, then the whole document' if has_selection else '')
+                 + '. Do not copy them into the result unless the description asks for it.')
+    if request.prompt.strip():
+        parts.append('The request of the user for the whole set, of which you paint only this object: ' + request.prompt.strip())
+    return '\n\n'.join(parts)
+
+
+def plan_instruction(request: GenerationRequest, has_selection: bool) -> str:
+    """Asks which separate objects a request is about, so that each keeps its own layer."""
+    first = 'the objects the user selected' if has_selection else 'the whole design document'
+    page = 'Image 2, the whole document' if has_selection else 'Image 1'
+    parts = ['You prepare the work of a design editor where every object is a layer of its own. Answer with exactly one JSON object and nothing else: '
+             '{"mode": "single" | "create" | "split", "style": string, "objects": [{"name": string, "description": string, "box": [x, y, width, height]}]}. '
+             f'Image 1 is {first}. Boxes are in thousandths of the width and height of the image they refer to, from its top left corner.']
+    if request.action == 'split':
+        parts.append('Use the mode "split".')
+    else:
+        parts.append('Choose the mode from the instruction. "split": it asks to separate, cut out or extract things that Image 1 already shows, as sprites, '
+                     'stickers, icons or layers. "create": it asks for two or more new independent objects. "single": anything else, such as changing '
+                     'Image 1 as a whole, or one scene or one object; then leave the objects empty.')
+    parts.append('For "split", list every separate illustration of Image 1 once, with a tight box in Image 1 that holds all of it, including its detached '
+                 'parts, and an empty description. Things that form one illustration together are one object. '
+                 f'For "create", list at most 16 objects from back to front; each box says where it goes in {page}, at a sensible size and without '
+                 'overlaps unless asked; the description tells a painter who sees nothing else what it looks like, and the style is shared by all of them. '
+                 'Write short names in the language of the instruction.')
+    if request.prompt.strip():
+        parts.append('Instruction of the user: ' + request.prompt.strip())
     return '\n\n'.join(parts)
 
 
@@ -210,6 +310,7 @@ def agent_router(session: Callable, vault: TokenVault, prompts: PromptStore, aud
     async def generate(body: GenerationRequest, current: Current, request: Request):
         selection = png_bytes(body.selectionPng, 'selection image')
         document = png_bytes(body.documentPng, 'document image')
+        original = png_bytes(body.originalPng, 'original image')
         if body.scope == 'selection' and selection is None:
             raise IdentityError(422, 'Select objects, or choose the whole document as the context')
         if body.scope == 'document' and document is None:
@@ -226,18 +327,24 @@ def agent_router(session: Callable, vault: TokenVault, prompts: PromptStore, aud
             raise IdentityError(409, 'The provider in use or its data option changed; check it in AI Tools and try again. Nothing was sent')
         if policy:
             provider = provider.under(policy)
-        vector = body.output == 'vector' or body.action == 'vectorize'
-        if not vector and info.no_bitmap:
+        planning = body.output == 'plan'
+        if body.action == 'split' and not planning:
+            raise IdentityError(422, 'Splitting into objects only asks for their list')
+        vector = not planning and (body.output == 'vector' or body.action == 'vectorize')
+        if not vector and not planning and info.no_bitmap:
             raise IdentityError(422, info.no_bitmap)
         token = await run_in_threadpool(vault.get, current['subject'], chosen)
         if not token:
             raise IdentityError(409, f'Save your {info.name} API token first; nothing was sent')
-        images = [selection, document] if body.scope == 'selection' else [document]
+        images = [selection, original, document] if body.scope == 'selection' else [document]
         images = [image for image in images if image is not None]
-        text = vector_instruction(body, selection is not None) if vector else instruction(body, selection is not None)
+        text = (plan_instruction if planning else vector_instruction if vector else instruction)(body, selection is not None)
+        transparent = body.part.transparent if isinstance(body.part, TilePart) else (
+            body.action == 'remove-background' or body.scope == 'selection' or isinstance(body.part, ObjectPart))
         if not running.acquire(blocking=False):
-            raise IdentityError(429, 'Too many requests are running; wait for one to finish')
+            raise IdentityError(429, 'Too many requests are running; wait for one to finish', retry=True)
         cancelled = threading.Event()
+        kind = 'plan' if planning else 'vector' if vector else 'bitmap'
 
         def work(on_model: Callable[[str], None] | None = None) -> dict[str, Any]:
             used: list[str] = []
@@ -248,10 +355,13 @@ def agent_router(session: Callable, vault: TokenVault, prompts: PromptStore, aud
                 used.append(model)
                 if on_model:
                     on_model(model)
-            if vector:
-                result: dict[str, Any] = {'kind': 'svg', 'svg': provider.vectorize(token, images[0], text, round(0.2 + body.creativity * 0.8, 2), on_model=announce)}
+            result: dict[str, Any]
+            if planning:
+                result = {'kind': 'plan', **provider.plan(token, images, text, on_model=announce)}
+            elif vector:
+                result = {'kind': 'svg', 'svg': provider.vectorize(token, images[0], text, round(0.2 + body.creativity * 0.8, 2), on_model=announce)}
             else:
-                data = provider.edit_image(token, images, text, body.action == 'remove-background' or body.scope == 'selection', on_model=announce)
+                data = provider.edit_image(token, images, text, transparent, on_model=announce, **({'size': body.size} if body.size else {}))
                 if not data.startswith(PNG_SIGNATURE) or len(data) > MAX_IMAGE_BYTES:
                     raise IdentityError(502, f'{info.name} answered with an image that is not a PNG under 20 MB')
                 result = {'kind': 'image', 'png': 'data:image/png;base64,' + base64.b64encode(data).decode()}
@@ -263,7 +373,7 @@ def agent_router(session: Callable, vault: TokenVault, prompts: PromptStore, aud
         def record(outcome: str) -> None:
             # The audit keeps what was asked of whom, never the prompt or the pixels.
             audit.record(current['subject'], current['subject'], 'agent-request',
-                         {'provider': chosen, **({'dataPolicy': policy} if policy else {}), 'action': body.action, 'scope': body.scope, 'output': 'vector' if vector else 'bitmap', 'images': len(images),
+                         {'provider': chosen, **({'dataPolicy': policy} if policy else {}), 'action': body.action, 'scope': body.scope, 'output': kind, **({'part': body.part.kind} if body.part else {}), 'images': len(images),
                           'bytes': sum(len(image) for image in images), 'outcome': outcome}, clock())
 
         async def finish(outcome: str, refused: IdentityError | None = None) -> None:
@@ -271,8 +381,8 @@ def agent_router(session: Callable, vault: TokenVault, prompts: PromptStore, aud
             if refused is not None:
                 # The provider's own reason goes to the server log for diagnosis: never the prompt,
                 # the pictures or the token, which the reason does not carry.
-                LOG.warning('Agent request refused (%s, %s, %s, %s): %s', chosen, body.action, 'vector' if vector else 'bitmap',
-                            provider_name(provider, vector), refused.reason)
+                LOG.warning('Agent request refused (%s, %s, %s, %s): %s', chosen, body.action, kind,
+                            provider_name(provider, vector or planning), refused.reason)
             await run_in_threadpool(record, outcome)
 
         if 'application/x-ndjson' not in request.headers.get('accept', ''):
@@ -312,7 +422,7 @@ def agent_router(session: Callable, vault: TokenVault, prompts: PromptStore, aud
                 except IdentityError as refused:
                     settled = True
                     await finish('failed', refused)
-                    yield json.dumps({'type': 'error', 'status': refused.status, 'detail': refused.reason}) + '\n'
+                    yield json.dumps({'type': 'error', 'status': refused.status, 'detail': refused.reason, **({'retry': True} if refused.retry else {})}) + '\n'
                     return
                 except Exception:  # noqa: BLE001 - reported to the panel as a failure, never as a trace
                     settled = True
