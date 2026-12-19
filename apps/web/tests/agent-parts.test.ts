@@ -13,6 +13,9 @@ import { cropPicture, pictureSize, type Pixels } from '../../../packages/domain/
 import type { Box } from '../../../packages/domain/src/rasterize';
 import type { AgentPlan, AgentRequest, AgentResult } from '../../../packages/domain/src/agent-prompts';
 
+// Each case works on millions of real pixels, which takes a slow machine that measures coverage over 5 seconds.
+vi.setConfig({ testTimeout: 30_000 });
+
 beforeEach(() => {
   localStorage.clear();
   const canvases = new WeakMap<object, any>();
