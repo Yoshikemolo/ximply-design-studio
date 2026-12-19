@@ -76,6 +76,7 @@ Generated titles and paths only; authoritative content remains in each linked do
 - [REL-0048 — User guide and licence types](changelog/0.16.0.md)
 - [REL-0049 — Large pictures and separate objects](changelog/0.17.0.md)
 - [REL-0050 — Autosave](changelog/0.18.0.md)
+- [REL-0051 — Cleaner side panel](changelog/0.18.1.md)
 - [REL-0004 — First local drawing and image-retouching preview](changelog/0.2.0-alpha.1.md)
 - [REL-0005 — Validated local container preview](changelog/0.2.0-alpha.2.md)
 - [REL-0006 — Drawing workbench preview](changelog/0.3.0-alpha.1.md)

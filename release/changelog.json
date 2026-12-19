@@ -1,11 +1,30 @@
 {
-  "currentVersion": "0.18.0",
+  "currentVersion": "0.18.1",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "b6f77aae5f066cc5f5e8aa54699d8dcc84a96387007299d30cb78a4f3f7fd6ae"
   },
   "entries": [
+    {
+      "version": "0.18.1",
+      "date": "2026-12-19",
+      "summary": "Removes the loose Local preview label at the end of the side panel",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Fix",
+          "description": "The side panel no longer ends with a loose Local preview label and a green dot. It said the same on the published studio, and the footer and the About window already show the version."
+        },
+        {
+          "type": "Engineering",
+          "description": "Its styles and its translation were removed with it."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.18.1.md",
+      "source": "doc/changelog/0.18.1.md"
+    },
     {
       "version": "0.18.0",
       "date": "2026-12-19",
