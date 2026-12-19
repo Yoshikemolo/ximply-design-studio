@@ -120,6 +120,8 @@ const WALL_ANGLE_TOLERANCE = 6 * Math.PI / 180;
 const WALL_POCHE = "#3f4753";
 const WALL_OUTLINE = "#161b22";
 const WORKSPACE_KEY = "xds-workspace";
+/** Longest document, in characters, that is kept in this browser. */
+export const MAX_KEPT_DOCUMENT = 4_000_000;
 const MAX_TABS = 12;
 interface WorkspaceTab { document: StudioDocument; history: DocumentHistory; dirty: boolean; selectedId: string | null; selectedIds: string[] }
 
@@ -1255,6 +1257,14 @@ export class EditorService {
     const tab = this.inactiveTabs()[id];
     return { id, name: tab?.document.name ?? "", dirty: !!tab?.dirty, active: false };
   }));
+  /** Changes this browser has not stored yet: each document as it was after its last change. */
+  private readonly unkept = new Map<string, StudioDocument>();
+  /** Time of the first change since the last attempt to store them, or 0 when there is none. */
+  waitingSince = 0;
+  /** Documents whose last change could not be stored, and whether they or the browser's room is the limit. */
+  readonly keepProblems = new Map<string, "size" | "space">();
+  /** Called when changes begin to wait to be stored and after each attempt to store them (autosave.service.ts). */
+  onKeeping?: () => void;
   constructor() {
     try {
       this.restoreWorkspace();
@@ -1272,12 +1282,13 @@ export class EditorService {
       if (legacy) {
         this.document.set(parseDocument(legacy));
         if (this.document().layers.length) this.savedEdits.set(-1);
-        localStorage.removeItem("xds-draft");
-        this.persistWorkspace();
+        this.unkept.set(this.activeTabId(), this.document());
+        // The old draft goes only once its copy is stored.
+        if (this.persistWorkspace()) localStorage.removeItem("xds-draft");
       }
       return;
     }
-    const saved = JSON.parse(index) as { version: number; active: string; tabs: { id: string; dirty: boolean }[] };
+    const saved = JSON.parse(index) as { version: number; active: string; tabs: { id: string; dirty: boolean; stale?: boolean }[] };
     if (saved.version !== 1 || !Array.isArray(saved.tabs)) throw new Error("Invalid workspace");
     const restored: { id: string; dirty: boolean; document: StudioDocument }[] = [];
     for (const tab of saved.tabs.slice(0, MAX_TABS)) {
@@ -1285,6 +1296,7 @@ export class EditorService {
       const text = localStorage.getItem(WORKSPACE_KEY + ":" + tab.id);
       try { if (text) restored.push({ id: tab.id, dirty: tab.dirty === true, document: parseDocument(text) }); } catch { /* Skip an unreadable tab; the others still open. */ }
     }
+    if (saved.tabs.some((tab) => tab?.stale === true)) this.status.set("This browser could not keep the last changes of a document. Open its project file if you have one.");
     if (!restored.length) return;
     const active = restored.find((tab) => tab.id === saved.active) ?? restored[0];
     this.inactiveTabs.set(Object.fromEntries(restored.filter((tab) => tab !== active).map((tab) => [tab.id, { document: tab.document, history: new DocumentHistory(), dirty: tab.dirty, selectedId: null, selectedIds: [] }])));
@@ -1293,24 +1305,44 @@ export class EditorService {
     this.document.set(active.document);
     this.savedEdits.set(active.dirty ? -1 : this.edits());
   }
-  private persistWorkspace() {
+  /**
+   * Stores in this browser the documents that changed and the list of open ones. A document
+   * that does not fit keeps its earlier copy, marked as stale and unsaved. Says whether the
+   * changes of the active document are stored.
+   */
+  private persistWorkspace(): boolean {
+    this.waitingSince = 0;
+    const open = new Set(this.tabOrder());
+    for (const id of this.keepProblems.keys()) if (!open.has(id)) this.keepProblems.delete(id);
+    for (const [id, document] of this.unkept) {
+      if (!open.has(id)) { this.unkept.delete(id); continue; }
+      const text = JSON.stringify(document);
+      if (text.length >= MAX_KEPT_DOCUMENT) { this.keepProblems.set(id, "size"); continue; }
+      try {
+        localStorage.setItem(WORKSPACE_KEY + ":" + id, text);
+        this.unkept.delete(id);
+        this.keepProblems.delete(id);
+      } catch { this.keepProblems.set(id, "space"); }
+    }
+    let listed = true;
     try {
-      const tabs = this.tabs().map(({ id, dirty }) => ({ id, dirty }));
-      const text = JSON.stringify(this.document());
-      if (text.length < 4_000_000) localStorage.setItem(WORKSPACE_KEY + ":" + this.activeTabId(), text);
-      else {
-        localStorage.removeItem(WORKSPACE_KEY + ":" + this.activeTabId());
-        this.status.set(
-          "Large project: save a project file to preserve your work.",
-        );
-      }
+      const tabs = this.tabs().map(({ id, dirty }) => this.unkept.has(id) ? { id, dirty: true, stale: true } : { id, dirty });
       localStorage.setItem(WORKSPACE_KEY, JSON.stringify({ version: 1, active: this.activeTabId(), tabs }));
     } catch {
-      this.status.set("Browser storage is full. Save a project file.");
+      listed = false;
+      this.keepProblems.set(this.activeTabId(), "space");
     }
+    this.onKeeping?.();
+    return listed && !this.unkept.has(this.activeTabId());
   }
+  /** Stores in this browser the changes that wait, if any; says whether it did. */
+  keepChanges(): boolean { return this.waitingSince > 0 && this.persistWorkspace(); }
   /** Marks the active document as matching its last save or open. */
-  markSaved() { this.savedEdits.set(this.edits()); this.persistWorkspace(); }
+  markSaved() {
+    this.savedEdits.set(this.edits());
+    this.unkept.set(this.activeTabId(), this.document());
+    this.persistWorkspace();
+  }
   private stashActive(): WorkspaceTab {
     this.finishPath();
     this.cancel();
@@ -1328,6 +1360,7 @@ export class EditorService {
     this.renderer.prune(tab.document.layers);
     this.revision.update((x) => x + 1);
     this.savedEdits.set(tab.dirty ? -1 : this.edits());
+    if (localStorage.getItem(WORKSPACE_KEY + ":" + id) === null && !this.unkept.has(id)) this.unkept.set(id, tab.document);
     this.persistWorkspace();
   }
   /** Opens a blank document in a new tab and makes it active. */
@@ -1388,7 +1421,8 @@ export class EditorService {
     this.revision.update((x) => x + 1);
     this.edits.update((x) => x + 1);
     this.renderer.prune(this.document().layers);
-    this.persistWorkspace();
+    this.unkept.set(this.activeTabId(), this.document());
+    if (!this.waitingSince) { this.waitingSince = Date.now(); this.onKeeping?.(); }
   }
   previewDocument(): StudioDocument {
     let base: StudioDocument;

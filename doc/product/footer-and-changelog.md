@@ -44,6 +44,9 @@ left out of the footer, and the About menu always offers them. Their texts
 are in `apps/web/src/app/legal-texts.ts`, and those of the user guide (SC-0161) beside them in
 `guide-texts.ts`.
 
+Each automatic save is shown over the tip for six seconds, without moving the rest of the
+footer (SC-0164).
+
 ## Version and changelog design
 
 `release/version.json` remains the single current-version source. Authoritative

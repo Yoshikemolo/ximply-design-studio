@@ -167,3 +167,4 @@
 | [SC-0161 — User guide and licence types](SC-0161.md) |
 | [SC-0162 — Pictures larger than the model paints](SC-0162.md) |
 | [SC-0163 — Several objects that stay separate](SC-0163.md) |
+| [SC-0164 — Autosave in the browser](SC-0164.md) |

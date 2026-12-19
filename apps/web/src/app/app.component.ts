@@ -10,7 +10,8 @@ import { FONT_FAMILIES, defaultTypography, defaultTextLayout, TextTypography, Te
 import { AdminDocument, AdminLicence, AdminRole, AdminUser, Licence, Permission, SessionService, TIERS, Tier } from "./session.service";
 import { RASTER_RESOLUTIONS, RasterAntialias, RasterOptions } from "../../../../packages/domain/src/rasterize";
 import { measurementUnits, isUnit, snapPoint, fromPixels, toPixels, formatMeasurement, rulerTicks as makeRulerTicks, SnapConfig } from "../../../../packages/domain/src/measurements";
-import { PreferencesService } from "./preferences.service";
+import { AUTOSAVE_MINUTES, PreferencesService } from "./preferences.service";
+import { AutosaveService } from "./autosave.service";
 import { AgentToolsService } from "./agent-tools.service";
 import { AgentProvidersService } from "./agent-providers.service";
 import { DATA_POLICIES, PROVIDER_TOKENS, ProviderId, providerTitle, receiverText } from "../../../../packages/domain/src/agent-providers";
@@ -347,12 +348,14 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     },
   ];
   readonly settings = signal(false);
+  readonly autosaveMinutes = AUTOSAVE_MINUTES;
   readonly settingsCategories = [
     { id: "cursor", label: "Cursor", icon: "select" },
     { id: "selection", label: "Selection and transforms", icon: "direct" },
     { id: "anchors", label: "Selection and anchor display", icon: "addAnchor" },
     { id: "measurement", label: "Units and snapping", icon: "rulers" },
     { id: "appearance", label: "Appearance", icon: "theme" },
+    { id: "files", label: "Files", icon: "save" },
     { id: "shortcuts", label: "Keyboard shortcuts", icon: "keyboard" },
     { id: "tokens", label: "External tokens", icon: "ai-tools" },
   ] as const;
@@ -360,7 +363,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   visibleSettingsCategories() {
     return this.settingsCategories.filter((category) => category.id !== "tokens" || this.session.capability("ai-tools").allowed);
   }
-  readonly settingsCategory = signal<"cursor" | "selection" | "anchors" | "measurement" | "appearance" | "shortcuts" | "tokens">("cursor");
+  readonly settingsCategory = signal<"cursor" | "selection" | "anchors" | "measurement" | "appearance" | "files" | "shortcuts" | "tokens">("cursor");
   /** The commands of Object > Path, and those the path panel offers, in Illustrator's order. */
   readonly pathMenuCommands = ["joinPaths", "averageAnchors", "simplifyPath", "outlineStroke", "selectStray"] as const;
   /** Object > Lock and Object > Hide, with their companions, in the order Illustrator gives them. */
@@ -433,6 +436,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     readonly agent: AgentToolsService,
     readonly ai: AgentProvidersService,
     readonly vcs: ChangeControlService,
+    readonly autosave: AutosaveService,
   ) {
     effect(() => {
       // The project list loads the first time the History tab is shown to a licensed user.
@@ -3054,7 +3058,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   activeSettingsCategory() {
     return this.settingsCategories.find(category => category.id === this.settingsCategory())!;
   }
-  selectSettingsCategory(id: "cursor" | "selection" | "anchors" | "measurement" | "appearance" | "shortcuts" | "tokens") {
+  selectSettingsCategory(id: "cursor" | "selection" | "anchors" | "measurement" | "appearance" | "files" | "shortcuts" | "tokens") {
     this.recording.set(null);
     this.settingsCategory.set(id);
     if (id === "tokens") { this.ai.edit(this.ai.active() ?? this.ai.editing()); void this.ai.load(); }

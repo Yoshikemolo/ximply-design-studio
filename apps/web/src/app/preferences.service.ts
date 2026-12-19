@@ -9,6 +9,18 @@ import { COLOR_MODES, ColorMode } from "../../../../packages/domain/src/paint";
 
 const COLOR_SETTINGS = "xds-color-settings";
 export const MAX_PALETTE_COLORS = 64;
+const FILE_SETTINGS = "xds-file-settings";
+/** Minutes the changes may wait before autosave stores them. */
+export const AUTOSAVE_MINUTES = [1, 2, 5, 10, 15, 30] as const;
+/** Whether autosave is on and its frequency, kept apart from the input settings. */
+function readFileSettings(): { autosave: boolean; minutes: number } {
+  let saved: { autosave?: unknown; minutes?: unknown } | null = null;
+  try { saved = JSON.parse(localStorage.getItem(FILE_SETTINGS) ?? "null"); } catch { /* Unreadable settings give the defaults. */ }
+  return {
+    autosave: typeof saved?.autosave === "boolean" ? saved.autosave : true,
+    minutes: (AUTOSAVE_MINUTES as readonly unknown[]).includes(saved?.minutes) ? saved!.minutes as number : 5,
+  };
+}
 /** The colour model and the custom palette, kept apart from the input settings. */
 function readColorSettings(): { mode: ColorMode; palette: string[] } {
   try {
@@ -196,6 +208,21 @@ export class PreferencesService {
   /** How colours are chosen: Quick RGB by default, or RGB, CMYK, Grayscale or a custom palette. */
   readonly colorMode = signal<ColorMode>(readColorSettings().mode);
   readonly customPalette = signal<string[]>(readColorSettings().palette);
+  readonly autosave = signal(readFileSettings().autosave);
+  readonly autosaveMinutes = signal(readFileSettings().minutes);
+  setAutosave(autosave: boolean, minutes = this.autosaveMinutes()): boolean {
+    if (!(AUTOSAVE_MINUTES as readonly number[]).includes(minutes)) return false;
+    try {
+      localStorage.setItem(FILE_SETTINGS, JSON.stringify({ version: 1, autosave, minutes }));
+      this.autosave.set(autosave);
+      this.autosaveMinutes.set(minutes);
+      this.error.set("");
+      return true;
+    } catch {
+      this.error.set("Settings could not be saved.");
+      return false;
+    }
+  }
   setColorMode(mode: string): boolean {
     if (!COLOR_MODES.includes(mode as ColorMode)) return false;
     this.colorMode.set(mode as ColorMode);

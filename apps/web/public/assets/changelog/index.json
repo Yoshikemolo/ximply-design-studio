@@ -1,11 +1,50 @@
 {
-  "currentVersion": "0.17.0",
+  "currentVersion": "0.18.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "b6f77aae5f066cc5f5e8aa54699d8dcc84a96387007299d30cb78a4f3f7fd6ae"
   },
   "entries": [
+    {
+      "version": "0.18.0",
+      "date": "2026-12-19",
+      "summary": "Autosave in the browser, with the frequency you choose and a notice in the footer each time it saves",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "File has a switch for autosave, which keeps your open documents in this browser. It creates no files and no copies on the server."
+        },
+        {
+          "type": "Feature",
+          "description": "Settings has a Files category to choose how long changes wait before they are saved: 1, 2, 5, 10, 15 or 30 minutes, 5 by default."
+        },
+        {
+          "type": "Feature",
+          "description": "The footer shows the time of each automatic save for a few seconds and then gives the tip back. On a phone the notice appears under the toolbar."
+        },
+        {
+          "type": "Improvement",
+          "description": "The browser copy is no longer written on every change, but at the chosen frequency and whenever you switch documents, hide the page or close it. After a crash, the changes made since the last save are lost."
+        },
+        {
+          "type": "Improvement",
+          "description": "The user guide explains how autosave works."
+        },
+        {
+          "type": "Fix",
+          "description": "A document too large for the browser no longer loses its earlier copy. The studio names the document, says how to save it to a file and, on reopening, warns that the last changes are missing."
+        },
+        {
+          "type": "Engineering",
+          "description": "Tests with a simulated clock cover the wait, leaving the page, failed saves and the saved choices."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.18.0.md",
+      "source": "doc/changelog/0.18.0.md"
+    },
     {
       "version": "0.17.0",
       "date": "2026-12-19",

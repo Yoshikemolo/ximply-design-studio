@@ -39,7 +39,7 @@ const ES: Record<GuidePage, ReadingDocument> = {
       { title: "4. Guarda tu trabajo", blocks: [[
         "En tu ordenador: Archivo > Guardar proyecto (Ctrl+S). Es la copia más segura y puedes volver a abrirla con Abrir proyecto.",
         "En tu cuenta: Archivo > Servidor > Guardar en servidor, con la sesión iniciada. Cada vez que guardas se crea una copia nueva.",
-      ], "El navegador recuerda además lo que tienes abierto, pero lo pierdes si borras sus datos. No lo uses como única copia."] },
+      ], "El guardado automático conserva además en este navegador lo que tienes abierto: cada 5 minutos si hay cambios, y siempre al cambiar de documento o salir de la página. Lo activas en Archivo y eliges la frecuencia en Edición > Ajustes > Archivos. Si un documento es demasiado grande, el estudio te avisa. Pierdes esa copia si borras los datos del navegador, así que no la uses como la única."] },
       { title: "5. Importa y exporta", blocks: [[
         "Importar: imágenes PNG, JPEG y WebP, y dibujos SVG, DXF, AI, PDF y EPS.",
         "Exportar: PNG, SVG y PDF, o Archivo > Exportar para elegir el formato y sus opciones.",
@@ -142,7 +142,7 @@ const EN: Record<GuidePage, ReadingDocument> = {
       { title: "4. Save your work", blocks: [[
         "On your computer: File > Save project (Ctrl+S). It is the safest copy, and Open project opens it again.",
         "In your account: File > Server > Save to server, once signed in. Each save creates a new copy.",
-      ], "The browser also remembers what you have open, but you lose it if you clear its data. Do not use it as your only copy."] },
+      ], "Autosave also keeps what you have open in this browser: every 5 minutes if there are changes, and always when you switch documents or leave the page. You turn it on or off in File and choose how often in Edit > Settings > Files. If a document is too large, the studio tells you. You lose that copy if you clear the browser data, so do not use it as your only one."] },
       { title: "5. Import and export", blocks: [[
         "Import: PNG, JPEG and WebP pictures, and SVG, DXF, AI, PDF and EPS drawings.",
         "Export: PNG, SVG and PDF, or File > Export to choose the format and its options.",

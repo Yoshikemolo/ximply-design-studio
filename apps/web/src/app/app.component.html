@@ -31,6 +31,9 @@
           ><button (click)="saveAs()">
             {{ t("Save as") }}…<kbd>{{ shortcut("saveAs") }}</kbd>
           </button>
+          <div role="group" [attr.aria-label]="t('Autosave')">
+            <button role="menuitemcheckbox" [attr.aria-checked]="preferences.autosave()" (click)="autosave.configure(!preferences.autosave())"><span aria-hidden="true">{{ preferences.autosave() ? "✓" : "○" }}</span> {{ t("Autosave in the browser") }}</button>
+          </div>
           <hr />
           <button (click)="imageFile.click()">
             {{ t("Import")
@@ -1633,9 +1636,12 @@
       </aside>
   </main>
   <footer>
-    <span class="status-dot"></span
-    ><span role="status" class="status-text">{{ t(editor.status()) }}</span>
-    <div class="header-spacer"></div>
+    <span class="status-dot"></span>
+    <!-- The notice covers the tip, which stays in its place, so nothing in the footer moves. -->
+    <div class="status-slot" [class.covered]="autosave.notice()">
+      <span role="status" class="status-text">{{ t(editor.status()) }}</span>
+      <ng-container *ngTemplateOutlet="autosaveNotice"></ng-container>
+    </div>
     <!-- Where they do not fit, the About menu keeps these links. -->
     <nav class="legal-links" [attr.aria-label]="t('Legal information')">
       @for (page of legalPages; track page.id) {
@@ -1645,6 +1651,15 @@
     <ng-container *ngTemplateOutlet="footerCredits"></ng-container>
   </footer>
 </div>
+<span class="visually-hidden" role="status">{{ autosave.text(autosave.notice(), locale()) }}</span>
+@if (mobile()) {
+  <div class="autosave-float"><ng-container *ngTemplateOutlet="autosaveNotice"></ng-container></div>
+}
+<ng-template #autosaveNotice>
+  @if (autosave.notice(); as notice) {
+    <span class="autosave-notice" [class.problem]="notice.kind !== 'saved'" aria-hidden="true" [title]="autosave.text(notice, locale())"><img [src]="'/assets/icons/' + (notice.kind === 'saved' ? 'autosave' : 'info') + '.svg'" alt="" /><span>{{ autosave.text(notice, locale()) }}</span></span>
+  }
+</ng-template>
 <ng-template #footerCredits>
     <span class="credits"
       >&copy; {{ year }}.
@@ -2019,6 +2034,13 @@
         </div>
         <label>{{ t('Checker size') }} (px)<input type="number" min="2" max="64" step="1" [disabled]="!preferences.transparencyChecker()" [value]="preferences.transparencyCheckerSize()" (change)="setCheckerSize($event)" /></label>
       </div>
+            }
+            @case ('files') {
+      <button class="setting-switch" type="button" role="switch" [attr.aria-checked]="preferences.autosave()" (click)="autosave.configure(!preferences.autosave())"><span>{{ t("Autosave in this browser") }}</span><span class="setting-switch-track" aria-hidden="true"></span></button>
+      <label class="setting-toggle">{{ t("Save after changes") }}<select [disabled]="!preferences.autosave()" [value]="preferences.autosaveMinutes()" (change)="autosave.configure(true, number($event))">@for (minutes of autosaveMinutes; track minutes) {<option [value]="minutes" [selected]="minutes === preferences.autosaveMinutes()">{{ minutes === 1 ? t("Every minute") : t("Every {count} minutes").replace("{count}", "" + minutes) }}</option>}</select></label>
+      <p>{{ t("It keeps your open documents in this browser, without creating files or copies on the server, and saves only when there are changes.") }}</p>
+      <p>{{ t("With autosave off, the changes are kept only when you switch documents or leave the page, so a crash can lose them.") }}</p>
+      @if (autosave.last(); as last) {<p class="autosave-last">{{ autosave.text(last, locale()) }}</p>}
             }
             @case ('measurement') {
       <div class="measurement-settings">
