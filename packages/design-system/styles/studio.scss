@@ -3520,6 +3520,16 @@ option.destructive-option {
 .provider-token .token-actions {
   flex-wrap: wrap;
 }
+.agent-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.agent-choice select {
+  flex: 0 1 60%;
+  min-width: 0;
+}
 .agent-scope button {
   flex: 1;
   width: auto;

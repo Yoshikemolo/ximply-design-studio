@@ -33,10 +33,12 @@ USER_ID = re.compile(r'^[0-9a-fA-F-]{36}$')
 class IdentityError(Exception):
     """A refusal with the HTTP status and a reason the editor can show."""
 
-    def __init__(self, status: int, reason: str):
+    def __init__(self, status: int, reason: str, retry: bool = False):
         super().__init__(reason)
         self.status = status
         self.reason = reason
+        # The same request may work after a short wait, and the refusal cost nothing.
+        self.retry = retry
 
 
 @dataclass(frozen=True)

@@ -47,6 +47,8 @@ const ES: Record<GuidePage, ReadingDocument> = {
       { title: "6. Herramientas de IA", blocks: [
         "Cambian el estilo de un dibujo, mejoran o limpian imágenes, las convierten en trazados o hacen lo que les pidas con tus palabras. Necesitan una licencia que las incluya y una cuenta tuya en OpenAI, Claude u OpenRouter, que cobra su propio uso.",
         ["Inicia sesión y abre Herramientas de IA.", "Conecta el token de API de tu proveedor.", "Selecciona los objetos, o nada para usar todo el documento, y elige qué hacer.", "El resultado llega como un objeto nuevo, que puedes deshacer."],
+        "Si pides varios objetos, cada uno llega por separado y con fondo transparente. Separar en objetos recorta las ilustraciones de una imagen sin redibujarlas.",
+        "Las imágenes grandes se trabajan por piezas que XDS une al final. Antes de generar verás el tamaño y cuántas peticiones hará a tu proveedor. Si algo se interrumpe, Continuar pide solo lo que falta.",
       ] },
       { title: "7. Control de cambios", blocks: ["Guarda la historia de un proyecto: cada versión con su miniatura y sus comentarios, y ramas para probar ideas sin tocar el original. Necesita una licencia que lo incluya. Está en la pestaña Historial, a la derecha."] },
       { title: "8. ¿Necesitas algo más?", blocks: ["Mira [cómo registrarte y activar una licencia](/help/account) y los [tipos de licencia](/about/licences), o escríbenos a [info@ximplicity.es](mailto:info@ximplicity.es)."] },
@@ -148,6 +150,8 @@ const EN: Record<GuidePage, ReadingDocument> = {
       { title: "6. AI Tools", blocks: [
         "They change the style of a drawing, improve or clean up pictures, turn them into paths or do what you ask in your own words. They need a licence that includes them and an account of yours with OpenAI, Claude or OpenRouter, which charges for its own use.",
         ["Sign in and open AI Tools.", "Connect the API token of your provider.", "Select the objects, or nothing to use the whole document, and choose what to do.", "The result arrives as a new object, which you can undo."],
+        "If you ask for several objects, each one arrives on its own with a transparent background. Split into objects cuts out the illustrations of a picture without redrawing them.",
+        "Large pictures are worked on in pieces that XDS joins at the end. Before you generate you see the size and how many requests it will make to your provider. If something stops, Continue asks only for what is missing.",
       ] },
       { title: "7. Change control", blocks: ["It keeps the history of a project: each version with its thumbnail and comments, and branches to try ideas without touching the original. It needs a licence that includes it. It is in the History tab, on the right."] },
       { title: "8. Do you need anything else?", blocks: ["See [how to register and activate a licence](/help/account) and the [licence types](/about/licences), or write to [info@ximplicity.es](mailto:info@ximplicity.es)."] },

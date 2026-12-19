@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { contextData, contextSvg, fitInto, fittedPicture, hasPictures, pngSize } from '../src/agent-result';
-import { newLayer } from '../src/document';
+import { contextData, contextSvg, fitInto, fittedPicture, hasPictures, placeDrawing, pngSize } from '../src/agent-result';
+import { blankDocument, newLayer, parseDocument } from '../src/document';
+import { importSvg } from '../src/svg-import';
 
 const apply = (m: { a: number; b: number; c: number; d: number; e: number; f: number }, x: number, y: number) =>
   [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f];
@@ -80,5 +81,40 @@ describe('vector context (FEAT-0029, SC-0157)', () => {
     expect(hasPictures([shape])).toBe(false);
     expect(hasPictures([shape, picture])).toBe(true);
     expect(hasPictures([shape, { ...picture, visible: false }])).toBe(false);
+  });
+});
+
+describe('placing a drawing with parts the document refuses (SC-0157)', () => {
+  const place = (body: string, size = 300) => {
+    const drawing = importSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1536 1024"><rect width="1536" height="1024" fill="#ffffff"/>${body}</svg>`, { name: 'x' });
+    const placed = placeDrawing(drawing.layers, { x: 0, y: 0, width: size, height: size });
+    expect(() => parseDocument(JSON.stringify({ ...blankDocument(), layers: placed.layers }))).not.toThrow();
+    return placed;
+  };
+  it('keeps nested groups of the same name as different groups', () => {
+    const { layers, left } = place('<g id="sprite"><g id="sprite"><rect width="50" height="50"/></g></g>');
+    expect([layers.length, left]).toEqual([2, 0]);
+    expect(layers[1].groupPath!.slice(1)).toEqual(['sprite', 'sprite 2']);
+  });
+  it('brings to its limit what only goes past it', () => {
+    expect(place('<text x="5" y="500" font-size="900">a</text>', 3000).layers[1].fontSize).toBe(500);
+    expect(place('<path d="M0 0L900 900" stroke="#000000" stroke-width="150"/>', 4000).layers[1].strokeWidth).toBe(200);
+  });
+  it('leaves out only the part that cannot be read', () => {
+    for (const bad of ['<path d="M0 0 L 5"/>', '<path d="M0 0L900000 10"/>', '<g transform="skewX(89.99999)"><rect width="5" height="5"/></g>']) {
+      expect(place(bad + '<rect width="50" height="50"/>')).toMatchObject({ left: 1, layers: { length: 2 } });
+    }
+    expect(placeDrawing([], { x: 0, y: 0, width: 5, height: 5 })).toEqual({ layers: [], left: 0 });
+  });
+  it('reads opacity as a percentage and ignores what is not a number', () => {
+    const { layers } = place('<rect width="5" height="5" opacity="50%"/><rect width="5" height="5" opacity="x"/>');
+    expect(layers.slice(1).map((layer) => layer.opacity)).toEqual([0.5, 1]);
+  });
+});
+
+describe('a picture of many megabytes (SC-0153)', () => {
+  it('is measured by its header, without reading the rest', () => {
+    const head = 'data:image/png;base64,' + btoa(String.fromCharCode(137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 11, 184, 0, 0, 7, 208));
+    expect(pngSize(head + 'A'.repeat(20_000_000))).toEqual({ width: 3000, height: 2000 });
   });
 });

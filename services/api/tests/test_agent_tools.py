@@ -26,8 +26,14 @@ class FakeProvider:
     def __init__(self):
         self.calls = []
         self.models = ['text-model']
+        self.sizes = []
 
-    def edit_image(self, token, images, prompt, transparent, on_model=None):
+    def plan(self, token, images, prompt, on_model=None):
+        self.calls.append(('plan', token, images, prompt))
+        return {'mode': 'create', 'style': 'ink', 'objects': [{'name': 'Sun', 'description': 'round', 'box': [0, 0, 0.5, 0.5]}]}
+
+    def edit_image(self, token, images, prompt, transparent, on_model=None, size=None):
+        self.sizes.append(size)
         if on_model:
             on_model('image-model')
         self.calls.append(('edit', token, images, prompt, transparent))
@@ -155,6 +161,62 @@ class AgentApiTests(unittest.TestCase):
         self.assertEqual([{'type': 'trying', 'model': 'gpt-6-sol'},
                           {'type': 'error', 'status': 502, 'detail': 'The OpenAI project of this token cannot use any of these models: gpt-6-sol'}], events)
         self.assertIn('"outcome": "failed"', self.audit())
+
+    def test_a_refusal_for_pace_says_that_it_can_be_tried_again(self):
+        def refuse(*_, on_model=None):
+            raise IdentityError(502, 'OpenAI limits', retry=True)
+        self.provider.vectorize = refuse
+        _, events = self.stream({'prompt': 'red', 'action': 'style', 'output': 'vector', 'selectionPng': DATA_URL})
+        self.assertEqual([{'type': 'error', 'status': 502, 'detail': 'OpenAI limits', 'retry': True}], events)
+
+    def test_a_plan_lists_the_objects_and_paints_nothing(self):
+        answer = self.call('POST', '/api/ai/generate', {'prompt': 'a sun and a tree', 'output': 'plan', 'selectionPng': DATA_URL, 'documentPng': DATA_URL})
+        self.assertEqual(('plan', 'create', 'Sun'), (answer.json()['kind'], answer.json()['mode'], answer.json()['objects'][0]['name']))
+        [(kind, _, images, prompt)] = self.provider.calls
+        self.assertEqual(('plan', [PNG, PNG]), (kind, images))
+        for piece in ('Instruction of the user: a sun and a tree', 'Image 2, the whole document', '"single" | "create" | "split"'):
+            self.assertIn(piece, prompt)
+        self.assertIn('"output": "plan"', self.audit())
+        self.assertNotIn('a sun and a tree', self.audit())
+
+    def test_splitting_only_asks_for_the_list(self):
+        self.assertEqual(200, self.call('POST', '/api/ai/generate', {'action': 'split', 'output': 'plan', 'selectionPng': DATA_URL}).status_code)
+        self.assertIn('Use the mode "split"', self.provider.calls[0][3])
+        self.assertEqual(422, self.call('POST', '/api/ai/generate', {'action': 'split', 'selectionPng': DATA_URL}).status_code)
+
+    def test_a_piece_is_asked_for_at_its_size_with_the_original_and_the_whole(self):
+        part = {'kind': 'tile', 'column': 2, 'row': 1, 'columns': 3, 'rows': 2, 'guided': True, 'transparent': False}
+        body = {'action': 'style', 'prompt': 'ink', 'size': '1536x1024', 'part': part, 'selectionPng': DATA_URL, 'originalPng': DATA_URL, 'documentPng': DATA_URL}
+        self.assertEqual(200, self.call('POST', '/api/ai/generate', body).status_code)
+        _, _, images, prompt, transparent = self.provider.calls[0]
+        self.assertEqual((3, False, ['1536x1024']), (len(images), transparent, self.provider.sizes))
+        for piece in ('column 2 of 3 and row 1 of 2', 'change already made', 'before the change', 'stays in its place'):
+            self.assertIn(piece, prompt)
+        self.assertIn('"part": "tile"', self.audit())
+        self.call('POST', '/api/ai/generate', {**body, 'action': 'upscale', 'prompt': '', 'part': {**part, 'guided': False, 'transparent': True}})
+        self.assertTrue(self.provider.calls[1][4])
+        self.assertIn('transparent areas', self.provider.calls[1][3])
+        self.assertNotIn('already made', self.provider.calls[1][3])
+
+    def test_one_object_of_several_is_painted_alone_and_transparent(self):
+        part = {'kind': 'object', 'name': 'Sun', 'description': 'round and yellow', 'style': 'ink'}
+        self.call('POST', '/api/ai/generate', {'prompt': 'a sun and a tree', 'scope': 'document', 'size': '1024x1024', 'part': part, 'documentPng': DATA_URL})
+        _, _, _, prompt, transparent = self.provider.calls[0]
+        self.assertTrue(transparent)
+        for piece in ('exactly one object: Sun. round and yellow', 'shares this style: ink', 'transparent background', 'a sun and a tree'):
+            self.assertIn(piece, prompt)
+
+    def test_the_whole_picture_keeps_its_framing(self):
+        self.call('POST', '/api/ai/generate', {'action': 'enhance', 'size': '1024x1536', 'part': {'kind': 'whole'}, 'selectionPng': DATA_URL})
+        self.assertIn('exactly where it is in Image 1', self.provider.calls[0][3])
+
+    def test_sizes_and_parts_outside_the_list_are_refused(self):
+        tile = {'kind': 'tile', 'column': 1, 'row': 1, 'columns': 1, 'rows': 1, 'guided': True, 'transparent': True}
+        for wrong in ({'size': '4096x4096'}, {'part': {'kind': 'other'}}, {'part': {**tile, 'columns': 65}}, {'part': {**tile, 'extra': 1}},
+                      {'part': {'kind': 'object', 'name': 'x' * 81}}, {'originalPng': 'data:image/png;base64,AAAA'}):
+            answer = self.call('POST', '/api/ai/generate', {'action': 'enhance', 'selectionPng': DATA_URL, **wrong})
+            self.assertEqual(422, answer.status_code, wrong)
+        self.assertEqual([], self.provider.calls)
 
     def test_a_slow_model_is_kept_alive_with_heartbeats(self):
         import time
