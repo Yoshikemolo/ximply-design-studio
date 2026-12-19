@@ -1441,20 +1441,6 @@ fieldset .property-row {
   text-align: center;
   line-height: 1.7;
 }
-.inspector-bottom {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 12px;
-  color: var(--muted);
-  font-size: 9px;
-  margin-top: auto;
-}
-.inspector-bottom button {
-  margin-left: auto;
-  font-size: 9px;
-}
-.local-dot,
 .status-dot {
   width: 5px;
   height: 5px;

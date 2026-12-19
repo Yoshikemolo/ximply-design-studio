@@ -919,7 +919,6 @@ const ES: Record<string, string> = {
   "Draw, layer, explore.": "Dibuja, combina, explora.",
   "Try a sample": "Probar un ejemplo",
   Fit: "Ajustar",
-  "Local preview": "Vista previa local",
   "Image files": "Archivos de imagen",
   "Show panels": "Mostrar paneles",
   "Hide panels": "Ocultar paneles",
