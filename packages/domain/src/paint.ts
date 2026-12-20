@@ -212,6 +212,18 @@ export function rgbToGray(color: string): number {
   const { r, g, b } = parseHex(color);
   return Math.round((1 - (0.299 * r + 0.587 * g + 0.114 * b) / 255) * 1000) / 10;
 }
+/**
+ * The relative luminance (WCAG) of a page of this colour, 0 (black) to 1 (white). White
+ * shows through a translucent page, and no colour counts as white.
+ */
+export function paperLuminance(color: string): number {
+  const { r, g, b, a } = parseHex(color === "none" ? "#ffffff" : color);
+  const [red, green, blue] = [r, g, b].map((v) => {
+    const part = (v * a) / 255 + 1 - a;
+    return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+}
 export function grayToRgb(black: number): string {
   const v = 255 * (1 - Math.min(100, Math.max(0, black)) / 100);
   return toHex(v, v, v);

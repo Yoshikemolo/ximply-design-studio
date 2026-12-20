@@ -1,11 +1,34 @@
 {
-  "currentVersion": "0.21.0",
+  "currentVersion": "0.21.1",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "b6f77aae5f066cc5f5e8aa54699d8dcc84a96387007299d30cb78a4f3f7fd6ae"
   },
   "entries": [
+    {
+      "version": "0.21.1",
+      "date": "2026-12-20",
+      "summary": "The logo and the texts of an empty page read clearly on it, whatever the theme and the page colour",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Improvement",
+          "description": "On an empty page that is white or light, the logo is the X inside a black ring, without the black disc behind it. On other colours it keeps the disc."
+        },
+        {
+          "type": "Improvement",
+          "description": "The texts of an empty page turn light as soon as you give the page a dark background in the document properties."
+        },
+        {
+          "type": "Fix",
+          "description": "The name ximply design studio and the help text of an empty page were too faint on white, above all with the dark theme. They now read clearly with both themes."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.21.1.md",
+      "source": "doc/changelog/0.21.1.md"
+    },
     {
       "version": "0.21.0",
       "date": "2026-12-20",

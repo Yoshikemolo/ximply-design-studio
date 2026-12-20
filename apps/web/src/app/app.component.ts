@@ -67,7 +67,7 @@ import type { StudioDocument } from "../../../../packages/domain/src/document";
 /** How long the view stays still before the part in view is drawn sharp. */
 const DETAIL_IDLE_MS = 120;
 import { DEFAULT_WARP, WARP_LABELS, WARP_STYLES, WarpSettings } from "../../../../packages/domain/src/envelope";
-import { COLOR_MODES, ColorMode, GradientPaint, PatternDefinition, PRESET_PATTERNS, PresetPattern, Swatch, cmykToRgb, gradientColorAt, grayToRgb, presetPattern, renderedStops, rgbToCmyk, rgbToGray, validGradient } from "../../../../packages/domain/src/paint";
+import { COLOR_MODES, ColorMode, GradientPaint, PatternDefinition, PRESET_PATTERNS, PresetPattern, Swatch, cmykToRgb, gradientColorAt, grayToRgb, paperLuminance, presetPattern, renderedStops, rgbToCmyk, rgbToGray, validGradient } from "../../../../packages/domain/src/paint";
 import { createSampleDocument } from "../../../../packages/domain/src/sample";
 interface Release {
   version: string;
@@ -1635,6 +1635,10 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   /** Page background swatches: print black and white, blueprint blue, chroma key green and no colour. */
   get backgroundSwatches() { return BACKGROUND_SWATCHES; }
   backgroundPaint() { return this.editor.document().background; }
+  /** Light ink reads better than dark on the page. */
+  darkPage() { return paperLuminance(this.backgroundPaint()) < 0.2; }
+  /** The blue of the brand reads on the page itself (3:1); on any other the mark keeps its black disc. */
+  lightPage() { return paperLuminance(this.backgroundPaint()) >= 0.6; }
   backgroundBase() { return this.colorValue(this.backgroundPaint()); }
   backgroundOpacity() {
     const paint = this.backgroundPaint();
