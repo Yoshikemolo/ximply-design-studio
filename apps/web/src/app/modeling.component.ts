@@ -500,7 +500,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     void this.modeling.edges(tool.type, size, edges);
   }
   // ---- The features of a part, as a CAD program lists them -----------------------------------------
-  featureIcon(feature: Feature3D) { return { body: "cube", fillet: "fillet", chamfer: "chamfer", extrude: "extrude", revolve: "rotate-3d", shell: "cube", mirror: "mirror", pattern: "duplicate" }[feature.type] ?? "cube"; }
+  featureIcon(feature: Feature3D) { return { body: "cube", fillet: "fillet", chamfer: "chamfer", extrude: "extrude", revolve: "rotate-3d", shell: "cube", mirror: "mirror", pattern: "duplicate", thread: "spiral" }[feature.type] ?? "cube"; }
   featureSize(feature: Feature3D): { label: string; value: number } | null {
     return feature.type === "fillet" ? { label: "Radius", value: feature.radius } : feature.type === "chamfer" ? { label: "Distance", value: feature.distance }
       : feature.type === "extrude" ? { label: "Depth", value: Math.max(feature.depth, feature.back) } : feature.type === "shell" ? { label: "Thickness", value: feature.thickness } : null;

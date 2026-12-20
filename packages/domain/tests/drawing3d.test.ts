@@ -79,7 +79,7 @@ describe("the shared 3D scene", () => {
     const broken = (edit: (scene: any) => void) => { const scene = structuredClone(fixture); edit(scene); return validScene(scene); };
     const part = (s: any) => s.nodes.find((node: any) => node.id === "n-part").shape, features = (s: any) => part(s).features;
     const edits: ((s: any) => void)[] = [
-      (s) => (part(s).rollback = 9),
+      (s) => (part(s).rollback = 10),
       (s) => (features(s)[1].id = "f-base"),
       (s) => (features(s)[2].edges.feature = "f-ring"),
       (s) => (features(s)[2].edges.feature = "nobody"),
@@ -96,6 +96,15 @@ describe("the shared 3D scene", () => {
       (s) => (features(s)[1].shape = { type: "mesh", mesh: "nothing" }),
       (s) => (part(s).mesh = "nothing"),
       (s) => (features(s)[0].script = "x"),
+      (s) => (features(s)[8].pitch = 0),
+      (s) => (features(s)[8].length = -0.01),
+      (s) => (features(s)[8].depth = 0),
+      (s) => (features(s)[8].depth = null),
+      (s) => (features(s)[8].edges.points = [0, 0, 0, 1, 1, 1]),
+      (s) => (features(s)[8].edges = { kind: "all" }),
+      (s) => (features(s)[8].turn = "both"),
+      (s) => (features(s)[8].external = "yes"),
+      (s) => delete features(s)[8].external,
       (s) => (s.meshes.at(-1).lines = packNumbers([0, 0, 0])),
       (s) => (s.meshes.at(-1).lines = packNumbers([Infinity, 0, 0, 0, 0, 0])),
       (s) => (s.layout.split = "quad"),
@@ -108,6 +117,8 @@ describe("the shared 3D scene", () => {
       (s) => (s.nodes.at(-1).shape.radius = 0),
     ];
     expect(broken(() => undefined)).toBe(true);
+    // A thread may leave its depth out for the ISO metric one, or give it.
+    expect(broken((s) => (features(s)[8].depth = 0.001))).toBe(true);
     edits.forEach((edit, index) => expect(broken(edit), `edit ${index}`).toBe(false));
   });
 });

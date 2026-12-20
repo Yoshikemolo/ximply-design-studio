@@ -1,5 +1,5 @@
 import * as R from "replicad";
-import type { EdgeQuery, Feature3D, Operation, SketchPlane } from "../../domain/src/part3d";
+import { threadDepth, type EdgeQuery, type Feature3D, type Operation, type SketchPlane } from "../../domain/src/part3d";
 import { validMesh, type Mesh3D, type Outline3D, type Vec3 } from "../../domain/src/scene3d";
 import { decompose4, localMatrix, packNumbers, unpackFloats, unpackIndices } from "../../domain/src/space3d";
 import type { BuildOptions, FeatureError, FeatureErrorCode, PartMesh } from "./protocol";
@@ -51,6 +51,8 @@ function describe(error: unknown): Omit<FeatureError, "feature"> {
 
 // ---- Vectors ------------------------------------------------------------------------------------
 const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const minus = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const times = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
 const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const length = (a: Vec3): number => Math.hypot(a[0], a[1], a[2]);
@@ -296,6 +298,106 @@ function edgesOf(shape: Solid3D, query: EdgeQuery, made: ReadonlyMap<string, num
   return edges.length ? edges : fail("no-edges", "No edge of the solid is near the chosen points");
 }
 
+// ---- Threads ------------------------------------------------------------------------------------
+type Thread = Extract<Feature3D, { type: "thread" }>;
+/** The circle of a round edge: its centre, radius and the unit normal of its plane. */
+function circleOf(edge: R.Edge): { centre: Vec3; radius: number; normal: Vec3 } {
+  const oc = R.getOC(), adaptor = new oc.BRepAdaptor_Curve(edge.wrapped), circle = adaptor.Circle();
+  const location = circle.Location(), axis = circle.Axis(), direction = axis.Direction();
+  const out = { centre: [location.X(), location.Y(), location.Z()] as Vec3, radius: circle.Radius(), normal: unit([direction.X(), direction.Y(), direction.Z()]) };
+  [direction, axis, location, circle, adaptor].forEach((item) => item.delete());
+  return out;
+}
+/**
+ * A helix of a pitch and a height about an axis through start, as a line on the unrolled cylinder.
+ * replicad builds the same, but approximates its 3D curve within a hundredth of a millimetre, a
+ * percent of the depth of a fine thread; this one keeps within a millionth of the radius.
+ */
+function helixWire(pitch: number, height: number, radius: number, start: Vec3, axis: Vec3, left: boolean): R.Wire {
+  const oc = R.getOC(), garbage: { delete(): void }[] = [];
+  const keep = <T extends { delete(): void }>(item: T): T => { garbage.push(item); return item; };
+  try {
+    const line = keep(new oc.Geom2d_Line(keep(new oc.gp_Pnt2d(0, 0)), keep(new oc.gp_Dir2d(left ? -2 * Math.PI : 2 * Math.PI, pitch))));
+    const end = (height / pitch) * Math.hypot(2 * Math.PI, pitch);
+    const segment = keep(new oc.GC_MakeSegment2d(keep(line.Value(0)), keep(line.Value(end))));
+    const frame = keep(new oc.gp_Ax3(keep(new oc.gp_Pnt(...start)), keep(new oc.gp_Dir(...axis))));
+    const surface = keep(new oc.Geom_CylindricalSurface(frame, radius));
+    const edge = keep(new oc.BRepBuilderAPI_MakeEdge(keep(segment.Value()), surface)).Edge();
+    const wire = keep(new oc.BRepBuilderAPI_MakeWire(edge)).Wire();
+    oc.BRepLib.BuildCurves3d(wire, radius * 1e-6, oc.GeomAbs_Shape.GeomAbs_C2, 14, 200);
+    return new R.Wire(wire);
+  } finally {
+    garbage.forEach((item) => item.delete());
+  }
+}
+/**
+ * How closely, as a part of its depth, the surfaces of a thread follow the true screw motion: a
+ * thousandth keeps the volume of the grooves within a few millionths of its analytic value.
+ */
+const SWEEP_TOLERANCE = 1e-3;
+/**
+ * A section swept along a spine in the Frenet frame, closed into a solid. OpenCascade approximates
+ * the swept surfaces within a tenth of a millimetre by default, as much as a tenth of the depth of
+ * a fine thread in a part measured in metres, so the tolerance is given here.
+ */
+function sweepAlong(section: R.Wire, spine: R.Wire, tolerance: number): Solid3D {
+  const oc = R.getOC(), builder = new oc.BRepOffsetAPI_MakePipeShell(spine.wrapped);
+  try {
+    builder.SetMode(true);
+    builder.SetTolerance(tolerance, tolerance, 1e-3);
+    builder.Add(section.wrapped, false, false);
+    builder.Build();
+    if (!builder.MakeSolid()) fail("kernel", "The thread could not be closed into a solid");
+    return R.cast(builder.Shape()) as Solid3D;
+  } finally {
+    builder.delete();
+  }
+}
+/**
+ * The tool a thread cuts with: a 60 degree V groove turned along a helix about the axis of the
+ * round face, so the solid keeps the crests and loses the grooves. On a screw the V points inwards
+ * from the cylinder, its crest left at the radius it had; in a nut it points outwards from the
+ * hole, whose radius stays the minor radius of the thread, as a tap cuts it.
+ *
+ * The section lies in a plane through the axis, as standards draw it, and the sweep keeps it there:
+ * the Frenet frame of a helix turns and climbs with it, so the section moves by one screw motion.
+ * It starts outside the material, before the rim, and its middle stops half a groove short of the
+ * length, so the groove runs out of the rim and ends where the thread ends. The V reaches a tenth of
+ * a pitch past the surface, so that the cut does not end on the surface it cuts.
+ */
+function threadTool(shape: Solid3D, feature: Thread, tolerance: number): Solid3D {
+  const circles = roundable(shape).filter((edge) => edge.geomType === "CIRCLE" && edge.isClosed);
+  const [edge] = nearest(circles, feature.edges.points, tolerance);
+  if (!edge) return fail("no-edges", "No circular edge of the solid is near the chosen point");
+  const { centre, radius, normal } = circleOf(edge);
+  const face = shape.faces.find((item) => item.geomType === "CYLINDRE" && item.edges.some((other) => other.isSame(edge)));
+  if (!face) return fail("invalid-input", "The chosen circle is not the rim of a cylinder or a hole");
+  // Into the material: towards the middle of the round face along its axis.
+  const side = dot(minus(face.center.toTuple() as Vec3, centre), normal);
+  if (Math.abs(side) <= EPSILON) return fail("invalid-input", "The round face has no length along its axis");
+  const axis = times(normal, Math.sign(side));
+  const extent = Math.max(...face.edges.flatMap((item) => Array.from({ length: 17 }, (_, step) => dot(minus(item.pointAt(step / 16).toTuple() as Vec3, centre), axis))));
+  const rim = edge.pointAt(0.25).toTuple() as Vec3, radial = minus(minus(rim, centre), times(axis, dot(minus(rim, centre), axis)));
+  const outwards = dot(face.normalAt(rim).toTuple() as Vec3, radial) > 0;
+  if (outwards !== feature.external) return fail("invalid-input", feature.external ? "An external thread needs the rim of a cylinder, not of a hole" : "An internal thread needs the rim of a hole, not of a cylinder");
+  const pitch = feature.pitch, depth = feature.depth ?? threadDepth(pitch, feature.external), height = (Math.sqrt(3) / 2) * pitch;
+  if (depth > 0.8 * height) fail("invalid-input", "The thread is deeper than a 60 degree groove of its pitch allows");
+  if (feature.external && depth >= radius) fail("invalid-input", "The thread is as deep as the radius of the cylinder");
+  if (feature.length < pitch) fail("invalid-input", "A thread must be one pitch long at least");
+  if (feature.length > extent * (1 + 1e-6)) fail("invalid-input", "The thread is longer than the round face it is cut along");
+  const past = 0.1 * pitch, half = (depth + past) / Math.sqrt(3);
+  if (!feature.external && radius <= past) fail("invalid-input", "The hole is too small for this thread");
+  const from = -half - 0.05 * pitch, to = feature.length - depth / Math.sqrt(3);
+  const start = add(centre, times(axis, from));
+  const helix = helixWire(pitch, to - from, radius, start, axis, feature.turn === "left");
+  const first = minus(helix.startPoint.toTuple() as Vec3, start), out = unit(minus(first, times(axis, dot(first, axis))));
+  const at = (across: number, along: number): Vec3 => add(add(start, times(out, across)), times(axis, along));
+  const [apex, base] = feature.external ? [radius - depth, radius + past] : [radius + depth, radius - past];
+  const section = R.makePolygon([at(apex, 0), at(base, -half), at(base, half)]).outerWire();
+  const groove = sweepAlong(section, helix, depth * SWEEP_TOLERANCE);
+  return shape.cut(groove);
+}
+
 // ---- Evaluation ---------------------------------------------------------------------------------
 interface Evaluation { shape: Solid3D | null; errors: FeatureError[] }
 /** Builds the features in order; a feature that fails is reported and left out, and the rest go on. */
@@ -342,6 +444,7 @@ function apply(feature: Feature3D, current: Solid3D | null, bodies: Readonly<Rec
       const frame = frameOf(feature.plane);
       return solid().fuse(solid().clone().mirror(frame.normal, frame.origin));
     }
+    case "thread": return threadTool(solid(), feature, tolerance);
     case "pattern": {
       const base = solid(), axis = unit(feature.direction), copies = [base];
       const full = feature.mode === "circular" && Math.abs(Math.abs(feature.step) - 360) <= 1e-9;

@@ -41,7 +41,7 @@ class SceneTests(unittest.TestCase):
     def test_the_shared_scene_holds_a_part_and_a_divided_layout(self):
         scene = Scene.model_validate(FIXTURE)
         part = next(node for node in scene.nodes if node.id == 'n-part').shape
-        self.assertEqual((part.type, part.rollback, len(part.features)), ('part', 1, 8))
+        self.assertEqual((part.type, part.rollback, len(part.features)), ('part', 1, 9))
         self.assertEqual(part.meshes(), ['g-part'])
         self.assertEqual(len(base64.b64decode(scene.meshes[-1].lines)) % 24, 0)
         self.assertEqual(scene.nodes[-1].shape.type, 'icoSphere')
@@ -51,7 +51,7 @@ class SceneTests(unittest.TestCase):
         part = lambda s: next(node for node in s['nodes'] if node['id'] == 'n-part')['shape']
         features = lambda s: part(s)['features']
         broken = {
-            'rollback past the end': lambda s: part(s).update(rollback=9),
+            'rollback past the end': lambda s: part(s).update(rollback=10),
             'repeated feature': lambda s: features(s)[1].update(id='f-base'),
             'edge query names a later feature': lambda s: features(s)[2]['edges'].update(feature='f-ring'),
             'edge query names nothing': lambda s: features(s)[2]['edges'].update(feature='nobody'),
@@ -68,6 +68,15 @@ class SceneTests(unittest.TestCase):
             'body mesh missing': lambda s: features(s)[1].update(shape={'type': 'mesh', 'mesh': 'nothing'}),
             'part mesh missing': lambda s: part(s).update(mesh='nothing'),
             'unknown field in a feature': lambda s: features(s)[0].update(script='x'),
+            'thread without pitch': lambda s: features(s)[8].update(pitch=0),
+            'thread of negative length': lambda s: features(s)[8].update(length=-0.01),
+            'thread without depth': lambda s: features(s)[8].update(depth=0),
+            'thread with null depth': lambda s: features(s)[8].update(depth=None),
+            'thread on two points': lambda s: features(s)[8]['edges'].update(points=[0, 0, 0, 1, 1, 1]),
+            'thread on all edges': lambda s: features(s)[8].update(edges={'kind': 'all'}),
+            'thread of unknown turn': lambda s: features(s)[8].update(turn='both'),
+            'thread side not a flag': lambda s: features(s)[8].update(external='yes'),
+            'thread side missing': lambda s: features(s)[8].pop('external'),
             'lines not in pairs': lambda s: s['meshes'][-1].update(lines=base64.b64encode(struct.pack('<3f', 0, 0, 0)).decode()),
             'lines not numbers': lambda s: s['meshes'][-1].update(lines=base64.b64encode(struct.pack('<6f', *[float('inf')] * 6)).decode()),
             'panes do not fit the split': lambda s: s['layout'].update(split='quad'),
@@ -82,6 +91,14 @@ class SceneTests(unittest.TestCase):
         for name, edit in broken.items():
             with self.subTest(name), self.assertRaises(ValidationError):
                 Scene.model_validate(changed(edit))
+
+    def test_a_thread_takes_the_iso_depth_or_a_given_one(self):
+        thread = lambda s: next(node for node in s['nodes'] if node['id'] == 'n-part')['shape']['features'][8]
+        part = lambda scene: next(node for node in scene.nodes if node.id == 'n-part').shape
+        default = part(Scene.model_validate(FIXTURE)).features[8]
+        self.assertEqual((default.type, default.depth, default.external, default.turn, default.edges.points), ('thread', None, True, 'right', [0.25, 0.05, 0]))
+        given = part(Scene.model_validate(changed(lambda s: thread(s).update(depth=0.001, external=False, turn='left')))).features[8]
+        self.assertEqual((given.depth, given.external, given.turn), (0.001, False, 'left'))
 
     def test_an_ico_sphere_has_a_radius_and_a_detail_up_to_six(self):
         def ico(**shape):

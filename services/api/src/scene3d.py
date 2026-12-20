@@ -306,8 +306,25 @@ class PatternFeature(FeatureBase):
     step: Annotated[Real, Field(ge=-1e6, le=1e6)]
 
 
+class ThreadEdge(Strict):
+    """The one picked point on the rim a thread starts from."""
+    kind: Literal['picked']
+    points: Annotated[list[Coordinate], Field(min_length=3, max_length=3)]
+
+
+class ThreadFeature(FeatureBase):
+    """A 60 degree metric thread; without a depth the kernel takes the ISO metric one of the pitch."""
+    type: Literal['thread']
+    edges: ThreadEdge
+    pitch: Size
+    length: Size
+    depth: Size | None = None
+    external: Flag
+    turn: Literal['right', 'left']
+
+
 Feature = Annotated[
-    ExtrudeFeature | RevolveFeature | FilletFeature | ChamferFeature | ShellFeature | BodyFeature | MirrorFeature | PatternFeature,
+    ExtrudeFeature | RevolveFeature | FilletFeature | ChamferFeature | ShellFeature | BodyFeature | MirrorFeature | PatternFeature | ThreadFeature,
     Field(discriminator='type'),
 ]
 MAX_FEATURES = 200
