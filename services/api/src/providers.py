@@ -25,6 +25,22 @@ from .identity import IdentityError
 
 LOG = logging.getLogger('xds.agent_tools')
 
+# A large picture or a long drawing can take a model several minutes without sending anything.
+MODEL_TIMEOUT_SECONDS = 600
+
+
+def model_timeout() -> float:
+    """Seconds without news from a model before giving up, as XDS_MODEL_TIMEOUT_SECONDS says, from 30 to 1800."""
+    try:
+        seconds = int(os.environ.get('XDS_MODEL_TIMEOUT_SECONDS') or MODEL_TIMEOUT_SECONDS)
+    except ValueError:
+        seconds = 0
+    if 30 <= seconds <= 1800:
+        return seconds
+    LOG.warning('XDS_MODEL_TIMEOUT_SECONDS must be a whole number from 30 to 1800; using %s', MODEL_TIMEOUT_SECONDS)
+    return MODEL_TIMEOUT_SECONDS
+
+
 ProviderId = Literal['openai', 'anthropic', 'openrouter']
 # Which companies OpenRouter may pass a request on to: only those that neither train on it nor
 # store it routinely, or any that the account of the token allows.
@@ -249,11 +265,11 @@ class HttpProvider:
     id = ''
     name = ''
 
-    def __init__(self, image_model: str | None = None, text_model: str | None = None, timeout: float = 180):
+    def __init__(self, image_model: str | None = None, text_model: str | None = None, timeout: float | None = None):
         pools = required_models(self.id)
         self.image_models = tuple(model.strip() for model in image_model.split(',')) if image_model else pools.get('image', ())
         self.text_models = tuple(model.strip() for model in text_model.split(',')) if text_model else pools['text']
-        self.timeout = timeout
+        self.timeout = model_timeout() if timeout is None else timeout
         # The model that last worked for each token, by digest, tried first next time.
         self.working: dict[tuple[str, str], str] = {}
         self.last_model = ''
