@@ -24,7 +24,7 @@ None.
 
 ## New features
 
-None.
+- The picture of a 3D object on the page is drawn the way its main view is: rendered, material preview, solid, wireframe or outlines. Every look but the rendered one lets the page show through, and objects made before keep the rendered look.
 
 ## Improvements
 

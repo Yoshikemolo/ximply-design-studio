@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { faceGraph, matcap } from './looks';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Camera3D, MapSlot, Material3D, Mesh3D, Node3D, Scene3D, Texture3D, View3D } from '../../domain/src/scene3d';
 import { nodeGeometry } from './geometry';
@@ -278,19 +279,69 @@ export class SceneCamera {
     context.drawImage(source, 0, 0);
     return copy;
   }
+  private looks?: { flat: THREE.Material; wires: THREE.Material; hidden: THREE.Material; ink: THREE.LineBasicMaterial; wireInk: THREE.LineBasicMaterial };
+  /**
+   * The scene as the main view draws it (SC-0178): rendered with its lights, as a material
+   * preview, as plain solids, as wires, or as outlines (edges and silhouettes, hidden lines left
+   * out). The page shows through every look but the rendered one, which keeps its background.
+   */
   private draw(scene: Scene3D, width: number, height: number): HTMLCanvasElement {
-    const renderer = (this.renderer ??= makeRenderer()), stage = this.stage!;
-    stage.surround(renderer, scene.world.environment);
-    renderer.toneMappingExposure = scene.world.exposure;
+    const renderer = (this.renderer ??= makeRenderer()), stage = this.stage!, look = pageLook(scene), full = look === 'rendered';
+    const looks = (this.looks ??= {
+      flat: new THREE.MeshMatcapMaterial({ color: '#c8ced8', matcap: matcap() }),
+      wires: new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }),
+      hidden: new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
+      ink: new THREE.LineBasicMaterial({ color: '#1b2330' }),
+      wireInk: new THREE.LineBasicMaterial({ color: '#4b5a73' }),
+    });
+    stage.surround(renderer, look === 'material' ? 'studio' : scene.world.environment);
+    renderer.toneMapping = full || look === 'material' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    renderer.toneMappingExposure = full ? scene.world.exposure : 1;
     renderer.setPixelRatio(1);
     renderer.setSize(Math.max(1, Math.round(width)), Math.max(1, Math.round(height)), false);
-    renderer.render(stage.scene, cameraOf(scene.view, stage, width / height));
+    const world = stage.scene, camera = cameraOf(scene.view, stage, width / height), background = world.background;
+    if (!full) world.background = null;
+    // Only the rendered look is lit by the lights of the scene, as in the views.
+    const lit: THREE.Light[] = [];
+    if (!full) stage.root.traverse((item) => { if (item instanceof THREE.Light && item.visible) { lit.push(item); item.intensity *= 1e-9; } });
+    world.overrideMaterial = look === 'solid' ? looks.flat : look === 'wire' ? looks.wires : look === 'outline' ? looks.hidden : null;
+    renderer.render(world, camera);
+    world.overrideMaterial = null;
+    if (look === 'outline' || look === 'wire') {
+      // Edges and silhouettes, tested against the hidden faces drawn first; wires show every
+      // edge of the mesh but the diagonals of flat four-sided faces, seen through as in the views.
+      const lines: THREE.LineSegments[] = [], eye = camera.position, ahead = camera.getWorldDirection(new THREE.Vector3()), flat = camera instanceof THREE.OrthographicCamera;
+      stage.root.updateMatrixWorld(true);
+      stage.root.traverse((item) => {
+        if (!(item instanceof THREE.Mesh) || !item.visible) return;
+        const back = item.matrixWorld.clone().invert(), edges = new THREE.EdgesGeometry(item.geometry, look === 'wire' ? 0.05 : 30);
+        const sharp = Array.from(edges.getAttribute('position').array as ArrayLike<number>), outline = look === 'wire' ? [] : faceGraph(item.geometry).silhouette(flat ? null : eye.clone().applyMatrix4(back), ahead.clone().transformDirection(back));
+        edges.dispose();
+        const line = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([...sharp, ...outline], 3)), look === 'wire' ? looks.wireInk : looks.ink);
+        line.layers.set(5);
+        item.add(line);
+        lines.push(line);
+      });
+      renderer.autoClear = false;
+      camera.layers.set(5);
+      renderer.render(world, camera);
+      camera.layers.set(0);
+      renderer.autoClear = true;
+      for (const line of lines) { line.removeFromParent(); line.geometry.dispose(); }
+    }
+    for (const light of lit) light.intensity *= 1e9;
+    world.background = background;
     return renderer.domElement;
   }
   dispose(): void {
+    if (this.looks) for (const material of Object.values(this.looks)) material.dispose();
     this.stage?.dispose();
     this.renderer?.dispose();
     this.renderer?.forceContextLoss();
     this.stage = this.renderer = undefined;
   }
+}
+/** How the page draws a scene: the shading of its main view, or rendered for scenes made before views had one. */
+export function pageLook(scene: Scene3D): 'rendered' | 'material' | 'solid' | 'outline' | 'wire' {
+  return scene.layout?.panes[scene.layout.main]?.shading ?? 'rendered';
 }

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { faceGraph } from '../src/viewport';
+import { faceGraph } from '../src/looks';
 
 /** The silhouette of the outline view: edges between faces turned towards the eye and away from it. */
 describe('silhouettes', () => {

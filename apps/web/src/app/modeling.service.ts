@@ -230,7 +230,8 @@ export class ModelingService {
     // A page that looks through a camera of the scene keeps it while the views move.
     const { layout: _old, ...scene } = layer.scene3d!, view = scene.view.camera ? scene.view : layout.panes[layout.main].view;
     this.editor.refreshScene(layer.id, { ...scene, view, layout });
-    if (view !== scene.view) this.renderSoon();
+    // The page follows the main view: where it looks from and how it draws.
+    if (view !== scene.view || _old?.panes[_old.main]?.shading !== layout.panes[layout.main]?.shading || _old?.main !== layout.main) this.renderSoon();
   }
   /** Divides the screen as Blender does: four views are top, front, right and the one there was, which stays the main one. */
   split(split: Layout3D["split"]): void {
@@ -256,11 +257,13 @@ export class ModelingService {
   /** How a view draws: its own way when the screen is divided, the one of the workspace otherwise. */
   paneShading(index: number): Shading {
     const layout = this.layout();
-    return (layout.split !== "single" && layout.panes[index]?.shading) || this.settings().shading;
+    return layout.panes[index]?.shading || this.settings().shading;
   }
   setShading(index: number, shading: Shading): void {
     const layout = this.layout();
-    if (layout.split === "single" || !this.layer()) { this.set({ shading }); return; }
+    // The workspace remembers it for new objects; the object keeps it for its views and its page.
+    if (layout.split === "single") this.set({ shading });
+    if (!this.layer()) return;
     this.keepLayout({ ...layout, panes: layout.panes.map((pane, at) => (at === index ? { ...pane, shading } : pane)) });
   }
   /** A view gets the name of what it shows: a side, a camera, or a free perspective. */
