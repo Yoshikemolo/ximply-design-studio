@@ -90,6 +90,22 @@ export class Viewport {
     if (camera instanceof THREE.OrthographicCamera && camera.zoom !== 1) position.sub(target).divideScalar(camera.zoom).add(target);
     return { position: position.toArray(), target: target.toArray() };
   }
+  /**
+   * Badges keep the same size in pixels in every view, with or without perspective and however
+   * small the view: what a pixel measures at the distance of each badge is worked out here.
+   */
+  private sizeBadges(): void {
+    const camera = this.camera, height = Math.max(1, this.host.clientHeight), at = new THREE.Vector3();
+    this.aids.traverse((item) => {
+      const pixels = item.userData['pixels'] as number | undefined;
+      if (!pixels || !(item instanceof THREE.Sprite)) return;
+      const parent = item.parent?.getWorldScale(at) ?? at.set(1, 1, 1), grown = Math.max(1e-6, (Math.abs(parent.x) + Math.abs(parent.y) + Math.abs(parent.z)) / 3);
+      const pixel = camera instanceof THREE.OrthographicCamera
+        ? (camera.top - camera.bottom) / camera.zoom / height
+        : (2 * item.getWorldPosition(at).distanceTo(camera.position) * Math.tan((camera.fov * Math.PI) / 360)) / height;
+      item.scale.setScalar((pixels * pixel) / grown);
+    });
+  }
   private moved(): Matrix4 {
     this.hold.updateMatrixWorld();
     return this.hold.matrixWorld.clone().multiply(this.start).toArray();
@@ -270,6 +286,7 @@ export class Viewport {
     if (!scene || !options || !this.host.clientWidth) return;
     const world = this.stage.scene, full = options.shading === 'rendered';
     this.follow();
+    this.sizeBadges();
     world.overrideMaterial = options.shading === 'solid' ? this.flat : options.shading === 'wire' ? this.wires : null;
     this.stage.surround(this.renderer, options.shading === 'material' ? 'studio' : scene.world.environment);
     world.environmentIntensity = full ? scene.world.intensity : 1;
@@ -343,8 +360,9 @@ function badge(color: string): THREE.Sprite {
   context.beginPath(); context.arc(middle, middle, 15, 0, Math.PI * 2); context.fill();
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, sizeAttenuation: false, depthTest: false, transparent: true }));
-  sprite.scale.setScalar(0.045);
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true }));
+  // Its size on the screen, in pixels: each view sets it before drawing, for its own camera.
+  sprite.userData['pixels'] = 26;
   sprite.renderOrder = 10;
   return sprite;
 }
