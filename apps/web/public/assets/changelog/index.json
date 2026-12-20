@@ -1,11 +1,42 @@
 {
-  "currentVersion": "0.19.2",
+  "currentVersion": "0.19.3",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "b6f77aae5f066cc5f5e8aa54699d8dcc84a96387007299d30cb78a4f3f7fd6ae"
   },
   "entries": [
+    {
+      "version": "0.19.3",
+      "date": "2026-12-20",
+      "summary": "The badge beside the logo shows what your licence includes",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Press the badge beside the logo, Demo or the name of your licence, to see what you have: the state of your licence, until when it is valid and which features it includes. See other licences opens the page of licence types."
+        },
+        {
+          "type": "Improvement",
+          "description": "The badge is also shown on phones, under the logo."
+        },
+        {
+          "type": "Improvement",
+          "description": "The badge no longer opens the server settings. They are in File > Server."
+        },
+        {
+          "type": "Fix",
+          "description": "Pressing your name in the header a second time closes the menu of your account."
+        },
+        {
+          "type": "Fix",
+          "description": "The menu of your account can be opened and used with the Enter and Space keys."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.19.3.md",
+      "source": "doc/changelog/0.19.3.md"
+    },
     {
       "version": "0.19.2",
       "date": "2026-12-20",
