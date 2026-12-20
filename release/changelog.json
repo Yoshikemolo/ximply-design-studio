@@ -11,7 +11,7 @@
       "date": "2026-12-20",
       "summary": "Groups open and close in the Layers panel, have their own name and transparency, and collapse into one object or an image",
       "breakingChanges": [
-        "Documents with groups that have a name, transparency, a lock or hiding of their own, or with a group collapsed into a single object, are not fully readable by 0.19.3 and earlier: their API refuses them, and their editor leaves those properties out and shows nothing for the single object (ADR-0042, proposed). Migration: to use such a document in an earlier version, turn single objects back into groups, show and unlock the groups, and set their opacity and blend mode on the objects. Documents from earlier versions open as they were."
+        "Documents with groups that have a name, transparency, a lock or hiding of their own, or with a group collapsed into a single object, are not fully readable by 0.19.3 and earlier: their API refuses them, and their editor leaves those properties out and shows nothing for the single object (ADR-0042). Migration: to use such a document in an earlier version, turn single objects back into groups, show and unlock the groups, and set their opacity and blend mode on the objects. Documents from earlier versions open as they were."
       ],
       "changes": [
         {
