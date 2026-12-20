@@ -1,11 +1,26 @@
 {
-  "currentVersion": "0.22.2",
+  "currentVersion": "0.22.3",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.22.3",
+      "date": "2026-12-20",
+      "summary": "On a phone the workspace is chosen in the header and the account is in the menu",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Improvement",
+          "description": "On a phone the workspace selector is back in the header, short, beside the document; the account (sign in, create an account, or the profile with its avatar, name and email, account management, password and sign out) moves into the menu, above the licence, whose contents unfold there."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.22.3.md",
+      "source": "doc/changelog/0.22.3.md"
+    },
     {
       "version": "0.22.2",
       "date": "2026-12-20",

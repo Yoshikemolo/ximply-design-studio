@@ -16,7 +16,7 @@ capability_status: "local-preview"
 
 # Unreleased — Pending changes
 
-Changes after 0.22.2 are recorded here until the next release.
+Changes after 0.22.3 are recorded here until the next release.
 
 ## Breaking changes
 
@@ -28,7 +28,7 @@ None.
 
 ## Improvements
 
-- On a phone the workspace selector is back in the header, short, beside the document; the account (sign in, create an account, or the profile with its avatar, name and email, account management, password and sign out) moves into the menu, above the licence, whose contents unfold there.
+None.
 
 ## Fixes
 

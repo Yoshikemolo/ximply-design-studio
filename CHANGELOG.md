@@ -5,6 +5,7 @@ Application data and bundled Markdown are generated; do not edit them.
 
 [Unreleased](doc/changelog/Unreleased.md)
 
+- [0.22.3 — On a phone the workspace is chosen in the header and the account is in the menu](doc/changelog/0.22.3.md)
 - [0.22.2 — On a phone the header keeps only what is used all the time; the licence, workspace, language and theme are in the menu](doc/changelog/0.22.2.md)
 - [0.22.1 — The first part built in the 3D workspace downloads about 7 MB instead of 23 MB](doc/changelog/0.22.1.md)
 - [0.22.0 — A 3D Modeling workspace: 3D objects on the page, parametric parts with sketches, booleans, rounds and shells, divided views, and 3D generated from a drawing](doc/changelog/0.22.0.md)
