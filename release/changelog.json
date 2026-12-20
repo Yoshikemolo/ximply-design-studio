@@ -1,11 +1,42 @@
 {
-  "currentVersion": "0.23.0",
+  "currentVersion": "0.24.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.24.0",
+      "date": "2026-12-21",
+      "summary": "Gears and threads in the Model group, STEP export of parts, and the page drawing a 3D object in the shading of its main view",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "The picture of a 3D object on the page is drawn the way its main view is: rendered, material preview, solid, wireframe or outlines. Every look but the rendered one lets the page show through, and objects made before keep the rendered look."
+        },
+        {
+          "type": "Feature",
+          "description": "Gear in the Model group: a spur gear with involute teeth from its number of teeth, module, pressure angle, thickness and bore, lying on the floor as a new part; gears of the same module mesh."
+        },
+        {
+          "type": "Feature",
+          "description": "Thread in the Model group: press the round rim where it starts, outside a cylinder for a screw or inside a hole for a nut, and give its pitch, length and hand; a 60 degree metric thread is cut into the part as a step of its list."
+        },
+        {
+          "type": "Feature",
+          "description": "Export in 3D offers STEP when the scene has a part: the chosen part, exact, in millimetres, for CAD programs."
+        },
+        {
+          "type": "Improvement",
+          "description": "Parts no longer draw the seams of curves built from flat facets, such as the flanks of gear teeth or an ellipse from the page: only edges where faces meet at more than eight degrees are drawn and can be chosen."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.24.0.md",
+      "source": "doc/changelog/0.24.0.md"
+    },
     {
       "version": "0.23.0",
       "date": "2026-12-21",
