@@ -566,48 +566,101 @@
       ],
       "adrs": [
         "ADR-0007",
-        "ADR-0010"
+        "ADR-0010",
+        "ADR-0043"
       ],
       "scenarios": [
         "SC-0037",
         "SC-0038",
         "SC-0039",
-        "SC-0101"
+        "SC-0101",
+        "SC-0171",
+        "SC-0172",
+        "SC-0173",
+        "SC-0178"
       ],
       "implementation": [
         "apps/web/src/app/editor.service.ts",
         "packages/domain/src/document.ts",
-        "apps/web/src/app/spatial.ts"
+        "apps/web/src/app/spatial.ts",
+        "packages/domain/src/scene3d.ts",
+        "packages/domain/src/space3d.ts",
+        "packages/domain/src/view3d.ts",
+        "packages/domain/src/drawing3d.ts",
+        "packages/renderer-3d/src/stage.ts",
+        "packages/renderer-3d/src/viewport.ts",
+        "packages/renderer-3d/src/geometry.ts",
+        "packages/renderer-3d/src/looks.ts",
+        "apps/web/src/app/modeling.service.ts",
+        "apps/web/src/app/modeling.component.ts",
+        "apps/web/src/app/view-gizmo.component.ts",
+        "services/api/src/scene3d.py"
       ],
       "tests": [
         "packages/domain/tests/document.test.ts",
         "apps/web/tests/editor.test.ts",
-        "apps/web/tests/spatial-planes.test.ts"
+        "apps/web/tests/spatial-planes.test.ts",
+        "packages/domain/tests/scene3d.test.ts",
+        "packages/domain/tests/view3d.test.ts",
+        "packages/domain/tests/drawing3d.test.ts",
+        "packages/renderer-3d/tests/geometry.test.ts",
+        "packages/renderer-3d/tests/outline.test.ts",
+        "services/api/tests/test_scene3d.py"
       ],
       "evidence": [
-        "doc/implementation/PLAN-0002-0001.md"
+        "doc/implementation/PLAN-0002-0001.md",
+        "doc/changelog/0.22.0.md",
+        "doc/changelog/0.23.0.md"
       ]
     },
     {
       "id": "FEAT-0014",
       "title": "Mesh modeling and boolean modifiers",
       "path": "doc/feat/FEAT-0014.md",
-      "status": "Planned",
+      "status": "Implementing",
       "iteration": "ITER-0005",
       "dependsOn": [
         "FEAT-0013"
       ],
       "adrs": [
-        "ADR-0010"
+        "ADR-0010",
+        "ADR-0043",
+        "ADR-0044"
       ],
       "scenarios": [
         "SC-0040",
         "SC-0041",
-        "SC-0042"
+        "SC-0042",
+        "SC-0175",
+        "SC-0176",
+        "SC-0177"
       ],
-      "implementation": [],
-      "tests": [],
-      "evidence": []
+      "implementation": [
+        "packages/domain/src/part3d.ts",
+        "packages/domain/src/combine3d.ts",
+        "packages/domain/src/constrain3d.ts",
+        "packages/domain/src/sketch3d.ts",
+        "packages/domain/src/gear3d.ts",
+        "packages/cad-kernel/src/kernel.ts",
+        "packages/cad-kernel/src/handler.ts",
+        "packages/cad-kernel/src/client.ts",
+        "packages/cad-kernel/src/worker.ts",
+        "packages/cad-kernel/src/protocol.ts",
+        "apps/web/src/app/modeling.service.ts",
+        "apps/web/src/app/modeling.component.ts"
+      ],
+      "tests": [
+        "packages/domain/tests/combine3d.test.ts",
+        "packages/domain/tests/constrain3d.test.ts",
+        "packages/domain/tests/sketch3d.test.ts",
+        "packages/domain/tests/gear3d.test.ts",
+        "packages/cad-kernel/tests/kernel.test.ts",
+        "packages/cad-kernel/tests/client.test.ts"
+      ],
+      "evidence": [
+        "doc/changelog/0.22.0.md",
+        "doc/changelog/0.23.0.md"
+      ]
     },
     {
       "id": "FEAT-0015",
@@ -805,7 +858,8 @@
       "adrs": [
         "ADR-0009",
         "ADR-0016",
-        "ADR-0030"
+        "ADR-0030",
+        "ADR-0043"
       ],
       "scenarios": [
         "SC-0064",
@@ -824,7 +878,8 @@
         "packages/domain/src/pdf.ts",
         "apps/web/src/app/smart-table.component.ts",
         "packages/domain/src/pdf-import.ts",
-        "packages/domain/src/eps-import.ts"
+        "packages/domain/src/eps-import.ts",
+        "packages/renderer-3d/src/exchange.ts"
       ],
       "tests": [
         "packages/domain/tests/document.test.ts",
@@ -836,7 +891,8 @@
         "apps/web/tests/export-print.test.ts",
         "apps/web/tests/smart-table.test.ts",
         "packages/domain/tests/pdf-import.test.ts",
-        "packages/domain/tests/eps-import.test.ts"
+        "packages/domain/tests/eps-import.test.ts",
+        "packages/renderer-3d/tests/geometry.test.ts"
       ],
       "evidence": [
         "doc/implementation/PLAN-0002-0001.md",
