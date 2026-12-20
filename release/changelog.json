@@ -1,11 +1,34 @@
 {
-  "currentVersion": "0.19.1",
+  "currentVersion": "0.19.2",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "b6f77aae5f066cc5f5e8aa54699d8dcc84a96387007299d30cb78a4f3f7fd6ae"
   },
   "entries": [
+    {
+      "version": "0.19.2",
+      "date": "2026-12-20",
+      "summary": "The delete buttons show their icon in the same red as their text",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Fix",
+          "description": "The delete button of the saved projects showed a black trash icon, hard to see on the dark theme. Every delete button now shows it in the colour of its text."
+        },
+        {
+          "type": "Engineering",
+          "description": "The trash icon is one file used as a mask, instead of one file for each colour."
+        },
+        {
+          "type": "Engineering",
+          "description": "The documents and projects of the published studio are copied every night on its host."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.19.2.md",
+      "source": "doc/changelog/0.19.2.md"
+    },
     {
       "version": "0.19.1",
       "date": "2026-12-20",

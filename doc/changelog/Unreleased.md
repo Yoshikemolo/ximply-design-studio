@@ -16,7 +16,7 @@ capability_status: "local-preview"
 
 # Unreleased — Pending changes
 
-Changes after 0.19.1 are recorded here until the next release.
+Changes after 0.19.2 are recorded here until the next release.
 
 ## Breaking changes
 
@@ -40,4 +40,4 @@ None.
 
 ## Engineering
 
-- The documents and projects of the published studio are copied every night on its host.
+None.

@@ -79,6 +79,7 @@ Generated titles and paths only; authoritative content remains in each linked do
 - [REL-0051 — Cleaner side panel](changelog/0.18.1.md)
 - [REL-0052 — Cut and crop pictures](changelog/0.19.0.md)
 - [REL-0053 — More time for the models](changelog/0.19.1.md)
+- [REL-0056 — The trash icon in its colour](changelog/0.19.2.md)
 - [REL-0004 — First local drawing and image-retouching preview](changelog/0.2.0-alpha.1.md)
 - [REL-0005 — Validated local container preview](changelog/0.2.0-alpha.2.md)
 - [REL-0006 — Drawing workbench preview](changelog/0.3.0-alpha.1.md)
