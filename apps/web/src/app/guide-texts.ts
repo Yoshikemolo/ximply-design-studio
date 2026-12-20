@@ -29,7 +29,8 @@ const ES: Record<GuidePage, ReadingDocument> = {
           ["Escribir", "Texto", "T"],
           ["Copiar un color", "Cuentagotas", "I"],
         ],
-      }, "También hay herramientas para planos (muros, puertas, ventanas y cotas), degradados, símbolos y retoque."] },
+      }, "También hay herramientas para planos (muros, puertas, ventanas y cotas), degradados, símbolos y retoque.",
+        "Para recortar una imagen, abre las opciones de las Tijeras y elige Recortar imagen: arrastra el área que quieras conservar y pulsa Intro. Las Tijeras y la Cuchilla también dividen imágenes."] },
       { title: "3. Muévete y corrige", blocks: [[
         "Desplazar la vista: mantén pulsada la barra espaciadora y arrastra.",
         "Ajustar el dibujo a la ventana: Ctrl+0 (en Mac, Cmd en lugar de Ctrl).",
@@ -132,7 +133,8 @@ const EN: Record<GuidePage, ReadingDocument> = {
           ["Write", "Text", "T"],
           ["Copy a colour", "Eyedropper", "I"],
         ],
-      }, "There are also tools for floor plans (walls, doors, windows and dimensions), gradients, symbols and retouching."] },
+      }, "There are also tools for floor plans (walls, doors, windows and dimensions), gradients, symbols and retouching.",
+        "To crop a picture, open the options of the Scissors and choose Crop picture: drag the area to keep and press Enter. The Scissors and the Knife also divide pictures."] },
       { title: "3. Move around and correct", blocks: [[
         "Move the view: hold the space bar and drag.",
         "Fit the drawing in the window: Ctrl+0 (on a Mac, Cmd instead of Ctrl).",

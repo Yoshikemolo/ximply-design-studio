@@ -1959,7 +1959,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
             ].includes(this.activeTool()),
             showHandles: this.editor.showHandles(),
             // The axis has handles of the same kind, so those of the box, idle here, step aside.
-            boundingBox: this.editor.boundingBoxVisible() && this.activeTool() !== "symmetricPen",
+            boundingBox: this.editor.boundingBoxVisible() && this.activeTool() !== "symmetricPen" && !this.editor.cropArea(),
             meshNode: this.editor.meshNode()?.index,
             quad: this.activeTool() === "freeTransform" ? (this.editor.freeQuad() ?? this.editor.freeTransformQuad() ?? undefined) : undefined,
             outline: this.editor.outlineView(),
@@ -2244,7 +2244,9 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   /** A double press on the pivot mark sends it back to the centre of the selection. */
   canvasDoubleClick(event: MouseEvent) {
     if (event.button !== 0) return;
-    if (this.editor.resetPivotAt(this.point(event))) event.preventDefault();
+    const point = this.point(event);
+    if (this.activeTool() === "crop" && this.editor.cropContains(point)) { event.preventDefault(); void this.editor.applyCrop(); return; }
+    if (this.editor.resetPivotAt(point)) event.preventDefault();
   }
   // Object > Path: Join asks for the kind of a joined point, Average for its axis, and
   // Simplify previews its result while its dialog is open.
@@ -2810,7 +2812,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       eraserSmaller: () => this.resizeEraser(-1),
       eraserLarger: () => this.resizeEraser(1),
       remove: () => this.editor.remove(),
-      finish: () => this.editor.finishPath(),
+      finish: () => { if (this.editor.cropArea()) void this.editor.applyCrop(); else this.editor.finishPath(); },
       cancel: () => {
         if (this.guideDrag) this.cancelGuide();
         this.editor.cancel();
@@ -2983,6 +2985,14 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   refreshCursorPosition() {
     this.dismissContext();
     this.cursorPoint.update((cursor) => (cursor ? { ...cursor } : null));
+  }
+  /** The outline of the picture and of the area to keep, whose shade is what lies between them. */
+  cropPath(points: readonly { x: number; y: number }[]) { return "M" + points.map((point) => `${point.x},${point.y}`).join("L") + "Z"; }
+  /** Where the buttons of the crop go: under the area, and inside the page when there is no room. */
+  cropActions(points: readonly { x: number; y: number }[]) {
+    const zoom = this.editor.zoom(), { width, height } = this.editor.document(), xs = points.map((point) => point.x);
+    const limit = (value: number, most: number) => Math.max(0, Math.min(most, value));
+    return { x: limit((Math.min(...xs) + Math.max(...xs)) / 2, width) * zoom, y: limit(Math.max(...points.map((point) => point.y)) * zoom + 12, height * zoom - 44) };
   }
   toolCursor() {
     // The copy cursor is the sign that releasing now leaves the original behind.
