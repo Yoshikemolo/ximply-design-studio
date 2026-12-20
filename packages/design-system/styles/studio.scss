@@ -4427,7 +4427,16 @@ option.destructive-option {
 .viewport-grid[data-split="rows"] { grid-template-rows: 1fr 1fr; }
 .viewport-grid[data-split="quad"] { grid-template: 1fr 1fr / 1fr 1fr; }
 .viewport-pane { position: relative; display: flex; min-width: 0; min-height: 0; outline: 1px solid transparent; outline-offset: -1px; }
-.viewport-pane.active { outline-color: var(--accent); }
+/* The view the keys act on has a thin edge; the main one, which the page shows, a thick blue frame over it. */
+.viewport-pane.active { outline-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.viewport-grid:not([data-split="single"]) .viewport-pane.main::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border: 3px solid var(--accent);
+  pointer-events: none;
+}
 .pane-label {
   position: absolute;
   top: 6px;
