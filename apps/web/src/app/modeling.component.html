@@ -61,6 +61,7 @@
         <div class="viewport-3d" #pane>
           @if (index === layout.main && frameBox(); as box) {<div class="page-frame-3d" [style.width.px]="box.width" aria-hidden="true"><span>{{ t("On the page") }}</span></div>}
         </div>
+        @if (modeling.layer()) {<xds-view-gizmo class="pane-gizmo" [view]="paneView(index)" [locale]="locale()" (turn)="turnPane(index, $event.view)" />}
         @if (layout.panes.length > 1) {
           <div class="pane-label">
             <span>{{ paneName(index) }}</span>

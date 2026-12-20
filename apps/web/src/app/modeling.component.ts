@@ -1,6 +1,6 @@
 import { NgTemplateOutlet } from "@angular/common";
 import { AfterViewInit, Component, ElementRef, OnDestroy, QueryList, ViewChild, ViewChildren, computed, effect, input, signal, untracked } from "@angular/core";
-import { ENVIRONMENTS, MAP_SLOTS, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Vec3, nodeOf, withDescendants } from "../../../../packages/domain/src/scene3d";
+import { ENVIRONMENTS, MAP_SLOTS, View3D, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Vec3, nodeOf, withDescendants } from "../../../../packages/domain/src/scene3d";
 import { degreesFromQuat, quatFromDegrees } from "../../../../packages/domain/src/space3d";
 import type { TurnAxis } from "../../../../packages/domain/src/drawing3d";
 import { EXPORTS, ExportFormat, IMPORTS } from "../../../../packages/renderer-3d/src/exchange";
@@ -8,6 +8,7 @@ import { Gizmo, Shading, Viewport } from "../../../../packages/renderer-3d/src/v
 import { cameraOf } from "../../../../packages/renderer-3d/src/stage";
 import { EditorService } from "./editor.service";
 import { translate } from "./i18n";
+import { ViewGizmoComponent } from "./view-gizmo.component";
 import { LIGHT_NAMES, MATERIAL_PRESETS, ModelingService, PRIMITIVE_NAMES } from "./modeling.service";
 
 interface Row { node: Node3D; depth: number; children: boolean; open: boolean }
@@ -34,7 +35,7 @@ const SIDES: Readonly<Record<string, { label: string; from: Vec3 }>> = {
 };
 
 /** The 3D Modeling workspace: tools on the left, the scene in the middle and its pieces on the right. */
-@Component({ selector: "xds-modeling", standalone: true, imports: [NgTemplateOutlet], templateUrl: "./modeling.component.html", host: { class: "modeling", "(contextmenu)": "$event.preventDefault()" } })
+@Component({ selector: "xds-modeling", standalone: true, imports: [NgTemplateOutlet, ViewGizmoComponent], templateUrl: "./modeling.component.html", host: { class: "modeling", "(contextmenu)": "$event.preventDefault()" } })
 export class ModelingComponent implements AfterViewInit, OnDestroy {
   readonly locale = input("en");
   readonly theme = input("dark");
@@ -194,6 +195,14 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   }
   frame() { const view = this.view?.framing(this.modeling.selection()); if (view) this.modeling.paneView(this.activePane(), { ...view, camera: null }); }
   flatten() { const pane = this.modeling.layout().panes[this.activePane()]; if (pane) this.modeling.paneView(this.activePane(), { orthographic: !pane.view.orthographic }); }
+  /** The view a pane shows: the main one shows the view of the scene, which may be a camera. */
+  paneView(index: number) { const layout = this.modeling.layout(); return index === layout.main ? this.modeling.scene().view : layout.panes[index].view; }
+  /** The gizmo of a pane turns its view; looking through a camera, it leaves the camera first. */
+  turnPane(index: number, view: View3D) {
+    this.activePane.set(index);
+    if (index === this.modeling.layout().main && this.modeling.scene().view.camera) this.modeling.lookThrough(null);
+    this.modeling.paneView(index, { ...view, camera: null });
+  }
   chooseScene() { this.sceneChosen.set(true); this.modeling.pick(null); }
   /** The view or the camera the page shows: "pane:1" or "camera:<id>". */
   pageChoice(id: string, value: string) {

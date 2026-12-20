@@ -4442,6 +4442,7 @@ option.destructive-option {
   button { pointer-events: auto; padding: 3px; border-radius: 4px; color: var(--muted); }
   button.active { color: var(--accent); }
 }
+.view-gizmo.pane-gizmo { top: 8px; right: 8px; }
 .section-break { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--border); }
 .viewport-3d { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; }
 .viewport-3d-canvas { position: absolute; inset: 0; display: block; touch-action: none; outline: 0; }

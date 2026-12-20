@@ -32,6 +32,8 @@ None.
 - Lights show in the 3D view as round badges that face the eye and keep their size on the screen; the direction of a sun, the cone of a spotlight and the frame of an area light stay as 3D outlines. Framing takes in lights and cameras too.
 - The 3D workspace divides the screen into one, two or four views (top, front, right and perspective, as in Blender). A star marks the main view, which the page shows; in Drawing, the properties of a 3D object choose which view or camera of the scene the page shows.
 - The list of pieces hangs from the scene: choosing the scene shows its light and background, and choosing pieces shows their properties with their material below.
+- Each view of the 3D workspace has the navigation gizmo fixed in its top right corner.
+- A double press on a 3D object of the page that is not locked opens it in the 3D workspace, with the selection or direct selection tool, chosen or not.
 - Edit > Settings > 3D sets the unit of length, the detail of the picture on the page, the floor grid, steps when moving, and shows which graphics card draws.
 
 ## Improvements

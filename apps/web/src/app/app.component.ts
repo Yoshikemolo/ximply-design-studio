@@ -64,7 +64,7 @@ import { SmartTableComponent } from "./smart-table.component";
 import { TOOLS, ToolId, TOOL_FAMILIES, ToolFamily } from "./tools";
 import { translate } from "./i18n";
 import { GUIDE_PAGES, LEGAL_PAGES, READING_PAGES, ReadingDocument, ReadingPage, readingPage, readingParts } from "./reading";
-import { BLENDS, Layer, StrokeStyle, blankDocument, defaultStrokeStyle, svgExport } from "../../../../packages/domain/src/document";
+import { BLENDS, Layer, StrokeStyle, blankDocument, defaultStrokeStyle, pick, svgExport } from "../../../../packages/domain/src/document";
 import { LIQUIFY_DEFAULTS, LiquifyOptions, LiquifyTool } from "../../../../packages/domain/src/liquify";
 import { ZOOM_MAX, ZOOM_MIN, detailRegion, stepZoom } from "../../../../packages/domain/src/zoom";
 import type { CanvasRenderer } from "../../../../packages/renderer/src/canvas-renderer";
@@ -2444,7 +2444,11 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   canvasDoubleClick(event: MouseEvent) {
     if (event.button !== 0) return;
     const point = this.point(event);
-    if (this.activeTool() === "select" && this.editor.selected()?.scene3d) { event.preventDefault(); this.openModeling(); return; }
+    // A double press on a 3D object that is not locked opens it in the 3D workspace (Edit in 3D).
+    if (this.activeTool() === "select" || this.activeTool() === "direct") {
+      const solid = pick(this.editor.document().layers.filter((layer) => layer.scene3d && this.editor.isShown(layer)), point);
+      if (solid && !this.editor.isEffectivelyLocked(solid)) { event.preventDefault(); this.editor.selectLayer(solid.id); this.openModeling(); return; }
+    }
     if (this.activeTool() === "crop" && this.editor.cropContains(point)) { event.preventDefault(); void this.editor.applyCrop(); return; }
     if (this.editor.resetPivotAt(point)) event.preventDefault();
   }
