@@ -4602,7 +4602,14 @@ option.destructive-option {
  * icon and the agent; workspace, language, theme and a new account are chosen in the menu.
  */
 @media (width <= 720px) {
-  .menubar > .language, .menubar > .theme-switch, .menubar .sign-in.register, .menubar > .header-workspace { display: none !important; }
+  .menubar > .language, .menubar > .theme-switch, .menubar .sign-in, .menubar > .header-workspace, .menubar > .account-menu:not(.licence-menu) { display: none !important; }
+  /* The workspace stays in the header, short; the document takes what is left. */
+  .mobile-workspace { flex: 0 0 auto; max-width: 104px; min-height: 36px; font-size: 13px; padding-right: 22px; }
+  .mobile-documents { min-width: 0; flex: 1 1 auto; }
+  .menu-profile { display: flex; align-items: center; gap: 12px; padding: 4px 0 8px; .avatar { display: grid; width: 40px; height: 40px; font-size: 14px; flex-shrink: 0; } }
+  .menu-profile-name { display: grid; min-width: 0; small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; } }
+  .menu-profile-actions { display: grid; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--border); margin-bottom: 4px; a, button { min-height: 40px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 8px; width: 100%; } button.primary { background: var(--accent); border-color: var(--accent); color: #fff; } }
+  .menu-profile-actions.two { grid-template-columns: 1fr 1fr; }
   .menubar .sign-in { padding: 0; width: 36px; height: 36px; justify-content: center; border-radius: 8px; }
   .menubar .sign-in .sign-in-text { display: none; }
   /* The licence goes into the menu; the brand stands alone, centred. */
@@ -4612,8 +4619,7 @@ option.destructive-option {
   .menubar .account-menu > summary > img, .menubar .account-menu > summary > .account-name { display: none; }
   .menubar .account-menu > summary > .avatar { display: grid; }
   .menu-licence {
-    border-bottom: 1px solid var(--border);
-    padding-bottom: 10px;
+    padding-bottom: 4px;
     summary { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 !important; list-style: none; cursor: pointer; }
     summary::-webkit-details-marker { display: none; }
     .menu-preference-label { margin: 0; }
@@ -4632,7 +4638,7 @@ option.destructive-option {
     .segmented button + button { border-left: 1px solid var(--border); }
     .segmented button.wrap { white-space: normal; line-height: 1.15; font-size: 12px; }
     .segmented button.active { background: var(--selected); color: var(--accent); }
-    .menu-account { margin-top: 10px; min-height: 42px; justify-content: center; border: 1px solid var(--accent); color: var(--accent); }
+
   }
   .menu-preference-label { margin-top: 8px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; }
 }

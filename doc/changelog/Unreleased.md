@@ -28,7 +28,7 @@ None.
 
 ## Improvements
 
-None.
+- On a phone the workspace selector is back in the header, short, beside the document; the account (sign in, create an account, or the profile with its avatar, name and email, account management, password and sign out) moves into the menu, above the licence, whose contents unfold there.
 
 ## Fixes
 

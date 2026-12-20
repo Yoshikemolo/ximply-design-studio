@@ -12,6 +12,11 @@
         <ng-container *ngTemplateOutlet="licenceContent; context: { prefix: 'licence' }" />
       </div>
     </details>
+    @if (mobile() && preferences.layoutBlocks().workspace) {
+      <select class="mobile-workspace" [attr.aria-label]="t('Workspace')" [title]="t('Workspace')" (change)="chooseWorkspace(text($event))">
+        @for (item of [['Drawing', 'Drawing'], ['Retouching', 'Retouching'], ['3D Modeling', '3D']]; track item[0]) {<option [value]="item[0]" [selected]="workspace() === item[0]">{{ t(item[1]) }}</option>}
+      </select>
+    }
     @if (mobile()) {
       <select class="mobile-documents" [attr.aria-label]="t('Documents')" [title]="t('Documents')" (change)="chooseDocument($event)">
         @for (tab of editor.tabs(); track tab.id) {
@@ -183,16 +188,31 @@
       @if (mobile()) {
         <!-- On a phone the header keeps only what is used all the time; the rest is chosen here. -->
         <section class="menu-preferences" [attr.aria-label]="t('Preferences')">
+          @switch (session.state()) {
+            @case ("signed-in") {
+              <div class="menu-profile">
+                <span class="avatar" aria-hidden="true">{{ initials(session.session()?.name || session.session()?.username || session.session()?.email || '') }}</span>
+                <span class="menu-profile-name"><strong>{{ session.session()?.name }}</strong><small>{{ session.session()?.email }}</small></span>
+              </div>
+              <div class="menu-profile-actions">
+                <a [href]="session.accountUrl()" target="_blank" rel="noopener">{{ t("Manage my account") }}</a>
+                <button type="button" (click)="session.changePassword()">{{ t("Change password") }}</button>
+                <button type="button" (click)="mobileMenu.set(false); session.signOut()">{{ t("Sign out") }}</button>
+              </div>
+            }
+            @case ("not-configured") {}
+            @case ("loading") {}
+            @default {
+              <div class="menu-profile-actions two">
+                <button type="button" class="primary" (click)="mobileMenu.set(false); session.signIn()">{{ t("Sign in") }}</button>
+                <button type="button" (click)="mobileMenu.set(false); session.register()">{{ t("Create account") }}</button>
+              </div>
+            }
+          }
           <details class="menu-licence">
             <summary><span class="menu-preference-label">{{ t("Licence") }}</span><span class="preview-badge" [class.licensed]="session.licensed()" [attr.data-tone]="modeTone()">{{ modeBadge() }}</span><span class="menu-licence-more">{{ t("See what it includes") }}</span></summary>
             <div class="menu-licence-body"><ng-container *ngTemplateOutlet="licenceContent; context: { prefix: 'menu-licence' }" /></div>
           </details>
-          @if (preferences.layoutBlocks().workspace) {
-            <span class="menu-preference-label">{{ t("Workspace") }}</span>
-            <div class="segmented" role="radiogroup" [attr.aria-label]="t('Workspace')">
-              @for (name of ['Drawing', 'Retouching', '3D Modeling']; track name) {<button class="wrap" type="button" role="radio" [attr.aria-checked]="workspace() === name" [class.active]="workspace() === name" (click)="chooseWorkspace(name); mobileMenu.set(false)">{{ t(name) }}</button>}
-            </div>
-          }
           <span class="menu-preference-label">{{ t("Language") }}</span>
           <div class="segmented" role="radiogroup" [attr.aria-label]="t('Language')">
             @for (item of [['en', 'English'], ['es', 'Español']]; track item[0]) {<button type="button" role="radio" [attr.lang]="item[0]" [attr.aria-checked]="locale() === item[0]" [class.active]="locale() === item[0]" (click)="locale.set(item[0])">{{ item[1] }}</button>}
@@ -201,9 +221,6 @@
           <div class="segmented" role="radiogroup" [attr.aria-label]="t('Theme')">
             @for (item of [['light', 'Light look', 'sun'], ['dark', 'Dark look', 'moon']]; track item[0]) {<button type="button" role="radio" [attr.aria-checked]="theme() === item[0]" [class.active]="theme() === item[0]" (click)="theme.set($any(item[0]))"><span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + item[2] + '.svg)'" aria-hidden="true"></span>{{ locale() === 'es' ? t(item[1]) : item[1].replace(' look', '') }}</button>}
           </div>
-          @if (session.state() !== 'signed-in' && session.state() !== 'not-configured' && session.state() !== 'loading') {
-            <button type="button" class="menu-account" (click)="mobileMenu.set(false); session.register()">{{ t("Create account") }}</button>
-          }
         </section>
         <div class="menu-footer"><ng-container *ngTemplateOutlet="footerCredits"></ng-container></div>
       }
