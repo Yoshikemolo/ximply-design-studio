@@ -120,3 +120,19 @@ describe('the check of a stored scene', () => {
     expect(validScene(broken)).toBe(false);
   });
 });
+
+describe('the kinds of sphere', () => {
+  it('turns one ball into another of the same radius', async () => {
+    const { asSphere } = await import('../src/scene3d');
+    const ball = { type: 'sphere' as const, radius: 1.25, segments: 32, rings: 16 };
+    expect(asSphere(ball, 'icoSphere')).toEqual({ type: 'icoSphere', radius: 1.25, detail: 3 });
+    expect(asSphere(ball, 'quadSphere')).toEqual({ type: 'quadSphere', radius: 1.25, segments: 16 });
+    expect(asSphere(PRIMITIVES.box, 'sphere')).toEqual({ ...PRIMITIVES.sphere, radius: 0.5 });
+  });
+  it('stores an ico sphere only with a detail from 0 to 6', () => {
+    const withShape = (shape: unknown) => validScene({ ...emptyScene(), nodes: [newNode('a', 'A', { shape: shape as never })] });
+    expect(withShape({ type: 'icoSphere', radius: 1, detail: 6 })).toBe(true);
+    expect(withShape({ type: 'icoSphere', radius: 1, detail: 7 })).toBe(false);
+    expect(withShape({ type: 'icoSphere', radius: 1, detail: 1.5 })).toBe(false);
+  });
+});

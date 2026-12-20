@@ -154,6 +154,7 @@
             @if (node.shape; as shape) {
               @if (shapeFields().length) {
                 <div class="section-label">{{ t("Shape") }}</div>
+                @if (isSphere(shape.type)) {<label class="wide-label">{{ t("Type") }}<select (change)="modeling.sphereKind(node.id, $any(text($event)))">@for (kind of sphereKinds; track kind.id) {<option [value]="kind.id" [selected]="kind.id === shape.type">{{ t(kind.label) }}</option>}</select></label>}
                 <div class="property-grid">@for (field of shapeFields(); track field.key + field.index) {<label>{{ t(field.label) }}<input type="number" [min]="field.plain ? field.min : 0" [step]="field.whole ? 1 : 'any'" [value]="shapeValue(field)" (change)="setShape(field, $event)" /></label>}</div>
               }
               @if (shape.type === "cylinder") {<label class="wide-label toggle-row">{{ t("Open ends") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="shape.open" (change)="modeling.patchShape(node.id, { open: checked($event) })" /></label>}
@@ -255,6 +256,7 @@
       }
       @case ("views") {
         @for (side of sides; track side.id) {<button role="menuitem" (click)="look(side.id)">{{ t(side.label) }}</button>}
+        <button role="menuitemcheckbox" [attr.aria-checked]="modeling.settings().plainWires" (click)="modeling.set({ plainWires: !modeling.settings().plainWires }); menu.set(null)"><span aria-hidden="true">{{ modeling.settings().plainWires ? "✓" : "○" }}</span> {{ t("Hide the diagonals of four-sided faces") }}</button>
         <button role="menuitemcheckbox" [attr.aria-checked]="modeling.scene().view.orthographic" (click)="flatten(); menu.set(null)">{{ t(modeling.scene().view.orthographic ? "With perspective" : "Without perspective") }}</button>
       }
     }

@@ -2,7 +2,7 @@ import { Injectable, computed, signal } from "@angular/core";
 import type { Layer, StudioDocument } from "../../../../packages/domain/src/document";
 import { DrawingScale, TurnAxis, drawingOutlines, drawingPath, drawingProfile, drawingScale } from "../../../../packages/domain/src/drawing3d";
 import {
-  Camera3D, Layout3D, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Scene3D, Shape3D, Vec3, View3D, World3D, copyNodes, emptyScene, freeName, linkNodes, moveInsertion, newCamera, newLight,
+  Camera3D, Layout3D, Light3D, MapSlot, SphereKind, asSphere, Material3D, Node3D, PRIMITIVES, PrimitiveType, Scene3D, Shape3D, Vec3, View3D, World3D, copyNodes, emptyScene, freeName, linkNodes, moveInsertion, newCamera, newLight,
   newMaterial, newNode, nodeOf, patchNode, pruneScene, removeNodes, sortNodes, transformNodes, withDescendants,
 } from "../../../../packages/domain/src/scene3d";
 import { Matrix4, quatFromDegrees } from "../../../../packages/domain/src/space3d";
@@ -17,6 +17,8 @@ export interface Settings3D {
   shading: Shading;
   grid: boolean;
   helpers: boolean;
+  /** Wireframe leaves out the diagonal of each flat four-sided face. */
+  plainWires: boolean;
   frame: boolean;
   snap: boolean;
   snapMove: number;
@@ -26,14 +28,14 @@ export interface Settings3D {
   detail: 1 | 2 | 3;
   unit: "m" | "cm" | "mm";
 }
-export const SETTINGS_3D: Settings3D = { shading: "material", grid: true, helpers: true, frame: true, snap: false, snapMove: 0.1, snapTurn: 15, snapSize: 0.1, detail: 2, unit: "m" };
+export const SETTINGS_3D: Settings3D = { shading: "material", grid: true, helpers: true, plainWires: true, frame: true, snap: false, snapMove: 0.1, snapTurn: 15, snapSize: 0.1, detail: 2, unit: "m" };
 export function validSettings3D(value: unknown): Settings3D {
   const given = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>, base = SETTINGS_3D;
-  const flag = (key: "grid" | "helpers" | "frame" | "snap") => (typeof given[key] === "boolean" ? (given[key] as boolean) : base[key]);
+  const flag = (key: "grid" | "helpers" | "plainWires" | "frame" | "snap") => (typeof given[key] === "boolean" ? (given[key] as boolean) : base[key]);
   const step = (key: "snapMove" | "snapTurn" | "snapSize", most: number) => (typeof given[key] === "number" && (given[key] as number) > 0 && (given[key] as number) <= most ? (given[key] as number) : base[key]);
   const one = <T>(key: keyof Settings3D, options: readonly T[]) => (options.includes(given[key] as T) ? (given[key] as T) : (base[key] as T));
   return {
-    shading: one("shading", ["rendered", "material", "solid", "wire"] as const), grid: flag("grid"), helpers: flag("helpers"), frame: flag("frame"), snap: flag("snap"),
+    shading: one("shading", ["rendered", "material", "solid", "wire"] as const), grid: flag("grid"), helpers: flag("helpers"), plainWires: flag("plainWires"), frame: flag("frame"), snap: flag("snap"),
     snapMove: step("snapMove", 1000), snapTurn: step("snapTurn", 180), snapSize: step("snapSize", 10), detail: one("detail", [1, 2, 3] as const), unit: one("unit", ["m", "cm", "mm"] as const),
   };
 }
@@ -44,7 +46,7 @@ export const MATERIAL_PRESETS: readonly { name: string; look: Partial<Material3D
   { name: "Copper", look: { color: "#d8805a", metalness: 1, roughness: 0.28 } }, { name: "Glass", look: { color: "#ffffff", roughness: 0.02, transmission: 1, ior: 1.5 } }, { name: "Glowing", look: { color: "#1a1a1a", emissive: "#4da3ff", emissiveIntensity: 3 } },
   { name: "Clay", look: { color: "#c9855f", roughness: 0.85 } }, { name: "Ceramic", look: { color: "#f4f1ea", roughness: 0.25, clearcoat: 1 } }, { name: "Wood", look: { color: "#9a6a3f", roughness: 0.7 } },
 ];
-export const PRIMITIVE_NAMES: Readonly<Record<PrimitiveType, string>> = { box: "Cube", sphere: "Sphere", quadSphere: "Quad sphere", cylinder: "Cylinder", torus: "Torus", capsule: "Capsule", plane: "Plane" };
+export const PRIMITIVE_NAMES: Readonly<Record<PrimitiveType, string>> = { box: "Cube", sphere: "Sphere", quadSphere: "Quad sphere", icoSphere: "Ico sphere", cylinder: "Cylinder", torus: "Torus", capsule: "Capsule", plane: "Plane" };
 export const LIGHT_NAMES: Readonly<Record<Light3D["type"], string>> = { sun: "Sun", point: "Point light", spot: "Spotlight", area: "Area light" };
 const newId = () => crypto.randomUUID();
 const NOTHING = emptyScene();
@@ -176,6 +178,8 @@ export class ModelingService {
     const node = nodeOf(this.scene(), id);
     if (node?.shape) this.patch(id, { shape: { ...node.shape, ...patch } as Shape3D });
   }
+  /** Turns a ball into another kind of ball of the same radius. */
+  sphereKind(id: string, kind: SphereKind): void { const node = nodeOf(this.scene(), id); if (node?.shape && node.shape.type !== kind) this.patch(id, { shape: asSphere(node.shape, kind) }); }
   patchLight(id: string, patch: Partial<Light3D>): void { const node = nodeOf(this.scene(), id); if (node?.light) this.patch(id, { light: { ...node.light, ...patch } }); }
   patchCamera(id: string, patch: Partial<Camera3D>): void { const node = nodeOf(this.scene(), id); if (node?.camera) this.patch(id, { camera: { ...node.camera, ...patch } }); }
   insertion(id: string, pivot: Vec3): void { this.change((scene) => moveInsertion(scene, id, pivot)); }

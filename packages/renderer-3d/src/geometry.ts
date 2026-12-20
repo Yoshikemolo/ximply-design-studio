@@ -1,3 +1,4 @@
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as THREE from 'three';
 import { Mesh3D, Node3D, Outline3D, Shape3D } from '../../domain/src/scene3d';
 import { packNumbers, unpackFloats, unpackIndices } from '../../domain/src/space3d';
@@ -65,6 +66,8 @@ export function buildShape(shape: Shape3D, meshes: readonly Mesh3D[]): THREE.Buf
     case 'box': return new THREE.BoxGeometry(...shape.size, ...shape.segments);
     case 'sphere': return new THREE.SphereGeometry(shape.radius, shape.segments, shape.rings);
     case 'quadSphere': return quadSphere(shape.radius, shape.segments);
+    // Its corners are shared, so the ball is smooth unless the piece asks for flat faces.
+    case 'icoSphere': return mergeVertices(new THREE.IcosahedronGeometry(shape.radius, shape.detail).deleteAttribute('normal').deleteAttribute('uv'));
     case 'cylinder': return new THREE.CylinderGeometry(shape.top, shape.bottom, shape.height, shape.segments, 1, shape.open);
     case 'torus': return new THREE.TorusGeometry(shape.radius, shape.tube, shape.sides, shape.segments);
     case 'capsule': return new THREE.CapsuleGeometry(shape.radius, shape.length, Math.max(2, Math.round(shape.segments / 4)), shape.segments);

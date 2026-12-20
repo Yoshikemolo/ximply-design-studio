@@ -18,6 +18,8 @@ export interface ViewportOptions {
   snap: { move: number; turn: number; size: number };
   grid: boolean;
   helpers: boolean;
+  /** In wireframe, the diagonal that splits each flat four-sided face is left out, as in Blender. */
+  plainWires: boolean;
   background: string;
   gridColor: string;
   accent: string;
@@ -46,6 +48,7 @@ export class Viewport {
   private gridLook = '';
   private readonly flat = new THREE.MeshMatcapMaterial({ color: '#c8ced8', matcap: matcap() });
   private readonly wires = new THREE.MeshBasicMaterial({ color: '#8fa3c4', wireframe: true });
+  private readonly edgeLines = new THREE.LineBasicMaterial({ color: '#8fa3c4' });
   private readonly ray = new THREE.Raycaster();
   private readonly watch: ResizeObserver;
   private scene: Scene3D | null = null;
@@ -104,6 +107,27 @@ export class Viewport {
         ? (camera.top - camera.bottom) / camera.zoom / height
         : (2 * item.getWorldPosition(at).distanceTo(camera.position) * Math.tan((camera.fov * Math.PI) / 360)) / height;
       item.scale.setScalar((pixels * pixel) / grown);
+    });
+  }
+  /**
+   * The edges of each piece without the diagonals of its flat faces: two triangles that lie in
+   * one plane make a four-sided face, and the line between them is not drawn. Each piece keeps
+   * its lines while its geometry stays the same.
+   */
+  private outline(): void {
+    this.stage.root.traverse((item) => {
+      if (!(item instanceof THREE.Mesh) || item.userData['edgeOf']) return;
+      let lines = item.userData['edges'] as THREE.LineSegments | undefined;
+      if (lines?.userData['edgeOf'] === item.geometry) return;
+      if (lines) { lines.geometry.dispose(); item.remove(lines); }
+      // Only faces that are truly flat lose their diagonal: near a pole, faces that merely look
+      // flat still meet at a real edge, so the limit is a twentieth of a degree.
+      lines = new THREE.LineSegments(new THREE.EdgesGeometry(item.geometry, 0.05), this.edgeLines);
+      lines.userData['edgeOf'] = item.geometry;
+      lines.layers.set(1);
+      lines.raycast = () => undefined;
+      item.add(lines);
+      item.userData['edges'] = lines;
     });
   }
   private moved(): Matrix4 {
@@ -287,7 +311,9 @@ export class Viewport {
     const world = this.stage.scene, full = options.shading === 'rendered';
     this.follow();
     this.sizeBadges();
-    world.overrideMaterial = options.shading === 'solid' ? this.flat : options.shading === 'wire' ? this.wires : null;
+    const plain = options.shading === 'wire' && options.plainWires;
+    if (plain) this.outline();
+    world.overrideMaterial = options.shading === 'solid' ? this.flat : options.shading === 'wire' && !plain ? this.wires : null;
     this.stage.surround(this.renderer, options.shading === 'material' ? 'studio' : scene.world.environment);
     world.environmentIntensity = full ? scene.world.intensity : 1;
     world.background = full && scene.world.background ? new THREE.Color(scene.world.background) : new THREE.Color(options.background);
@@ -301,7 +327,10 @@ export class Viewport {
       const helpers = [this.aids, this.marks, this.grid, this.handles.getHelper()].filter((item): item is THREE.Group => !!item?.visible);
       for (const item of helpers) item.visible = false;
       this.renderer.autoClear = true;
+      // Plain wires are the edges of each piece, kept on a layer of their own.
+      if (plain) this.camera.layers.set(1);
       this.renderer.render(world, this.camera);
+      this.camera.layers.set(0);
       for (const item of helpers) item.visible = true;
       world.overrideMaterial = null;
       world.background = null;
@@ -322,6 +351,8 @@ export class Viewport {
     for (const group of [this.aids, this.marks, this.grid]) if (group) clear(group);
     this.flat.dispose();
     this.wires.dispose();
+    this.edgeLines.dispose();
+    this.stage.root.traverse((item) => { const lines = item.userData['edges'] as THREE.LineSegments | undefined; lines?.geometry.dispose(); });
     this.stage.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
