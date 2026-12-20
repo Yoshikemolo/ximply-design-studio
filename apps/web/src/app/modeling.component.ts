@@ -221,7 +221,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   icon(node: Node3D): string {
     if (node.light) return node.light.type === "sun" ? "sun" : "light";
     if (node.camera) return "camera";
-    return !node.shape ? "group" : node.shape.type === "mesh" || node.shape.type === "extrude" || node.shape.type === "lathe" || node.shape.type === "sweep" ? "mesh-3d" : "cube";
+    return !node.shape ? "group" : node.shape.type === "part" ? "part-3d" : node.shape.type === "mesh" || node.shape.type === "extrude" || node.shape.type === "lathe" || node.shape.type === "sweep" ? "mesh-3d" : "cube";
   }
   fold(id: string) { this.closed.update((ids) => { const next = new Set(ids); if (!next.delete(id)) next.add(id); return next; }); }
   private dragged: string[] = [];

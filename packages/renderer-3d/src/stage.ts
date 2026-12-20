@@ -36,7 +36,7 @@ export class Stage {
     const left = new Set(this.pieces.keys());
     for (const node of next.nodes) {
       left.delete(node.id);
-      const mesh = node.shape?.type === 'mesh' ? next.meshes.find((item) => item.id === (node.shape as { mesh: string }).mesh) : undefined;
+      const mesh = node.shape?.type === 'mesh' || node.shape?.type === 'part' ? next.meshes.find((item) => item.id === (node.shape as { mesh: string }).mesh) : undefined;
       const piece = this.pieces.get(node.id);
       if (piece?.node === node && piece.mesh === mesh && piece.object.parent === (node.parent ? this.object(node.parent) : this.root)) { this.dress(piece.object, node); continue; }
       this.place(node, mesh, next, piece);

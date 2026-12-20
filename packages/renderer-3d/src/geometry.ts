@@ -80,7 +80,7 @@ export function buildShape(shape: Shape3D, meshes: readonly Mesh3D[]): THREE.Buf
     }
     case 'lathe': return new THREE.LatheGeometry(upwards(shape.profile), shape.segments, 0, (shape.angle * Math.PI) / 180);
     case 'sweep': return sweep(shape);
-    case 'mesh': {
+    case 'mesh': case 'part': {
       const mesh = meshes.find((item) => item.id === shape.mesh);
       return mesh ? meshGeometry(mesh) : new THREE.BufferGeometry();
     }

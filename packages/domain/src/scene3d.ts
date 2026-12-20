@@ -1,3 +1,4 @@
+import { MAX_FEATURES, Part3D, partMeshes } from "./part3d";
 import { Matrix4, decompose4, invert4, localMatrix, multiply4, packedLength, unpackFloats, unpackIndices } from "./space3d";
 
 /**
@@ -27,7 +28,9 @@ export type Shape3D =
   | { type: "lathe"; profile: number[]; segments: number; angle: number }
   /** A round section, or a drawn one, carried along a path of x, y, z triples. */
   | { type: "sweep"; path: number[]; radius: number; section: number[]; segments: number; sides: number; closed: boolean }
-  | { type: "mesh"; mesh: string };
+  | { type: "mesh"; mesh: string }
+  /** A parametric part, built feature by feature by the solid kernel (ADR-0044). */
+  | Part3D;
 export type ShapeType = Shape3D["type"];
 
 export interface Light3D {
@@ -92,7 +95,15 @@ export interface Material3D {
 }
 export interface Texture3D { id: string; name: string; source: string }
 /** Stored geometry: little-endian numbers in base64, 32 bits each, as glTF keeps them. */
-export interface Mesh3D { id: string; positions: string; indices: string; normals?: string; uvs?: string; colors?: string }
+/** Stored geometry; lines are the drawn edges of a part, as pairs of x, y, z ends. */
+export interface Mesh3D { id: string; positions: string; indices: string; normals?: string; uvs?: string; colors?: string; lines?: string }
+/** A view of the 3D workspace when the screen is divided. */
+export interface Pane3D { name: string; view: View3D }
+/**
+ * How the 3D workspace divides the screen, and which of its views is the main one: the view of
+ * the scene, which the page shows, follows the main one.
+ */
+export interface Layout3D { split: "single" | "columns" | "rows" | "quad"; panes: Pane3D[]; main: number }
 
 export interface View3D {
   position: Vec3;
@@ -118,6 +129,11 @@ export interface Scene3D {
   meshes: Mesh3D[];
   view: View3D;
   world: World3D;
+  layout?: Layout3D;
+}
+/** The meshes a shape draws from. */
+export function shapeMeshes(shape: Shape3D | undefined): string[] {
+  return shape?.type === "mesh" ? [shape.mesh] : shape?.type === "part" ? partMeshes(shape) : [];
 }
 
 export const MAX_NODES = 2000;
@@ -143,7 +159,7 @@ export function newLight(type: Light3D["type"], extra: Partial<Light3D> = {}): L
 export const newCamera = (extra: Partial<Camera3D> = {}): Camera3D => ({ type: "perspective", fov: 40, size: 4, near: 0.01, far: 1000, ...extra });
 
 /** The shapes the workspace offers, about a metre across and centred on their insertion point. */
-export type PrimitiveType = Exclude<ShapeType, "extrude" | "lathe" | "sweep" | "mesh">;
+export type PrimitiveType = Exclude<ShapeType, "extrude" | "lathe" | "sweep" | "mesh" | "part">;
 export const PRIMITIVES: Readonly<Record<PrimitiveType, Shape3D>> = {
   box: { type: "box", size: [1, 1, 1], segments: [1, 1, 1] },
   sphere: { type: "sphere", radius: 0.5, segments: 48, rings: 24 },
@@ -230,7 +246,7 @@ export function moveInsertion(scene: Scene3D, id: string, pivot: Vec3): Scene3D 
 }
 /** Drops the meshes and the textures that nothing uses. Materials stay: they are the palette of the scene. */
 export function pruneScene(scene: Scene3D): Scene3D {
-  const meshes = new Set(scene.nodes.flatMap((node) => (node.shape?.type === "mesh" ? [node.shape.mesh] : [])));
+  const meshes = new Set(scene.nodes.flatMap((node) => shapeMeshes(node.shape)));
   const textures = new Set(scene.materials.flatMap((material) => Object.values(material.maps)));
   return { ...scene, meshes: scene.meshes.filter((mesh) => meshes.has(mesh.id)), textures: scene.textures.filter((texture) => textures.has(texture.id)) };
 }
@@ -275,6 +291,41 @@ const SHAPES: Record<ShapeType, Field> = {
   lathe: record({ type: oneOf("lathe"), profile: groupsOf(2, 2, 5000), segments: whole(3, 512), angle: number(1, 360) }),
   sweep: record({ type: oneOf("sweep"), path: groupsOf(3, 2, 5000), radius: size, section: groupsOf(2, 0, 2000), segments: whole(1, 5000), sides: whole(3, 256), closed: flag }),
   mesh: record({ type: oneOf("mesh"), mesh: identity }),
+  part: () => false,
+};
+const vector = tuple(coordinate, 3), direction = (value: unknown) => vector(value) && Math.abs(Math.hypot(...(value as number[])) - 1) <= 1e-3;
+const plane = (value: unknown) => record({ origin: vector, normal: direction, xAxis: direction })(value) && Math.abs((value as { normal: number[]; xAxis: number[] }).normal.reduce((sum, item, index) => sum + item * (value as { xAxis: number[] }).xAxis[index], 0)) <= 1e-3;
+const profile = list(record({ points: groupsOf(2, 3, 20000), holes: list(groupsOf(2, 3, 20000), 0, 500) }), 1, 500);
+const operation = oneOf("new", "add", "remove", "intersect");
+const edges: Field = (value) => record({ kind: oneOf("all") })(value) || record({ kind: oneOf("feature"), feature: identity })(value) || record({ kind: oneOf("picked"), points: groupsOf(3, 1, 2000) })(value);
+const BODIES: Record<string, Field> = {
+  box: record({ type: oneOf("box"), size: tuple(size, 3) }), sphere: record({ type: oneOf("sphere"), radius: size }), cylinder: record({ type: oneOf("cylinder"), radius: size, height: size }),
+  cone: record({ type: oneOf("cone"), bottom: number(0, 1e6), top: number(0, 1e6), height: size }), torus: record({ type: oneOf("torus"), radius: size, tube: size }), mesh: record({ type: oneOf("mesh"), mesh: identity }),
+};
+const body: Field = (value) => { const type = (value as { type?: unknown } | null)?.type; return typeof type === "string" && Object.hasOwn(BODIES, type) && BODIES[type](value); };
+const base = { id: identity, name: text(150, 1), suppressed: flag };
+const FEATURES: Record<string, Field> = {
+  extrude: record({ ...base, type: oneOf("extrude"), plane, profile, depth: number(0, 1e6), back: number(0, 1e6), symmetric: flag, draft: number(-89, 89), operation }),
+  revolve: record({ ...base, type: oneOf("revolve"), plane, profile, axis: oneOf("x", "y"), angle: number(0.01, 360), operation }),
+  fillet: record({ ...base, type: oneOf("fillet"), edges, radius: size }),
+  chamfer: record({ ...base, type: oneOf("chamfer"), edges, distance: size }),
+  shell: record({ ...base, type: oneOf("shell"), faces: record({ points: groupsOf(3, 0, 2000) }), thickness: number(-1e6, 1e6) }),
+  body: record({ ...base, type: oneOf("body"), shape: body, matrix: tuple(coordinate, 16), operation }),
+  mirror: record({ ...base, type: oneOf("mirror"), plane }),
+  pattern: record({ ...base, type: oneOf("pattern"), mode: oneOf("linear", "circular"), direction, point: vector, count: whole(2, 500), step: number(-1e6, 1e6) }),
+};
+const feature: Field = (value) => { const type = (value as { type?: unknown } | null)?.type; return typeof type === "string" && Object.hasOwn(FEATURES, type) && FEATURES[type](value); };
+/** A part: valid features with distinct names, an edge query naming an earlier one, and a rollback inside the list. */
+SHAPES.part = (value) => {
+  if (!record({ type: oneOf("part"), features: list(feature, 0, MAX_FEATURES), rollback: whole(0, MAX_FEATURES), mesh: identity })(value)) return false;
+  const part = value as Part3D, seen = new Set<string>();
+  if (part.rollback > part.features.length) return false;
+  for (const item of part.features) {
+    if (seen.has(item.id)) return false;
+    if ((item.type === "fillet" || item.type === "chamfer") && item.edges.kind === "feature" && !seen.has(item.edges.feature)) return false;
+    seen.add(item.id);
+  }
+  return true;
 };
 const shape: Field = (value) => {
   const type = typeof value === "object" && value !== null ? (value as { type?: unknown }).type : undefined;
@@ -295,19 +346,23 @@ const material = record({
 });
 const texture = record({ id: identity, name: text(150), source: (value) => typeof value === "string" && /^data:image\/(png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(value) });
 const packed: Field = (value) => typeof value === "string" && packedLength(value) >= 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(value);
-const mesh = record({ id: identity, positions: packed, indices: packed, normals: maybe(packed), uvs: maybe(packed), colors: maybe(packed) });
+const mesh = record({ id: identity, positions: packed, indices: packed, normals: maybe(packed), uvs: maybe(packed), colors: maybe(packed), lines: maybe(packed) });
 const view = record({ position: tuple(coordinate, 3), target: tuple(coordinate, 3), fov: number(1, 170), orthographic: flag, camera: orNull(identity) });
 const world = record({ environment: oneOf(...ENVIRONMENTS), intensity: number(0, 20), background: orNull(color), exposure: number(0.01, 20) });
+const PANES: Record<Layout3D["split"], number> = { single: 1, columns: 2, rows: 2, quad: 4 };
+const layout: Field = (value) => record({ split: oneOf(...Object.keys(PANES)), panes: list(record({ name: text(60, 1), view }), 1, 4), main: whole(0, 3) })(value)
+  && (value as Layout3D).panes.length === PANES[(value as Layout3D).split] && (value as Layout3D).main < (value as Layout3D).panes.length;
 const sceneFields = record({
-  version: oneOf(1), nodes: list(node, 0, MAX_NODES), materials: list(material, 0, MAX_MATERIALS), textures: list(texture, 0, MAX_TEXTURES), meshes: list(mesh, 0, MAX_MESHES), view, world,
+  version: oneOf(1), nodes: list(node, 0, MAX_NODES), materials: list(material, 0, MAX_MATERIALS), textures: list(texture, 0, MAX_TEXTURES), meshes: list(mesh, 0, MAX_MESHES), view, world, layout: maybe(layout),
 });
 /** Whether stored geometry holds together: whole corners, the same count in every list, and faces that name corners it has. */
 export function validMesh(data: Mesh3D): boolean {
   const corners = packedLength(data.positions) / 3, faces = packedLength(data.indices) / 3;
   if (!Number.isInteger(corners) || !Number.isInteger(faces) || corners < 3 || faces < 1 || corners > MAX_VERTICES) return false;
   for (const [values, width] of [[data.normals, 3], [data.uvs, 2], [data.colors, 3]] as const) if (values !== undefined && packedLength(values) !== corners * width) return false;
+  if (data.lines !== undefined && (packedLength(data.lines) % 6 !== 0 || packedLength(data.lines) / 2 > MAX_VERTICES)) return false;
   for (const index of unpackIndices(data.indices)) if (index >= corners) return false;
-  for (const values of [data.positions, data.normals, data.uvs, data.colors]) if (values !== undefined) for (const value of unpackFloats(values)) if (!Number.isFinite(value)) return false;
+  for (const values of [data.positions, data.normals, data.uvs, data.colors, data.lines]) if (values !== undefined) for (const value of unpackFloats(values)) if (!Number.isFinite(value)) return false;
   return true;
 }
 /** A strict check of a stored scene: known fields, parents before their pieces, and no name that leads nowhere. */
@@ -318,11 +373,12 @@ export function validScene(value: unknown): value is Scene3D {
   if (![scene.nodes, scene.materials, scene.textures, scene.meshes].every((items) => names(items).size === items.length)) return false;
   const materials = names(scene.materials), textures = names(scene.textures), meshes = names(scene.meshes);
   for (const item of scene.nodes) {
-    if ((item.parent && !seen.has(item.parent)) || (item.material && !materials.has(item.material)) || (item.shape?.type === "mesh" && !meshes.has(item.shape.mesh))) return false;
+    if ((item.parent && !seen.has(item.parent)) || (item.material && !materials.has(item.material)) || shapeMeshes(item.shape).some((id) => !meshes.has(id))) return false;
     if ([item.shape, item.light, item.camera].filter(Boolean).length > 1) return false;
     seen.add(item.id);
   }
   if (scene.materials.some((item) => Object.values(item.maps).some((map) => !textures.has(map)))) return false;
-  if (scene.view.camera && !scene.nodes.some((item) => item.id === scene.view.camera && item.camera)) return false;
+  const cameras = new Set(scene.nodes.filter((item) => item.camera).map((item) => item.id));
+  if ([scene.view, ...(scene.layout?.panes.map((pane) => pane.view) ?? [])].some((view) => view.camera && !cameras.has(view.camera))) return false;
   return scene.meshes.every(validMesh);
 }
