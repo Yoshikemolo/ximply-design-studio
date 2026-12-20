@@ -1,0 +1,33 @@
+Solid modelling kernel of Ximply Design Studio
+
+This folder holds a separate, replaceable module: replicad-opencascadejs 1.2.1, a
+WebAssembly build of Open CASCADE Technology (OCCT) made for replicad.
+
+  replicad_single.js    the loader (Emscripten glue)
+  replicad_single.wasm  the compiled library
+  LICENSE               GNU Lesser General Public License, version 2.1
+
+The module is licensed under the GNU Lesser General Public License, version 2.1
+(LGPL-2.1-only), whose full text is in LICENSE next to this file. Open CASCADE
+Technology is distributed by Open Cascade SAS under the same licence with the
+Open CASCADE Exception 1.0.
+
+Ximply Design Studio does not include this module in its own code. A worker of the
+application imports replicad_single.js from this folder at run time, only when a part
+is built, and the loader fetches replicad_single.wasm from the same folder.
+
+Source code
+
+  Module:  https://www.npmjs.com/package/replicad-opencascadejs/v/1.2.1
+           https://github.com/sgenoud/replicad (packages/replicad-opencascadejs)
+  Library: https://github.com/Open-Cascade-SAS/OCCT
+  Build:   https://github.com/taucad/opencascade.js
+
+Replacing the module
+
+You may replace this module with a modified or another build of the same interface.
+Put your replicad_single.js and replicad_single.wasm in this folder in place of these
+ones and reload the application: nothing else refers to their contents. In a source
+checkout, install your build as the replicad-opencascadejs package; the build of the
+application copies it here (see angular.json). The interface is the one replicad 1.2.2
+expects of its OpenCascade instance.

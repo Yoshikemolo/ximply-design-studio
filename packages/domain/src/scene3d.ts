@@ -1,4 +1,4 @@
-import { MAX_FEATURES, Part3D, partMeshes } from "./part3d";
+import { Feature3D, MAX_FEATURES, Part3D, partMeshes } from "./part3d";
 import { Matrix4, decompose4, invert4, localMatrix, multiply4, packedLength, unpackFloats, unpackIndices } from "./space3d";
 
 /**
@@ -317,18 +317,19 @@ const FEATURES: Record<string, Field> = {
   pattern: record({ ...base, type: oneOf("pattern"), mode: oneOf("linear", "circular"), direction, point: vector, count: whole(2, 500), step: number(-1e6, 1e6) }),
 };
 const feature: Field = (value) => { const type = (value as { type?: unknown } | null)?.type; return typeof type === "string" && Object.hasOwn(FEATURES, type) && FEATURES[type](value); };
-/** A part: valid features with distinct names, an edge query naming an earlier one, and a rollback inside the list. */
-SHAPES.part = (value) => {
-  if (!record({ type: oneOf("part"), features: list(feature, 0, MAX_FEATURES), rollback: whole(0, MAX_FEATURES), mesh: identity })(value)) return false;
-  const part = value as Part3D, seen = new Set<string>();
-  if (part.rollback > part.features.length) return false;
-  for (const item of part.features) {
+/** Features of a part: each valid, with distinct names, and an edge query naming an earlier one. The solid kernel checks what it is asked with it. */
+export function validFeatures(value: unknown): value is Feature3D[] {
+  if (!list(feature, 0, MAX_FEATURES)(value)) return false;
+  const seen = new Set<string>();
+  for (const item of value as Feature3D[]) {
     if (seen.has(item.id)) return false;
     if ((item.type === "fillet" || item.type === "chamfer") && item.edges.kind === "feature" && !seen.has(item.edges.feature)) return false;
     seen.add(item.id);
   }
   return true;
-};
+}
+/** A part: valid features and a rollback inside the list. */
+SHAPES.part = (value) => record({ type: oneOf("part"), features: validFeatures, rollback: whole(0, MAX_FEATURES), mesh: identity })(value) && (value as Part3D).rollback <= (value as Part3D).features.length;
 const shape: Field = (value) => {
   const type = typeof value === "object" && value !== null ? (value as { type?: unknown }).type : undefined;
   return typeof type === "string" && Object.hasOwn(SHAPES, type) && SHAPES[type as ShapeType](value);

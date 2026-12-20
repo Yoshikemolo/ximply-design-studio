@@ -20,6 +20,16 @@
                 "glob": "**/*",
                 "input": "apps/web/public",
                 "output": "/"
+              },
+              {
+                "glob": "replicad_single.{js,wasm}",
+                "input": "node_modules/replicad-opencascadejs/dist",
+                "output": "/assets/cad-kernel"
+              },
+              {
+                "glob": "LICENSE",
+                "input": "node_modules/replicad-opencascadejs",
+                "output": "/assets/cad-kernel"
               }
             ],
             "outputPath": "dist/studio"
