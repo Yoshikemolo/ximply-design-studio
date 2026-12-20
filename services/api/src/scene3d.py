@@ -48,6 +48,15 @@ def in_groups(length: int):
 Pairs = Annotated[list[Coordinate], Field(min_length=6, max_length=40000), in_groups(2)]
 
 
+def unit_length(values: list[float]) -> list[float]:
+    if abs(math.sqrt(sum(value * value for value in values)) - 1) > 1e-3:
+        raise ValueError('A direction must have length one')
+    return values
+
+
+Direction = Annotated[Vector, AfterValidator(unit_length)]
+
+
 class Strict(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
@@ -79,6 +88,13 @@ class QuadSphere(Strict):
     type: Literal['quadSphere']
     radius: Size
     segments: whole(1, 200)
+
+
+class IcoSphere(Strict):
+    """Triangles subdivided from an icosahedron."""
+    type: Literal['icoSphere']
+    radius: Size
+    detail: whole(0, 6)
 
 
 class Cylinder(Strict):
@@ -147,7 +163,185 @@ class MeshShape(Strict):
     mesh: Identity
 
 
-Shape = Annotated[Box | Sphere | QuadSphere | Cylinder | Torus | Capsule | Plane | Extrude | Lathe | Sweep | MeshShape, Field(discriminator='type')]
+# ---- Parametric parts (FEAT-0014, ADR-0044), as packages/domain/src/part3d.ts describes them ----
+FeatureName = Annotated[str, Field(min_length=1, max_length=150)]
+Operation = Literal['new', 'add', 'remove', 'intersect']
+
+
+class SketchPlane(Strict):
+    origin: Vector
+    normal: Direction
+    xAxis: Direction
+
+    @model_validator(mode='after')
+    def square(self):
+        if abs(sum(a * b for a, b in zip(self.normal, self.xAxis))) > 1e-3:
+            raise ValueError('The x axis of a sketch lies in its plane')
+        return self
+
+
+Profile = Annotated[list[Outline], Field(min_length=1, max_length=500)]
+
+
+class AllEdges(Strict):
+    kind: Literal['all']
+
+
+class FeatureEdges(Strict):
+    kind: Literal['feature']
+    feature: Identity
+
+
+class PickedEdges(Strict):
+    kind: Literal['picked']
+    points: Annotated[list[Coordinate], Field(min_length=3, max_length=6000), in_groups(3)]
+
+
+EdgeQuery = Annotated[AllEdges | FeatureEdges | PickedEdges, Field(discriminator='kind')]
+
+
+class FaceQuery(Strict):
+    points: Annotated[list[Coordinate], Field(max_length=6000), in_groups(3)]
+
+
+class BoxBody(Strict):
+    type: Literal['box']
+    size: Annotated[list[Size], Field(min_length=3, max_length=3)]
+
+
+class SphereBody(Strict):
+    type: Literal['sphere']
+    radius: Size
+
+
+class CylinderBody(Strict):
+    type: Literal['cylinder']
+    radius: Size
+    height: Size
+
+
+class ConeBody(Strict):
+    type: Literal['cone']
+    bottom: Extent
+    top: Extent
+    height: Size
+
+
+class TorusBody(Strict):
+    type: Literal['torus']
+    radius: Size
+    tube: Size
+
+
+class MeshBody(Strict):
+    type: Literal['mesh']
+    mesh: Identity
+
+
+BodyShape = Annotated[BoxBody | SphereBody | CylinderBody | ConeBody | TorusBody | MeshBody, Field(discriminator='type')]
+
+
+class FeatureBase(Strict):
+    id: Identity
+    name: FeatureName
+    suppressed: Flag
+
+
+class ExtrudeFeature(FeatureBase):
+    type: Literal['extrude']
+    plane: SketchPlane
+    profile: Profile
+    depth: Extent
+    back: Extent
+    symmetric: Flag
+    draft: Annotated[Real, Field(ge=-89, le=89)]
+    operation: Operation
+
+
+class RevolveFeature(FeatureBase):
+    type: Literal['revolve']
+    plane: SketchPlane
+    profile: Profile
+    axis: Literal['x', 'y']
+    angle: Annotated[Real, Field(ge=0.01, le=360)]
+    operation: Operation
+
+
+class FilletFeature(FeatureBase):
+    type: Literal['fillet']
+    edges: EdgeQuery
+    radius: Size
+
+
+class ChamferFeature(FeatureBase):
+    type: Literal['chamfer']
+    edges: EdgeQuery
+    distance: Size
+
+
+class ShellFeature(FeatureBase):
+    type: Literal['shell']
+    faces: FaceQuery
+    thickness: Annotated[Real, Field(ge=-1e6, le=1e6)]
+
+
+class BodyFeature(FeatureBase):
+    type: Literal['body']
+    shape: BodyShape
+    matrix: Annotated[list[Coordinate], Field(min_length=16, max_length=16)]
+    operation: Operation
+
+
+class MirrorFeature(FeatureBase):
+    type: Literal['mirror']
+    plane: SketchPlane
+
+
+class PatternFeature(FeatureBase):
+    type: Literal['pattern']
+    mode: Literal['linear', 'circular']
+    direction: Direction
+    point: Vector
+    count: whole(2, 500)
+    step: Annotated[Real, Field(ge=-1e6, le=1e6)]
+
+
+Feature = Annotated[
+    ExtrudeFeature | RevolveFeature | FilletFeature | ChamferFeature | ShellFeature | BodyFeature | MirrorFeature | PatternFeature,
+    Field(discriminator='type'),
+]
+MAX_FEATURES = 200
+
+
+class Part(Strict):
+    type: Literal['part']
+    features: Annotated[list[Feature], Field(max_length=MAX_FEATURES)]
+    rollback: whole(0, MAX_FEATURES)
+    mesh: Identity
+
+    @model_validator(mode='after')
+    def in_order(self):
+        """Distinct features, an edge query that names an earlier one, and a rollback inside the list."""
+        if self.rollback > len(self.features):
+            raise ValueError('The rollback mark is past the last feature')
+        seen: set[str] = set()
+        for feature in self.features:
+            if feature.id in seen:
+                raise ValueError('Identities of features must be unique')
+            if isinstance(feature, (FilletFeature, ChamferFeature)) and isinstance(feature.edges, FeatureEdges) and feature.edges.feature not in seen:
+                raise ValueError('An edge query names a feature that does not come before it')
+            seen.add(feature.id)
+        return self
+
+    def meshes(self) -> list[str]:
+        return [self.mesh, *(feature.shape.mesh for feature in self.features if isinstance(feature, BodyFeature) and isinstance(feature.shape, MeshBody))]
+
+
+Shape = Annotated[Box | Sphere | QuadSphere | IcoSphere | Cylinder | Torus | Capsule | Plane | Extrude | Lathe | Sweep | MeshShape | Part, Field(discriminator='type')]
+
+
+def shape_meshes(shape) -> list[str]:
+    return [shape.mesh] if isinstance(shape, MeshShape) else shape.meshes() if isinstance(shape, Part) else []
 
 
 class Light(Strict):
@@ -260,6 +454,7 @@ class Mesh(Strict):
     normals: str | None = None
     uvs: str | None = None
     colors: str | None = None
+    lines: str | None = None
 
     @model_validator(mode='after')
     def holds_together(self):
@@ -274,6 +469,12 @@ class Mesh(Strict):
                 continue
             data = packed(values)
             if len(data) != corners * width * 4 or not all(math.isfinite(value) for value, in struct.iter_unpack('<f', data)):
+                raise ValueError('Invalid stored geometry')
+        if self.lines is not None:
+            # The drawn edges of a part: pairs of x, y, z ends.
+            data = packed(self.lines)
+            count = len(data) // 4
+            if count % 6 or count / 2 > MAX_VERTICES or not all(math.isfinite(value) for value, in struct.iter_unpack('<f', data)):
                 raise ValueError('Invalid stored geometry')
         return self
 
@@ -293,6 +494,28 @@ class World(Strict):
     exposure: Annotated[Real, Field(ge=0.01, le=20)]
 
 
+PANES = {'single': 1, 'columns': 2, 'rows': 2, 'quad': 4}
+
+
+class Pane(Strict):
+    name: Annotated[str, Field(min_length=1, max_length=60)]
+    view: View
+    shading: Literal['wire', 'solid', 'material', 'rendered'] | None = None
+
+
+class Layout(Strict):
+    """How the 3D workspace divides the screen, and which of its views the page follows."""
+    split: Literal['single', 'columns', 'rows', 'quad']
+    panes: Annotated[list[Pane], Field(min_length=1, max_length=4)]
+    main: whole(0, 3)
+
+    @model_validator(mode='after')
+    def fits(self):
+        if len(self.panes) != PANES[self.split] or self.main >= len(self.panes):
+            raise ValueError('A layout has one view for each part of the screen, and the main one among them')
+        return self
+
+
 class Scene(Strict):
     version: Literal[1]
     nodes: Annotated[list[Node], Field(max_length=2000)]
@@ -301,6 +524,7 @@ class Scene(Strict):
     meshes: Annotated[list[Mesh], Field(max_length=1000)]
     view: View
     world: World
+    layout: Layout | None = None
 
     @model_validator(mode='after')
     def leads_somewhere(self):
@@ -315,13 +539,15 @@ class Scene(Strict):
         for node in self.nodes:
             if node.parent is not None and node.parent not in seen:
                 raise ValueError('A piece comes after the one it is linked to')
-            if node.material is not None and node.material not in materials or isinstance(node.shape, MeshShape) and node.shape.mesh not in meshes:
+            if node.material is not None and node.material not in materials or any(mesh not in meshes for mesh in shape_meshes(node.shape)):
                 raise ValueError('A piece names something the scene does not have')
             if sum(part is not None for part in (node.shape, node.light, node.camera)) > 1:
                 raise ValueError('A piece is a body, a light or a camera')
             seen.add(node.id)
         if any(texture not in textures for material in self.materials for texture in material.maps.used()):
             raise ValueError('A material names a texture the scene does not have')
-        if self.view.camera is not None and not any(node.id == self.view.camera and node.camera for node in self.nodes):
-            raise ValueError('The view looks through something that is not a camera')
+        cameras = {node.id for node in self.nodes if node.camera}
+        views = [self.view, *(pane.view for pane in self.layout.panes)] if self.layout else [self.view]
+        if any(view.camera is not None and view.camera not in cameras for view in views):
+            raise ValueError('A view looks through something that is not a camera')
         return self

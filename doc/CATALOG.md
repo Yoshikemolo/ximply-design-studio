@@ -47,6 +47,7 @@ Generated titles and paths only; authoritative content remains in each linked do
 - [ADR-0040 — GitHub access through the Keycloak identity](adr/ADR-0040.md)
 - [ADR-0041 — Demo and advanced modes with licences kept in Keycloak](adr/ADR-0041.md)
 - [ADR-0042 — Group records and collapsed groups in the native format](adr/ADR-0042.md)
+- [ADR-0044 — OpenCascade through replicad as the solid kernel of parts](adr/ADR-0044.md)
 - [DOC-ADR-0023 — Architecture Decision Records](adr/README.md)
 - [AI-ENG-0001 — AI-ENG-0001 — Project implementation profile](ai/methodology-adoption.md)
 - [DOC-ARCHITECTURE-0001 — Document model, rendering and performance](architecture/document-and-rendering.md)

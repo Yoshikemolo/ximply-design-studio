@@ -38,6 +38,60 @@ class SceneTests(unittest.TestCase):
         Scene.model_validate(FIXTURE)
         self.assertEqual(Layer.model_validate(layer()).scene3d.nodes[1].parent, 'n-group')
 
+    def test_the_shared_scene_holds_a_part_and_a_divided_layout(self):
+        scene = Scene.model_validate(FIXTURE)
+        part = next(node for node in scene.nodes if node.id == 'n-part').shape
+        self.assertEqual((part.type, part.rollback, len(part.features)), ('part', 1, 8))
+        self.assertEqual(part.meshes(), ['g-part'])
+        self.assertEqual(len(base64.b64decode(scene.meshes[-1].lines)) % 24, 0)
+        self.assertEqual(scene.nodes[-1].shape.type, 'icoSphere')
+        self.assertEqual((scene.layout.split, scene.layout.main, scene.layout.panes[0].shading, scene.layout.panes[1].shading), ('columns', 1, 'wire', None))
+
+    def test_broken_parts_and_layouts_are_refused(self):
+        part = lambda s: next(node for node in s['nodes'] if node['id'] == 'n-part')['shape']
+        features = lambda s: part(s)['features']
+        broken = {
+            'rollback past the end': lambda s: part(s).update(rollback=9),
+            'repeated feature': lambda s: features(s)[1].update(id='f-base'),
+            'edge query names a later feature': lambda s: features(s)[2]['edges'].update(feature='f-ring'),
+            'edge query names nothing': lambda s: features(s)[2]['edges'].update(feature='nobody'),
+            'unknown feature': lambda s: features(s).append({'id': 'f-x', 'name': 'X', 'suppressed': False, 'type': 'loft'}),
+            'feature without a name': lambda s: features(s)[0].update(name=''),
+            'normal not unit': lambda s: features(s)[0]['plane'].update(normal=[0, 2, 0]),
+            'x axis off the plane': lambda s: features(s)[0]['plane'].update(xAxis=[0, 1, 0]),
+            'unknown operation': lambda s: features(s)[0].update(operation='xor'),
+            'draft too steep': lambda s: features(s)[0].update(draft=90),
+            'odd picked points': lambda s: features(s)[3]['edges'].update(points=[0, 0]),
+            'pattern of one': lambda s: features(s)[6].update(count=1),
+            'short matrix': lambda s: features(s)[1].update(matrix=[1, 0, 0]),
+            'unknown body': lambda s: features(s)[1].update(shape={'type': 'capsule', 'radius': 1}),
+            'body mesh missing': lambda s: features(s)[1].update(shape={'type': 'mesh', 'mesh': 'nothing'}),
+            'part mesh missing': lambda s: part(s).update(mesh='nothing'),
+            'unknown field in a feature': lambda s: features(s)[0].update(script='x'),
+            'lines not in pairs': lambda s: s['meshes'][-1].update(lines=base64.b64encode(struct.pack('<3f', 0, 0, 0)).decode()),
+            'lines not numbers': lambda s: s['meshes'][-1].update(lines=base64.b64encode(struct.pack('<6f', *[float('inf')] * 6)).decode()),
+            'panes do not fit the split': lambda s: s['layout'].update(split='quad'),
+            'main view outside': lambda s: s['layout'].update(main=2),
+            'unknown shading': lambda s: s['layout']['panes'][0].update(shading='toon'),
+            'null shading': lambda s: s['layout']['panes'][0].update(shading=None),
+            'pane without a name': lambda s: s['layout']['panes'][0].update(name=''),
+            'pane camera unknown': lambda s: s['layout']['panes'][1]['view'].update(camera='nobody'),
+            'ico sphere too fine': lambda s: s['nodes'][-1]['shape'].update(detail=7),
+            'ico sphere without radius': lambda s: s['nodes'][-1]['shape'].update(radius=0),
+        }
+        for name, edit in broken.items():
+            with self.subTest(name), self.assertRaises(ValidationError):
+                Scene.model_validate(changed(edit))
+
+    def test_an_ico_sphere_has_a_radius_and_a_detail_up_to_six(self):
+        def ico(**shape):
+            node = {**copy.deepcopy(FIXTURE['nodes'][1]), 'id': 'n-ico-test', 'parent': None, 'shape': {'type': 'icoSphere', 'radius': 0.5, 'detail': 3, **shape}}
+            return changed(lambda s: s['nodes'].append(node))
+        self.assertEqual(Scene.model_validate(ico()).nodes[-1].shape.detail, 3)
+        for shape in ({'detail': 7}, {'detail': -1}, {'detail': 2.5}, {'radius': 0}, {'segments': 8}):
+            with self.subTest(shape), self.assertRaises(ValidationError):
+                Scene.model_validate(ico(**shape))
+
     def test_a_scene_belongs_only_to_a_picture(self):
         with self.assertRaises(ValidationError):
             Layer.model_validate(layer(kind='rectangle'))
