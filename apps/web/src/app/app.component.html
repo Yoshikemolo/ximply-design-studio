@@ -193,6 +193,26 @@
         </div>
       </details>
       @if (mobile()) {
+        <!-- On a phone the header keeps only what is used all the time; the rest is chosen here. -->
+        <section class="menu-preferences" [attr.aria-label]="t('Preferences')">
+          @if (preferences.layoutBlocks().workspace) {
+            <span class="menu-preference-label">{{ t("Workspace") }}</span>
+            <div class="segmented" role="radiogroup" [attr.aria-label]="t('Workspace')">
+              @for (name of ['Drawing', 'Retouching', '3D Modeling']; track name) {<button class="wrap" type="button" role="radio" [attr.aria-checked]="workspace() === name" [class.active]="workspace() === name" (click)="chooseWorkspace(name); mobileMenu.set(false)">{{ t(name) }}</button>}
+            </div>
+          }
+          <span class="menu-preference-label">{{ t("Language") }}</span>
+          <div class="segmented" role="radiogroup" [attr.aria-label]="t('Language')">
+            @for (item of [['en', 'English'], ['es', 'Español']]; track item[0]) {<button type="button" role="radio" [attr.lang]="item[0]" [attr.aria-checked]="locale() === item[0]" [class.active]="locale() === item[0]" (click)="locale.set(item[0])">{{ item[1] }}</button>}
+          </div>
+          <span class="menu-preference-label">{{ t("Theme") }}</span>
+          <div class="segmented" role="radiogroup" [attr.aria-label]="t('Theme')">
+            @for (item of [['light', 'Light look', 'sun'], ['dark', 'Dark look', 'moon']]; track item[0]) {<button type="button" role="radio" [attr.aria-checked]="theme() === item[0]" [class.active]="theme() === item[0]" (click)="theme.set($any(item[0]))"><span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + item[2] + '.svg)'" aria-hidden="true"></span>{{ locale() === 'es' ? t(item[1]) : item[1].replace(' look', '') }}</button>}
+          </div>
+          @if (session.state() !== 'signed-in' && session.state() !== 'not-configured' && session.state() !== 'loading') {
+            <button type="button" class="menu-account" (click)="mobileMenu.set(false); session.register()">{{ t("Create account") }}</button>
+          }
+        </section>
         <div class="menu-footer"><ng-container *ngTemplateOutlet="footerCredits"></ng-container></div>
       }
       @if (session.isAdmin()) {
@@ -243,14 +263,14 @@
       @case ("not-configured") {}
       @case ("loading") {}
       @default {
-        <button class="sign-in" (click)="session.signIn()" [title]="t(session.message() || 'Sign in or register to use advanced capabilities.')"><span class="sign-in-icon" aria-hidden="true"></span>{{ t("Sign in") }}</button>
+        <button class="sign-in" (click)="session.signIn()" [attr.aria-label]="t('Sign in')" [title]="t(session.message() || 'Sign in or register to use advanced capabilities.')"><span class="sign-in-icon" aria-hidden="true"></span><span class="sign-in-text">{{ t("Sign in") }}</span></button>
         <button class="sign-in register" (click)="session.register()" [title]="t('Create an account to use advanced capabilities.')">{{ t("Create account") }}</button>
       }
     }
     @if (fullscreenAvailable) {
       <button class="theme-toggle" (click)="toggleFullscreen()" [title]="t(fullscreen() ? 'Exit full screen' : 'Full screen')" [attr.aria-label]="t(fullscreen() ? 'Exit full screen' : 'Full screen')" [attr.aria-pressed]="fullscreen()"><img [src]="'/assets/icons/' + (fullscreen() ? 'fullscreen-exit' : 'fullscreen') + '.svg'" alt="" /></button>
     }
-    <button class="theme-toggle" (click)="theme.set(theme() === 'dark' ? 'light' : 'dark')" [title]="t(theme() === 'dark' ? 'Light theme' : 'Dark theme')" [attr.aria-label]="t(theme() === 'dark' ? 'Light theme' : 'Dark theme')"><img [src]="'/assets/icons/' + (theme() === 'dark' ? 'moon' : 'sun') + '.svg'" alt="" /></button>
+    <button class="theme-toggle theme-switch" (click)="theme.set(theme() === 'dark' ? 'light' : 'dark')" [title]="t(theme() === 'dark' ? 'Light theme' : 'Dark theme')" [attr.aria-label]="t(theme() === 'dark' ? 'Light theme' : 'Dark theme')"><img [src]="'/assets/icons/' + (theme() === 'dark' ? 'moon' : 'sun') + '.svg'" alt="" /></button>
     <button class="primary small icon-action" [class.pressed]="inspectorTab() === 'ai' && panels()" [attr.aria-pressed]="inspectorTab() === 'ai' && panels()" (click)="showInspectorTab('ai')" [title]="t('AI Tools')" [attr.aria-label]="t('AI Tools')">
       <img src="/assets/icons/ai-tools.svg" alt="" />
     </button>

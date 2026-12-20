@@ -28,7 +28,7 @@ None.
 
 ## Improvements
 
-None.
+- On a phone the header keeps the menu, the brand, the document, sign in as an icon, full screen and the agent; the workspace, the language, the theme and a new account are chosen in a Preferences part of the menu.
 
 ## Fixes
 

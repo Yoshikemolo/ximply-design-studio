@@ -4597,9 +4597,29 @@ option.destructive-option {
   .modeling > .drawer-open { visibility: visible; transform: none; transition: transform 0.22s ease; }
   .modeling-backdrop { display: block; position: absolute; inset: 0; z-index: 50; background: #0003; }
 }
-/* On a phone the way back from the 3D workspace stays in the header. */
+/*
+ * On a phone the header keeps the menu, the brand, the document, full screen, sign in as an
+ * icon and the agent; workspace, language, theme and a new account are chosen in the menu.
+ */
 @media (width <= 720px) {
-  .in-3d .header-workspace { display: flex; font-size: 0; gap: 0; select { max-width: 112px; } }
+  .menubar > .language, .menubar > .theme-switch, .menubar .sign-in.register, .menubar > .header-workspace { display: none !important; }
+  .menubar .sign-in { padding: 0; width: 36px; height: 36px; justify-content: center; border-radius: 8px; }
+  .menubar .sign-in .sign-in-text { display: none; }
+  .menu-preferences {
+    display: grid;
+    gap: 6px;
+    padding: 14px 18px 18px;
+    border-top: 1px solid var(--border);
+    .segmented { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+    .segmented { padding: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+    /* The buttons of the menu reach across it; these share one row instead. */
+    .segmented button { width: auto; min-width: 0; margin: 0; padding: 8px 6px; border: 0; border-radius: 0; justify-content: center; text-align: center; gap: 6px; min-height: 42px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .segmented button + button { border-left: 1px solid var(--border); }
+    .segmented button.wrap { white-space: normal; line-height: 1.15; font-size: 12px; }
+    .segmented button.active { background: var(--selected); color: var(--accent); }
+    .menu-account { margin-top: 10px; min-height: 42px; justify-content: center; border: 1px solid var(--accent); color: var(--accent); }
+  }
+  .menu-preference-label { margin-top: 8px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; }
 }
 
 /* The features of a part, listed in order as a CAD program does (SC-0175). */
