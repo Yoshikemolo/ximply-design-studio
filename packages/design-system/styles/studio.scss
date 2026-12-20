@@ -338,6 +338,7 @@ hr {
 .preview-badge {
   cursor: pointer;
   min-height: 0;
+  white-space: nowrap;
   font-size: 9px;
   letter-spacing: 0.6px;
   text-transform: uppercase;
@@ -345,6 +346,59 @@ hr {
   border: 1px solid var(--border);
   padding: 4px 7px;
   border-radius: 4px;
+}
+/* The badge after the logo opens what the licence includes (SC-0170) with the account menu's popover. */
+.licence-menu > .preview-badge {
+  font-size: 9px;
+}
+.licence-menu > .account-popover {
+  left: 0;
+  right: auto;
+  width: 290px;
+  max-height: calc(100dvh - 64px);
+  overflow-y: auto;
+  outline: 0;
+}
+.licence-menu .menu-section-label {
+  padding: 8px 0 0;
+}
+.licence-menu p {
+  margin: 8px 0 0;
+  line-height: 1.5;
+}
+.licence-features {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.licence-features li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+.licence-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--muted);
+  background: currentColor;
+  mask: url("/assets/icons/status-disabled.svg") no-repeat center / contain;
+  -webkit-mask: url("/assets/icons/status-disabled.svg") no-repeat center / contain;
+}
+.licence-icon.included {
+  color: #2fb67c;
+  mask-image: url("/assets/icons/status-active.svg");
+  -webkit-mask-image: url("/assets/icons/status-active.svg");
+}
+.licence-mark {
+  margin-left: auto;
+  color: var(--muted);
+}
+.menu-popover .licence-types {
+  justify-content: center;
+  margin-top: 8px;
+  border: 1px solid var(--border);
 }
 .header-workspace {
   display: flex;
@@ -1692,7 +1746,7 @@ textarea {
   .menubar {
     gap: 14px;
   }
-  .preview-badge {
+  .licence-menu {
     display: none;
   }
   .workspace {
@@ -2353,6 +2407,41 @@ textarea,
   }
   .header-workspace {
     display: none;
+  }
+  /* On a phone the badge goes under the logo, over the place of its name. */
+  .brand {
+    align-self: flex-start;
+    margin-top: 4px;
+  }
+  .licence-menu {
+    display: block;
+    align-self: flex-end;
+    flex-shrink: 0;
+    margin: 0 0 3px -34px;
+    min-width: 28px;
+  }
+  .licence-menu > .preview-badge {
+    position: relative;
+    justify-content: center;
+    padding: 1px 3px;
+    font-size: 8px;
+    letter-spacing: 0.2px;
+  }
+  /* A larger area to press than the badge shows. */
+  .licence-menu > .preview-badge::after {
+    content: "";
+    position: absolute;
+    inset: -8px -3px -4px;
+  }
+  .account-menu:not(.licence-menu) > summary {
+    max-width: min(96px, 22vw);
+  }
+  .licence-menu > .account-popover {
+    position: fixed;
+    top: 56px;
+    left: 8px;
+    right: 8px;
+    width: auto;
   }
   /* The document tabs become a list in the header, giving the canvas their height. */
   .document-tabs {

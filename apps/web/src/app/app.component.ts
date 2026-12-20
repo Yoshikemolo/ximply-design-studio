@@ -848,11 +848,6 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     this.showInspectorTab(tool.permission === "ai-tools" ? "ai" : "history");
     this.editor.status.set(this.t(tool.label) + ": " + this.t(capability.allowed ? "Its panel is under development." : capability.reason));
   }
-  modeExplanation() {
-    if (this.session.licensed()) return this.t("Pro: your licence, or your administrator role, enables the advanced tools. Click to open the settings of the local document service.");
-    const note = this.session.state() === "not-configured" ? " " + this.t("Advanced mode is not configured on this server.") : "";
-    return this.t("Demo: every drawing tool is available; sign in with a licence to use the advanced tools. Click to open the settings of the local document service.") + note;
-  }
   /**
    * The administration workspace (FEAT-0032, SC-0141 to SC-0146): categories on the left as in
    * Settings, one smart table per category and an auxiliary form beside it. Only the super
@@ -1218,8 +1213,10 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   licenceSummary(licence: Licence) {
     if (licence.state === "unrestricted") return this.t("Unrestricted as administrator");
     if (licence.state === "none" || !licence.expires) return this.t("No licence");
-    const date = this.formatDate(licence.expires);
-    return this.tierLabel(licence.tier) + " · " + this.t(licence.state === "valid" ? "Valid until" : licence.state === "suspended" ? "Suspended, expires" : "Expired on") + " " + date;
+    return this.tierLabel(licence.tier) + " · " + this.licencePeriod(licence);
+  }
+  licencePeriod(licence: Licence) {
+    return this.t(licence.state === "valid" ? "Valid until" : licence.state === "suspended" ? "Suspended, expires" : "Expired on") + " " + this.formatDate(licence.expires);
   }
   permissionList(permissions: string[]) {
     return permissions.length ? permissions.map((permission) => this.permissionLabel(permission)).join(", ") : "—";
@@ -1237,6 +1234,39 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   modeBadge() {
     if (!this.session.licensed()) return this.t("Demo");
     return this.tierLabel(this.session.session()?.licence.tier ?? "pro");
+  }
+  readonly licenceMenuOpen = signal(false);
+  licenceMenuToggled(open: boolean, popover: HTMLElement) {
+    this.licenceMenuOpen.set(open);
+    if (open) popover.focus();
+  }
+  /** What the badge opens (SC-0170): read from the session, since the types grant the same today. */
+  licenceView() {
+    const session = this.session.state(), licence = session === "signed-in" ? this.session.session()?.licence : undefined;
+    const state = licence?.state ?? "demo", held = state === "valid" || state === "expired" || state === "suspended";
+    // The API does not say what an expired or suspended licence included, only that nothing is active.
+    const missing = state === "expired" || state === "suspended" ? "Inactive" : "Not included";
+    const notes: Partial<Record<typeof state, string>> = {
+      demo: session === "not-configured" ? "Advanced mode is not configured on this server."
+        : session === "unavailable" ? "The sign-in service is unreachable; the editor keeps working as a demo."
+        : session === "loading" ? "Loading…" : "Sign in to save online and to use the features of your licence.",
+      none: "The licence types page explains how to get a licence.",
+      expired: "You keep your account, your saved drawings and every drawing tool. To renew it, write to info@ximplicity.es.",
+      suspended: "You keep your account, your saved drawings and every drawing tool. To resume it, write to info@ximplicity.es.",
+      unrestricted: "Your administrator role enables every advanced feature without a licence.",
+    };
+    const feature = (label: string, included: boolean, otherwise: string) => ({ label: this.t(label), included, mark: this.t(included ? "Included" : otherwise) });
+    return {
+      type: held ? this.tierLabel(licence!.tier) : this.t(state === "unrestricted" ? "Administrator" : "Demo"),
+      state: held ? this.licencePeriod(licence!) : this.t(state === "unrestricted" ? "Unrestricted" : state === "none" ? "Account without a licence" : "Without signing in"),
+      groups: [
+        { title: this.t("For everyone, without a licence"), features: [feature("Full drawing studio", true, ""),
+          // A server without sign-in has no accounts to save to.
+          ...(session === "not-configured" ? [] : [feature("Save online", !!licence, "Needs an account")])] },
+        { title: this.t("Advanced features"), features: this.licencePermissions.map(({ id, label }) => feature(label, this.session.capability(id).allowed, missing)) },
+      ],
+      note: this.t(notes[state] ?? ""),
+    };
   }
 
   /** The right column: Properties, AI Tools and History, each a set of panels (FEAT-0029, FEAT-0031). */
@@ -3057,8 +3087,6 @@ export class AppComponent implements AfterViewInit, OnDestroy {
         [key]: Math.max(0.05, Math.min(200, key === "radius" ? toPixels(value, this.preferences.distanceUnit()) : value)),
       }));
   }
-  /** The badge states that this preview stores work locally; it opens the local service settings. */
-  openServerSettings() { this.dismissMenus(); this.openServerDialog(); if (!this.serverAccount() && this.session.state() !== "signed-out") void this.refreshProjects(); }
   openServerDialog() { this.dialog.set(true); if (this.serverAccount()) void this.refreshProjects(); }
   openSettings() {
     this.settings.set(true);
@@ -3375,6 +3403,13 @@ export class AppComponent implements AfterViewInit, OnDestroy {
         : "The operation could not be completed.",
     );
   }
+  /** Escape closes the open menu and returns the focus to its name when it was inside. */
+  private leaveMenus() {
+    const summary = window.document.activeElement?.closest("details.account-menu[open]")?.querySelector("summary");
+    const dismissed = this.dismissMenus();
+    if (dismissed) summary?.focus();
+    return dismissed;
+  }
   private dismissMenus(except?: HTMLDetailsElement) {
     let dismissed = false;
     for (const menu of window.document.querySelectorAll<HTMLDetailsElement>(
@@ -3412,8 +3447,10 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       this.flyout.set(null);
     const target = event.target;
     const summary =
-      target instanceof Element ? target.closest(".menus summary") : null;
-    const active = summary?.parentElement;
+      target instanceof Element ? target.closest(".menus summary, .account-menu > summary") : null;
+    // The licence popover is read, so only its button closes it.
+    const read = target instanceof Element && !target.closest("button") ? target.closest(".licence-menu") : null;
+    const active = summary?.parentElement ?? read;
     this.dismissMenus(
       active instanceof HTMLDetailsElement ? active : undefined,
     );
@@ -3449,12 +3486,14 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       event.key === "Escape" &&
       !event.isComposing &&
       !this.recording() &&
-      this.dismissMenus()
+      this.leaveMenus()
     ) {
       event.preventDefault();
       return;
     }
     if (event.key === "Escape" && this.paintPicker?.()) { this.paintPicker.set(null); event.preventDefault(); return; }
+    // Enter and Space press the focused control of a header popover instead of running a command.
+    if ((event.key === "Enter" || event.code === "Space") && event.target instanceof Element && event.target.closest(".account-menu")) return;
     if (event.code === "Space" && !event.isComposing) this.spaceHeld = true;
     this.updateZoomHold(event);
     const target = event.target as HTMLElement;

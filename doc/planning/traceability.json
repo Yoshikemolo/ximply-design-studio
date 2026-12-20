@@ -1168,7 +1168,8 @@
         "SC-0144",
         "SC-0145",
         "SC-0146",
-        "SC-0147"
+        "SC-0147",
+        "SC-0170"
       ],
       "implementation": [
         "services/api/src/identity.py",
@@ -1188,6 +1189,7 @@
         "services/api/tests/test_external_tokens.py",
         "tests/test_local_launcher.py",
         "apps/web/tests/session.test.ts",
+        "apps/web/tests/licence-badge.test.ts",
         "apps/web/tests/smart-table.test.ts"
       ],
       "evidence": [

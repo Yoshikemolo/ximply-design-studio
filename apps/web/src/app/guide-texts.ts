@@ -72,7 +72,7 @@ const ES: Record<GuidePage, ReadingDocument> = {
       { title: "3. Pide una licencia", blocks: ["Las cuentas nuevas empiezan sin licencia. Escribe a [info@ximplicity.es](mailto:info@ximplicity.es?subject=Licencia%20de%20Ximply%20Design%20Studio) desde el correo de tu cuenta y dinos qué quieres usar: herramientas de IA, control de cambios o ambas. Mira antes los [tipos de licencia](/about/licences)."] },
       { title: "4. Se activa en tu cuenta", blocks: [
         "Nosotros activamos la licencia en tu cuenta: no tienes que instalar nada ni escribir ningún código. Cuando te avisemos, cierra la sesión y vuelve a entrar.",
-        "Sabrás que está activa porque el distintivo junto al logotipo cambia de «Demo» al nombre de tu plan. En el menú de tu cuenta verás hasta cuándo es válida y qué funciones incluye.",
+        "Sabrás que está activa porque el distintivo junto al logotipo cambia de «Demo» al nombre de tu plan. Púlsalo para ver hasta cuándo es válida y qué funciones incluye. También lo verás en el menú de tu cuenta.",
       ] },
       { title: "5. Cuando caduca", blocks: [
         "Las funciones avanzadas dejan de estar disponibles, pero conservas la cuenta, los dibujos que guardaste y todas las herramientas de dibujo. Tus proyectos con control de cambios siguen guardados y vuelves a verlos al renovar.",
@@ -176,7 +176,7 @@ const EN: Record<GuidePage, ReadingDocument> = {
       { title: "3. Ask for a licence", blocks: ["New accounts start without a licence. Write to [info@ximplicity.es](mailto:info@ximplicity.es?subject=Ximply%20Design%20Studio%20licence) from the email of your account and tell us what you want to use: AI Tools, change control or both. See the [licence types](/about/licences) first."] },
       { title: "4. It is activated in your account", blocks: [
         "We activate the licence in your account: you do not have to install anything or type any code. When we tell you, sign out and sign in again.",
-        "You will know it is active because the badge beside the logo changes from \"Demo\" to the name of your plan. The menu of your account shows until when it is valid and which features it includes.",
+        "You will know it is active because the badge beside the logo changes from \"Demo\" to the name of your plan. Press it to see until when it is valid and which features it includes. The menu of your account shows it too.",
       ] },
       { title: "5. When it expires", blocks: [
         "The advanced features are no longer available, but you keep the account, the drawings you saved and every drawing tool. Your projects with change control stay stored and you see them again when you renew.",

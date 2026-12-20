@@ -104,7 +104,7 @@ describe('printing', () => {
 describe('export entry points', () => {
   it('offers PDF, printing and the export dialog in the File menu', () => {
     const template = readFileSync('apps/web/src/app/app.component.html', 'utf-8');
-    const file = template.slice(template.indexOf('<summary>{{ t("File") }}</summary>'), template.indexOf('</details>'));
+    const file = template.slice(template.indexOf('<summary>{{ t("File") }}</summary>')).split('</details>')[0];
     expect(file).toContain('t("Export PDF")');
     expect(file).toContain('t("Print")');
     expect(file).toContain('(click)="openExport()"');

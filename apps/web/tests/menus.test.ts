@@ -135,6 +135,60 @@ describe('transient menu dismissal', () => {
     expect(component.pointerCancel).toHaveBeenCalledOnce();
   });
 
+  const badge = () => {
+    document.querySelector('nav')!.insertAdjacentHTML('afterend', `<details class="account-menu licence-menu" id="licence">
+      <summary>Demo</summary><div tabindex="-1"><span>Included</span><button>See other licences</button></div></details>
+      <details class="account-menu" id="account"><summary>Ana</summary><span>Ana</span></details>`);
+    return menu('licence');
+  };
+
+  it('opens the licence popover in place of any other menu, and closes it with its badge', () => {
+    const licence = badge();
+    licence.querySelector('summary')!.click();
+    expect([licence.open, menu('file').open]).toEqual([true, false]);
+    licence.querySelector('summary')!.click();
+    expect(licence.open).toBe(false);
+    licence.querySelector('summary')!.click();
+    menu('account').querySelector('summary')!.click();
+    expect([licence.open, menu('account').open]).toEqual([false, true]);
+    menu('account').querySelector('summary')!.click();
+    expect(menu('account').open).toBe(false);
+  });
+
+  it('keeps the licence popover open while it is read, and closes it with its button or a press outside', () => {
+    const licence = badge();
+    licence.open = true;
+    licence.querySelector('span')!.click();
+    expect(licence.open).toBe(true);
+    licence.querySelector('button')!.click();
+    expect(licence.open).toBe(false);
+    licence.open = true;
+    document.querySelector('canvas')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    expect(licence.open).toBe(false);
+  });
+
+  it('returns the focus to the badge when Escape closes its popover', () => {
+    const licence = badge();
+    licence.open = true;
+    licence.querySelector<HTMLElement>('div')!.focus();
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(licence.open).toBe(false);
+    expect(document.activeElement).toBe(licence.querySelector('summary'));
+  });
+
+  it('lets Enter and Space press the badge and the button of its popover', () => {
+    const licence = badge();
+    const bindings = vi.fn();
+    Object.assign(component, { preferences: { bindings }, settings: () => false });
+    for (const [key, code] of [['Enter', 'Enter'], [' ', 'Space']])
+      for (const control of licence.querySelectorAll('summary, button')) {
+        const press = new KeyboardEvent('keydown', { key, code, bubbles: true, cancelable: true });
+        control.dispatchEvent(press);
+        expect(press.defaultPrevented).toBe(false);
+      }
+    expect(bindings).not.toHaveBeenCalled();
+  });
+
   it('does not consume composition or shortcut recording Escape events', () => {
     component.flyout.set('draw');
     const composing = new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true });

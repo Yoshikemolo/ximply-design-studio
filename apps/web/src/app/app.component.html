@@ -6,7 +6,24 @@
         >ximply<span class="brand-sub">design studio</span></span
       ></a
     >
-    <button class="preview-badge" [class.licensed]="session.licensed()" [attr.data-tone]="modeTone()" [title]="modeExplanation()" [attr.aria-label]="modeBadge() + ': ' + modeExplanation()" (click)="openServerSettings()">{{ modeBadge() }}</button>
+    <details #licenceMenu class="account-menu licence-menu" (toggle)="licenceMenuToggled(licenceMenu.open, licencePopover)">
+      <summary class="preview-badge" [class.licensed]="session.licensed()" [attr.data-tone]="modeTone()" aria-haspopup="dialog" [attr.aria-expanded]="licenceMenuOpen()" [title]="t('See what it includes')" [attr.aria-label]="modeBadge() + ': ' + t('See what it includes')">{{ modeBadge() }}</summary>
+      <div #licencePopover class="menu-popover account-popover" role="dialog" aria-labelledby="licence-type" tabindex="-1">
+        @let badgeLicence = licenceView();
+        <strong id="licence-type">{{ badgeLicence.type }}</strong>
+        <span class="account-licence" [class.valid]="session.licensed()">{{ badgeLicence.state }}</span>
+        @for (group of badgeLicence.groups; track group.title) {
+          <span class="menu-section-label" [id]="'licence-' + $index">{{ group.title }}</span>
+          <ul class="licence-features" [attr.aria-labelledby]="'licence-' + $index">
+            @for (feature of group.features; track feature.label) {
+              <li><span class="licence-icon" [class.included]="feature.included" aria-hidden="true"></span><span>{{ feature.label }}</span><span class="licence-mark">{{ feature.mark }}</span></li>
+            }
+          </ul>
+        }
+        @if (badgeLicence.note) {<p class="account-detail">{{ badgeLicence.note }}</p>}
+        <button class="licence-types" (click)="openReading('plans')">{{ t("See other licences") }}</button>
+      </div>
+    </details>
     @if (mobile()) {
       <select class="mobile-documents" [attr.aria-label]="t('Documents')" [title]="t('Documents')" (change)="chooseDocument($event)">
         @for (tab of editor.tabs(); track tab.id) {

@@ -24,13 +24,15 @@ describe('shell template', () => {
     expect(template).not.toMatch(/\bconfirm\(\s*["']/);
   });
 
-  it('shows the mode badge, Demo or Pro, after the logo as a button into the local service settings', () => {
-    const badge = section('class="preview-badge"', '</button>');
-    expect(badge).toContain('(click)="openServerSettings()"');
+  it('shows the mode badge after the logo, which opens what the licence includes (SC-0170)', () => {
+    const badge = section('class="preview-badge"', '</summary>');
+    expect(badge).toContain('aria-haspopup="dialog" [attr.aria-expanded]="licenceMenuOpen()"');
     expect(badge).toContain('{{ modeBadge() }}');
     expect(template.indexOf('class="preview-badge"')).toBeGreaterThan(template.indexOf('class="brand"'));
     expect(template.indexOf('class="preview-badge"')).toBeLessThan(template.indexOf('<nav class="menus"'));
-    expect(badge).toContain('[title]="modeExplanation()"');
+    expect(badge).toContain(`[title]="t('See what it includes')"`);
+    // The settings of the document service, which the badge opened before, stay in the File menu.
+    expect(section('<summary>{{ t("File") }}</summary>', '</details>')).toContain('(click)="openServerDialog()"');
   });
 
   it('names every typography measure by an icon and a tooltip, in line with its control', () => {
