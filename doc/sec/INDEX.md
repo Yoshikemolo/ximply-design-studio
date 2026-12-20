@@ -18,3 +18,4 @@
 | [SEC-0012 — External model data egress and output authority](SEC-0012.md) |
 | [SEC-0013 — Repository operations and remote credentials](SEC-0013.md) |
 | [SEC-0014 — Licence gating and administration authority](SEC-0014.md) |
+| [SEC-0015 — Untrusted 3D files, scenes and model output](SEC-0015.md) |

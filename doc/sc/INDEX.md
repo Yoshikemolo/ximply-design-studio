@@ -173,4 +173,11 @@
 | [SC-0167 — Collapsing a group into an object or an image](SC-0167.md) |
 | [SC-0168 — Quality of the pictures of the agent tools](SC-0168.md) |
 | [SC-0170 — The licence badge shows what is included](SC-0170.md) |
+| [SC-0171 — 3D workspace: scene, pieces, materials, files and the page picture](SC-0171.md) |
+| [SC-0172 — Navigation gizmo on the page and in each 3D view](SC-0172.md) |
+| [SC-0173 — The page shows a chosen view or camera of a 3D object](SC-0173.md) |
 | [SC-0174 — Generate 3D object from selection](SC-0174.md) |
+| [SC-0175 — Parametric parts: booleans, rounds, shells, copies, gears, threads and STEP](SC-0175.md) |
+| [SC-0176 — Shift and Alt on the handles of the 3D workspace](SC-0176.md) |
+| [SC-0177 — Sketch on a face, then extrude or revolve it](SC-0177.md) |
+| [SC-0178 — Shading of each view, the outline view and the page look](SC-0178.md) |
