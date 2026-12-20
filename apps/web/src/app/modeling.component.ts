@@ -2,7 +2,7 @@ import { NgTemplateOutlet } from "@angular/common";
 import { AfterViewInit, Component, ElementRef, OnDestroy, QueryList, ViewChild, ViewChildren, computed, effect, input, signal, untracked } from "@angular/core";
 import { ENVIRONMENTS, MAP_SLOTS, SPHERE_KINDS, SphereKind, asSphere, View3D, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Vec3, nodeOf, withDescendants } from "../../../../packages/domain/src/scene3d";
 import { degreesFromQuat, quatFromDegrees } from "../../../../packages/domain/src/space3d";
-import type { TurnAxis } from "../../../../packages/domain/src/drawing3d";
+import { TurnAxis, drawingOutlines, drawingScale } from "../../../../packages/domain/src/drawing3d";
 import { EXPORTS, ExportFormat, IMPORTS } from "../../../../packages/renderer-3d/src/exchange";
 import { Gizmo, Shading, Viewport } from "../../../../packages/renderer-3d/src/viewport";
 import { cameraOf } from "../../../../packages/renderer-3d/src/stage";
@@ -11,7 +11,7 @@ import { translate } from "./i18n";
 import { ViewGizmoComponent } from "./view-gizmo.component";
 import type { Combine } from "../../../../packages/domain/src/combine3d";
 import type { EdgeQuery, Feature3D, Operation, SketchPlane } from "../../../../packages/domain/src/part3d";
-import { Ring, SNAP_KINDS, Segment, SnapKind, circle, facePlane, fromPlane, moveRing, polygon, rectangle, ringAt, ringSides, sketchOutlines, snapTargets, snapTo, tangentRadius, toPlane, usable } from "../../../../packages/domain/src/sketch3d";
+import { RingSize, resizeRing, ringSize, sizeLabels, Ring, SNAP_KINDS, Segment, SnapKind, circle, facePlane, fromPlane, moveRing, polygon, rectangle, ringAt, ringSides, sketchOutlines, snapTargets, snapTo, tangentRadius, toPlane, usable } from "../../../../packages/domain/src/sketch3d";
 import { LIGHT_NAMES, MATERIAL_PRESETS, ModelingService, PRIMITIVE_NAMES } from "./modeling.service";
 
 interface Row { node: Node3D; depth: number; children: boolean; open: boolean }
@@ -66,7 +66,9 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   private get view(): Viewport | undefined { return this.views[this.activePane()] ?? this.views[0]; }
   readonly menu = signal<string | null>(null);
   readonly menuPlace = signal({ x: 0, y: 0 });
-  readonly dialog = signal<"extrude" | "lathe" | "sweep" | "texture" | "export" | "fillet" | "chamfer" | null>(null);
+  readonly dialog = signal<"extrude" | "lathe" | "sweep" | "texture" | "export" | "fillet" | "chamfer" | "picture" | "sketchDrawing" | null>(null);
+  /** The longest side, in the unit of the workspace, of drawings of the page brought into a sketch. */
+  readonly drawingSize = signal(0.5);
   /** The radius of a fillet or the distance of a chamfer, in the unit of the workspace. */
   readonly edgeSize = signal(0.05);
   readonly booleans: readonly { id: Combine; label: string }[] = [{ id: "union", label: "Union" }, { id: "subtract", label: "Subtract" }, { id: "intersect", label: "Intersect" }];
@@ -124,7 +126,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
       untracked(() => {
         const options = {
           shading: settings.shading, gizmo: tool || sketch || other ? "select" as Gizmo : gizmo, local, edgePick: tool ? { id: tool.id, points: tool.points } : null,
-          facePick: sketch?.stage === "face" ? sketch.id : other?.kind === "shell" || (other?.kind === "mirror" && other.plane === "face") ? other.id : null, sketch: sketch?.plane ? { id: sketch.id, origin: sketch.plane.origin, normal: sketch.plane.normal, lines, drawing: sketch.stage === "draw", snap: mark } : null, extrude, grid: settings.grid, helpers: settings.helpers, plainWires: settings.plainWires, accent: dark ? "#5b92ff" : "#0d59f2", background: dark ? "#1b1f28" : "#dfe4ec", gridColor: dark ? "#8fa3c4" : "#4b5a73",
+          facePick: sketch?.stage === "face" ? sketch.id : other?.kind === "shell" || (other?.kind === "mirror" && other.plane === "face") ? other.id : null, sketch: sketch?.plane ? { id: sketch.id, origin: sketch.plane.origin, normal: sketch.plane.normal, lines, drawing: sketch.stage === "draw", snap: mark, labels: this.sketchLabels() } : null, extrude, grid: settings.grid, helpers: settings.helpers, plainWires: settings.plainWires, accent: dark ? "#5b92ff" : "#0d59f2", background: dark ? "#1b1f28" : "#dfe4ec", gridColor: dark ? "#8fa3c4" : "#4b5a73",
           snap: settings.snap ? { move: settings.snapMove, turn: settings.snapTurn, size: settings.snapSize } : { move: 0, turn: 0, size: 0 },
         };
         // The main view shows what the page shows, a camera of the scene included.
@@ -462,6 +464,33 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     }
     return out;
   }
+  // ---- Measures and drawings of the page in a sketch ---------------------------------------------
+  /** Each shape of the sketch with what it measures, in the unit of the workspace, for the panel. */
+  sketchSizes(): { index: number; size: RingSize }[] { return (this.sketch()?.rings ?? []).map((ring, index) => ({ index, size: ringSize(ring) })); }
+  /** A measure of a shape typed in the panel: the shape takes it at once. */
+  setShapeSize(index: number, key: "diameter" | "width" | "height", event: Event) {
+    const sketch = this.sketch(), value = this.typed(event, 0, 1e6);
+    if (!sketch || value === null || !(value > 0)) return;
+    const size = ringSize(sketch.rings[index]), metres = value / this.unitScale();
+    const next: RingSize = size.kind === "circle" ? { kind: "circle", diameter: metres } : { ...size, [key]: metres };
+    this.sketch.set({ ...sketch, rings: sketch.rings.map((ring, at) => (at === index ? resizeRing(ring, next) : ring)) });
+  }
+  removeShape(index: number) { const sketch = this.sketch(); if (sketch) this.sketch.set({ ...sketch, rings: sketch.rings.filter((_, at) => at !== index) }); }
+  /** The measures written in the view beside each shape. */
+  sketchLabels(): { point: Vec3; text: string }[] {
+    const sketch = this.sketch(), unit = this.modeling.settings().unit, scale = this.unitScale();
+    if (!sketch?.plane || sketch.stage !== "draw") return [];
+    return sketch.rings.flatMap((ring) => sizeLabels(ring).map((label, at) => ({ point: fromPlane(sketch.plane!, ...label.at), text: (ringSize(ring).kind === "circle" ? "Ø " : "") + +(label.value * scale).toFixed(3) + " " + unit + (at > 1 ? "" : "") })));
+  }
+  openPageForSketch() { this.drawingSize.set(+(0.5 * this.unitScale()).toFixed(4)); this.openDialog("sketchDrawing"); }
+  /** Drawings of the page become shapes of the sketch, centred where it was opened, their longest side as asked. */
+  private addPageToSketch(): boolean {
+    const sketch = this.sketch(), layers = this.editor.document().layers.filter((layer) => this.chosenDrawings().includes(layer.id));
+    const place = drawingScale(layers, this.drawingSize() / this.unitScale()), outlines = place ? drawingOutlines(layers, place) : [];
+    if (!sketch?.plane || !outlines.length) { this.modeling.message.set("Choose closed shapes; turn text into outlines first."); return false; }
+    this.sketch.set({ ...sketch, rings: [...sketch.rings, ...outlines.flatMap((outline) => [outline.points, ...outline.holes])] });
+    return true;
+  }
   undoSketchShape() { const sketch = this.sketch(); if (sketch) this.sketch.set({ ...sketch, rings: sketch.rings.slice(0, -1) }); }
   /** Extrudes the sketch: out of the face to add, into it to cut, or both ways alike. */
   async applyExtrude() {
@@ -542,7 +571,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     this.menuPlace.set({ x: Math.max(8, Math.min(wide - 240, box.left > wide / 2 ? box.right - 230 : box.right + 6)), y: Math.max(8, Math.min(window.innerHeight - 330, box.top)) });
     this.menu.set(id);
   }
-  openDialog(kind: "extrude" | "lathe" | "sweep" | "texture" | "export") {
+  openDialog(kind: "extrude" | "lathe" | "sweep" | "texture" | "export" | "picture" | "sketchDrawing") {
     this.menu.set(null);
     this.modeling.message.set("");
     this.chosenDrawings.set(this.editor.selectedLayers().filter((layer) => !layer.scene3d).map((layer) => layer.id));
@@ -553,6 +582,8 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     const kind = this.dialog(), material = this.modeling.material();
     if (kind === "texture") { if (material) void this.modeling.setMapFromPage(material.id, this.slot, this.chosenDrawings()); }
     else if (kind === "export") void this.modeling.exportFile(this.exportFormat(), this.exportChosen());
+    else if (kind === "picture") void this.modeling.pictureFromPage(this.chosenDrawings());
+    else if (kind === "sketchDrawing") { if (!this.addPageToSketch()) return; }
     else if (kind === "fillet" || kind === "chamfer") { if (!(this.edgeSize() > 0)) return; void this.modeling.edges(kind, this.edgeSize() / this.unitScale()); }
     else if (kind && !this.modeling.fromDrawing(kind, this.chosenDrawings(), this.axis())) return;
     this.dialog.set(null);

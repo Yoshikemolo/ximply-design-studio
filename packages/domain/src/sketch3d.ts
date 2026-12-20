@@ -161,3 +161,36 @@ export function ringAt(rings: readonly Ring[], at: [number, number], reach: numb
   });
   return best;
 }
+
+// ---- Dimensions of sketch shapes ------------------------------------------------------------------
+/** What a shape measures: the diameter of a circle, or the width and height of any other shape. */
+export type RingSize = { kind: "circle"; diameter: number } | { kind: "box"; width: number; height: number };
+function box(ring: Ring): { minU: number; minV: number; maxU: number; maxV: number } {
+  let minU = Infinity, minV = Infinity, maxU = -Infinity, maxV = -Infinity;
+  for (let i = 0; i < ring.length; i += 2) { minU = Math.min(minU, ring[i]); maxU = Math.max(maxU, ring[i]); minV = Math.min(minV, ring[i + 1]); maxV = Math.max(maxV, ring[i + 1]); }
+  return { minU, minV, maxU, maxV };
+}
+export function ringSize(ring: Ring): RingSize {
+  const round = ringCircle(ring);
+  if (round) return { kind: "circle", diameter: round.radius * 2 };
+  const { minU, minV, maxU, maxV } = box(ring);
+  return { kind: "box", width: maxU - minU, height: maxV - minV };
+}
+/**
+ * A shape given a new size: a circle keeps its centre, any other shape keeps its lower left
+ * corner and stretches along each axis of the plane to the width and height asked for.
+ */
+export function resizeRing(ring: Ring, size: RingSize): Ring {
+  const round = ringCircle(ring);
+  if (round && size.kind === "circle") return circle(round.centre, Math.max(1e-9, size.diameter / 2), ring.length / 2);
+  if (size.kind !== "box") return ring;
+  const { minU, minV, maxU, maxV } = box(ring), su = maxU - minU > 1e-12 ? size.width / (maxU - minU) : 1, sv = maxV - minV > 1e-12 ? size.height / (maxV - minV) : 1;
+  return ring.map((value, i) => (i % 2 ? minV + (value - minV) * sv : minU + (value - minU) * su));
+}
+/** Where the measures of a shape are written in the view: under its bottom side and beside its right one, or across a circle. */
+export function sizeLabels(ring: Ring): { at: [number, number]; value: number }[] {
+  const size = ringSize(ring);
+  if (size.kind === "circle") { const round = ringCircle(ring)!; return [{ at: [round.centre[0], round.centre[1] - round.radius * 0.15], value: size.diameter }]; }
+  const { minU, minV, maxU, maxV } = box(ring), gap = Math.max(maxU - minU, maxV - minV) * 0.08;
+  return [{ at: [(minU + maxU) / 2, minV - gap], value: size.width }, { at: [maxU + gap, (minV + maxV) / 2], value: size.height }];
+}

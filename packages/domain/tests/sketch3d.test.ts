@@ -62,3 +62,20 @@ describe("snapping while sketching", () => {
     expect(moveRing([0, 0, 1, 0, 1, 1], 2, -1)).toEqual([2, -1, 3, -1, 3, 0]);
   });
 });
+
+describe("dimensions of sketch shapes", () => {
+  it("measure circles by their diameter and other shapes by width and height, and take new sizes", async () => {
+    const { ringSize, resizeRing, sizeLabels } = await import("../src/sketch3d");
+    const round = circle([1, 2], 0.25);
+    expect(ringSize(round)).toEqual({ kind: "circle", diameter: expect.closeTo(0.5, 12) });
+    const bigger = resizeRing(round, { kind: "circle", diameter: 1 });
+    expect(ringSize(bigger)).toEqual({ kind: "circle", diameter: expect.closeTo(1, 12) });
+    const square = rectangle([1, 1], [3, 2]);
+    expect(ringSize(square)).toEqual({ kind: "box", width: 2, height: 1 });
+    const wide = resizeRing(square, { kind: "box", width: 4, height: 0.5 });
+    expect(ringSize(wide)).toEqual({ kind: "box", width: 4, height: 0.5 });
+    // The lower left corner stays where it was.
+    expect([Math.min(...wide.filter((_, i) => i % 2 === 0)), Math.min(...wide.filter((_, i) => i % 2 === 1))]).toEqual([1, 1]);
+    expect(sizeLabels(square).map((label) => label.value)).toEqual([2, 1]);
+  });
+});

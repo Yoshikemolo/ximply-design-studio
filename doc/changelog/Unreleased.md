@@ -24,7 +24,8 @@ None.
 
 ## New features
 
-None.
+- Drawings and pictures of the page go into the 3D workspace as a picture on an upright plane, see-through where the page shows through: Place the selection in 3D in the 3D tools of Drawing, or Picture on a plane in the 3D workspace.
+- Sketches take drawings of the page as shapes, centred where the sketch was opened and sized by their longest side, and every shape shows its measures in the view (width and height, or the diameter of a circle), which the panel lets you type to fix.
 
 ## Improvements
 

@@ -37,7 +37,7 @@ export interface ViewportOptions {
    * A sketch on a plane of a piece: what is drawn, as segments in the coordinates of its shape,
    * and whether presses draw (the left button then draws instead of turning the view).
    */
-  sketch?: { id: string; origin: Vec3; normal: Vec3; lines: readonly number[]; drawing: boolean; snap?: { point: Vec3; kind: string } | null } | null;
+  sketch?: { id: string; origin: Vec3; normal: Vec3; lines: readonly number[]; drawing: boolean; snap?: { point: Vec3; kind: string } | null; labels?: readonly { point: Vec3; text: string }[] } | null;
   /**
    * An extrusion being made: a see-through preview of the solid from `from` to `to` along the
    * normal of its plane, and an arrow from `base` to `arrow` that is dragged to change it.
@@ -395,6 +395,29 @@ export class Viewport {
     return pixel / scale;
   }
   private snapMark?: THREE.Sprite;
+  private sizeMarks?: THREE.Group;
+  /** The measures of the shapes of a sketch, written on the plane at a fixed size on the screen. */
+  private drawLabels(): void {
+    const sketch = this.options?.sketch, labels = sketch?.labels ?? [], node = sketch && nodeOf(this.scene!, sketch.id), key = sketch ? sketch.id + JSON.stringify(labels) : '';
+    if (this.sizeMarks?.userData['key'] !== key) {
+      if (this.sizeMarks) { clear(this.sizeMarks); this.detach(this.sizeMarks); this.sizeMarks = undefined; }
+      if (!sketch || !node || !labels.length) return;
+      const group = new THREE.Group();
+      for (const label of labels) {
+        const mark = textBadge(label.text);
+        mark.position.set(label.point[0] - node.pivot[0], label.point[1] - node.pivot[1], label.point[2] - node.pivot[2]);
+        mark.userData['at'] = label.point;
+        group.add(mark);
+      }
+      group.userData['key'] = key;
+      this.attach(sketch.id, group);
+      this.sizeMarks = group;
+    }
+    for (const mark of this.sizeMarks?.children ?? []) {
+      const pixel = this.unitsPerPixel(sketch!.id, mark.userData['at'] as Vec3), aspect = mark.userData['aspect'] as number;
+      mark.scale.set(20 * aspect * pixel, 20 * pixel, 1);
+    }
+  }
   private extrusion?: THREE.Group;
   private depthDrag = false;
   /** The mark of the point a sketch snaps to, its shape saying the kind, as a CAD program shows it. */
@@ -741,6 +764,7 @@ export class Viewport {
     this.sketchInk.resolution.set(this.host.clientWidth, this.host.clientHeight);
     this.drawSketch();
     this.drawSnap();
+    this.drawLabels();
     this.drawExtrusion();
     this.partEdges();
     this.pickedEdges();
@@ -970,5 +994,28 @@ function snapBadge(kind: string): THREE.Sprite {
   sprite.raycast = () => undefined;
   sprite.renderOrder = 9;
   sprite.userData['kind'] = kind;
+  return sprite;
+}
+/** A measure written on a dark tag that faces the eye; its width to height is kept for sizing. */
+function textBadge(text: string): THREE.Sprite {
+  const canvas = document.createElement('canvas'), context = canvas.getContext('2d')!, height = 40;
+  context.font = '600 24px system-ui, sans-serif';
+  const width = Math.ceil(context.measureText(text).width) + 20;
+  canvas.width = width;
+  canvas.height = height;
+  context.fillStyle = 'rgba(27, 31, 40, 0.88)';
+  context.beginPath();
+  context.roundRect(0, 0, width, height, 8);
+  context.fill();
+  context.font = '600 24px system-ui, sans-serif';
+  context.fillStyle = '#ffffff';
+  context.textBaseline = 'middle';
+  context.fillText(text, 10, height / 2 + 1);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true }));
+  sprite.raycast = () => undefined;
+  sprite.renderOrder = 9;
+  sprite.userData['aspect'] = width / height;
   return sprite;
 }

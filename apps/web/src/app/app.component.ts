@@ -120,7 +120,7 @@ const PAGE_CATEGORIES: { id: PageCategory; label: string }[] = [
 ];
 /** Command icons follow the shapes used by drawing programs for pathfinder, align and transform actions. */
 const COMMAND_ICONS: Record<string, string> = {
-  generate3d: "ai-tools", open3d: "cube", extrude3d: "extrude",
+  generate3d: "ai-tools", open3d: "cube", extrude3d: "extrude", place3d: "image",
   union: "union", subtract: "subtract", intersect: "intersect", exclude: "exclude",
   alignLeft: "alignLeft", alignCenterX: "alignCenterX", alignRight: "alignRight",
   alignTop: "alignTop", alignCenterY: "alignCenterY", alignBottom: "alignBottom",
@@ -321,7 +321,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       id: "spatial3d",
       label: "3D tools",
       icon: "cube",
-      commands: ["open3d", "extrude3d", "lathe3d", "sweep3d", "generate3d"],
+      commands: ["open3d", "place3d", "extrude3d", "lathe3d", "sweep3d", "generate3d"],
     },
     {
       id: "objectBlend",
@@ -2931,7 +2931,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   commandEnabled(id: string) {
     if (id === "makeBlend") return this.editor.canCreateBlend() && this.blendStepLimit() > 0;
     if (id === "generate3d") return this.generate3d.enabled();
-    if (["extrude3d", "lathe3d", "sweep3d"].includes(id)) return this.editor.selectedLayers().some((layer) => !layer.scene3d);
+    if (["extrude3d", "lathe3d", "sweep3d", "place3d"].includes(id)) return this.editor.selectedLayers().some((layer) => !layer.scene3d);
     if (id === "expandBlend" || id === "releaseBlend") return !!this.editor.selectedBlend() && !this.blendIsLocked();
     // The clipboard actions say what they need: something selected, or something copied.
     if (["copy", "cut", "duplicate", "duplicateSeries", "outlineStroke"].includes(id)) return this.editor.selectedLayers().length > 0;
@@ -3049,6 +3049,13 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     this.flyout.set(null);
     if (!this.commandEnabled(id)) return;
     if (id === "open3d") { this.openModeling(); return; }
+    if (id === "place3d") {
+      // The selection, drawings or pictures, stands in a new 3D object as a picture on a plane.
+      const ids = this.editor.selectedLayers().filter((layer) => !layer.scene3d).map((layer) => layer.id);
+      this.modeling.open(null);
+      void this.modeling.pictureFromPage(ids).then((done) => { if (done) this.chooseWorkspace("3D Modeling"); else this.editor.status.set(this.t(this.modeling.message())); });
+      return;
+    }
     if (id === "generate3d") { this.editor.status.set(this.t("Building the 3D object…")); void this.generate3d.generate().then((id) => { const note = this.generate3d.message(); if (note) this.editor.status.set(this.t(note.text)); if (id) this.editor.selectLayer(id); }); return; }
     if (id === "extrude3d" || id === "lathe3d" || id === "sweep3d") { this.openModeling(id.slice(0, -2) as "extrude" | "lathe" | "sweep"); return; }
     if (id === "displacement" || id === "rotation") { this.openTransformDialog(id); return; }

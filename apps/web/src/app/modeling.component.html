@@ -132,6 +132,23 @@
             <div class="tool-grid snaps" role="group" [attr.aria-label]="t('Snap to')">@for (item of snapIcons; track item.id) {<button type="button" class="family-primary" [attr.aria-pressed]="snapKinds().has(item.id)" [class.active]="snapKinds().has(item.id)" [title]="t(item.label)" [attr.aria-label]="t(item.label)" (click)="toggleSnap(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/snap-' + item.id + '.svg)'"></span></button>}</div>
             <p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t(sketchShape() === "move" ? "Drag a shape to move it; its nearest corner snaps." : "Drag on the face to draw. A shape inside another makes a hole in it.") }}</span></p>
             <p class="feature-count">{{ t("Shapes") }}: {{ sk.rings.length }}</p>
+            @if (sk.rings.length) {
+              <ol class="shape-list">
+                @for (item of sketchSizes(); track item.index) {
+                  <li>
+                    <span class="shape-name">{{ item.index + 1 }}</span>
+                    @if (item.size.kind === "circle") {
+                      <label>Ø<input type="number" min="0" step="any" [value]="shown(item.size.diameter, unitScale())" [attr.aria-label]="t('Diameter') + ' ' + (item.index + 1)" (change)="setShapeSize(item.index, 'diameter', $event)" /></label>
+                    } @else {
+                      <label>{{ t("W") }}<input type="number" min="0" step="any" [value]="shown(item.size.width, unitScale())" [attr.aria-label]="t('Width') + ' ' + (item.index + 1)" (change)="setShapeSize(item.index, 'width', $event)" /></label>
+                      <label>{{ t("H") }}<input type="number" min="0" step="any" [value]="shown(item.size.height, unitScale())" [attr.aria-label]="t('Height') + ' ' + (item.index + 1)" (change)="setShapeSize(item.index, 'height', $event)" /></label>
+                    }
+                    <button type="button" class="icon-only destructive" [title]="t('Delete')" [attr.aria-label]="t('Delete') + ' ' + (item.index + 1)" (click)="removeShape(item.index)"><span class="destructive-icon alone" aria-hidden="true"></span></button>
+                  </li>
+                }
+              </ol>
+            }
+            <div class="panel-buttons one"><button type="button" (click)="openPageForSketch()">{{ t("Add drawings of the page") }}</button></div>
             <div class="panel-buttons"><button type="button" [disabled]="!sk.rings.length" (click)="undoSketchShape()">{{ t("Undo the last shape") }}</button><button type="button" (click)="sketch.set(null)">{{ t("Cancel") }}</button></div>
             <div class="panel-buttons"><button type="button" class="primary" [disabled]="!sk.rings.length" (click)="sketch.set({ ...sk, stage: 'extrude' })">{{ t("Extrude") }}</button><button type="button" class="primary" [disabled]="!sk.rings.length" (click)="sketch.set({ ...sk, stage: 'revolve' })">{{ t("Revolve") }}</button></div>
           }
@@ -324,6 +341,7 @@
         <button role="menuitem" (click)="openDialog('extrude')">{{ t("Give depth to a shape") }}</button>
         <button role="menuitem" (click)="openDialog('lathe')">{{ t("Turn a profile around an axis") }}</button>
         <button role="menuitem" (click)="openDialog('sweep')">{{ t("Tube along a path") }}</button>
+        <button role="menuitem" (click)="openDialog('picture')">{{ t("Picture on a plane") }}</button>
       }
       @case ("lights") {@for (type of lights; track type) {<button role="menuitem" (click)="modeling.addLight(type); menu.set(null)">{{ t(lightNames[type]) }}</button>}}
       @case ("cameras") {
@@ -347,7 +365,7 @@
 @if (dialog(); as kind) {
   <div class="modal-backdrop">
     <form class="server-dialog modeling-dialog" role="dialog" aria-modal="true" aria-labelledby="modeling-dialog-title" (submit)="$event.preventDefault(); applyDialog()">
-      <h2 id="modeling-dialog-title">{{ t(kind === "extrude" ? "Give depth to a shape" : kind === "lathe" ? "Turn a profile around an axis" : kind === "sweep" ? "Tube along a path" : kind === "texture" ? "Texture from the page" : kind === "fillet" ? "Round the edges" : kind === "chamfer" ? "Bevel the edges" : "Export in 3D") }}</h2>
+      <h2 id="modeling-dialog-title">{{ t(kind === "extrude" ? "Give depth to a shape" : kind === "lathe" ? "Turn a profile around an axis" : kind === "sweep" ? "Tube along a path" : kind === "texture" ? "Texture from the page" : kind === "fillet" ? "Round the edges" : kind === "chamfer" ? "Bevel the edges" : kind === "picture" ? "Picture on a plane" : kind === "sketchDrawing" ? "Add drawings of the page" : "Export in 3D") }}</h2>
       @if (kind === "fillet" || kind === "chamfer") {
         <p class="typography-note">{{ t("Every edge of the piece is changed; the step is kept in its list of features, where it can be changed or left out.") }}</p>
         <label class="wide-label">{{ t(kind === "fillet" ? "Radius" : "Distance") }} ({{ modeling.settings().unit }})<input type="number" min="0" step="any" [value]="edgeSize()" (input)="edgeSize.set(+text($event))" /></label>
@@ -357,7 +375,8 @@
         </div>
         @if (counts().chosen) {<label class="wide-label toggle-row">{{ t("Only what is chosen") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="exportChosen()" (change)="exportChosen.set(checked($event))" /></label>}
       } @else {
-        <p class="typography-note">{{ t(kind === "texture" ? "Choose what to use of the page; it becomes a picture on the piece." : "Choose the drawings of the page to start from. They stay as they are.") }}</p>
+        <p class="typography-note">{{ t(kind === "texture" ? "Choose what to use of the page; it becomes a picture on the piece." : kind === "picture" ? "Choose drawings or pictures of the page; they stand in the scene as a picture on a plane, see-through where the page shows through." : kind === "sketchDrawing" ? "Choose closed shapes of the page; they come into the sketch, centred where it was opened." : "Choose the drawings of the page to start from. They stay as they are.") }}</p>
+        @if (kind === "sketchDrawing") {<label class="wide-label">{{ t("Longest side") }} ({{ modeling.settings().unit }})<input type="number" min="0" step="any" [value]="drawingSize()" (input)="drawingSize.set(+text($event))" /></label>}
         <div class="drawing-list">
           @for (item of modeling.drawings(); track item.id) {<label [class.active]="chosenDrawings().includes(item.id)"><input type="checkbox" [checked]="chosenDrawings().includes(item.id)" (change)="chooseDrawing(item.id)" /><span class="drawing-color" [style.background]="item.fill.startsWith('#') ? item.fill : 'transparent'"></span><span>{{ item.name }}</span><small>{{ t(item.kind) }}</small></label>}
           @empty {<p class="hint">{{ t("The page has no drawings. Draw something in the Drawing workspace first.") }}</p>}
@@ -365,7 +384,7 @@
         @if (kind === "lathe") {<label class="wide-label">{{ t("Axis") }}<select (change)="axis.set($any(text($event)))">@for (item of axes; track item.id) {<option [value]="item.id" [selected]="item.id === axis()">{{ t(item.label) }}</option>}</select></label>}
       }
       @if (modeling.message(); as text) {<p class="token-result error" role="alert">{{ t(text) }}</p>}
-      <div class="dialog-actions"><button type="button" (click)="dialog.set(null)">{{ t("Cancel") }}</button><button type="submit" class="primary" [disabled]="(kind === 'fillet' || kind === 'chamfer') ? !(edgeSize() > 0) : kind !== 'export' && !chosenDrawings().length">{{ t(kind === "export" ? "Export" : kind === "fillet" || kind === "chamfer" ? "Apply" : "Create") }}</button></div>
+      <div class="dialog-actions"><button type="button" (click)="dialog.set(null)">{{ t("Cancel") }}</button><button type="submit" class="primary" [disabled]="(kind === 'fillet' || kind === 'chamfer') ? !(edgeSize() > 0) : kind !== 'export' && !chosenDrawings().length">{{ t(kind === "export" ? "Export" : kind === "fillet" || kind === "chamfer" || kind === "sketchDrawing" ? "Apply" : "Create") }}</button></div>
     </form>
   </div>
 }
