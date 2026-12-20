@@ -86,6 +86,7 @@ Generated titles and paths only; authoritative content remains in each linked do
 - [REL-0005 — Validated local container preview](changelog/0.2.0-alpha.2.md)
 - [REL-0054 — Groups in the Layers panel](changelog/0.20.0.md)
 - [REL-0057 — Quality of the pictures](changelog/0.21.0.md)
+- [REL-0058 — A readable brand on the empty page](changelog/0.21.1.md)
 - [REL-0006 — Drawing workbench preview](changelog/0.3.0-alpha.1.md)
 - [REL-0007 — Preview identification and menu focus fix](changelog/0.3.1-alpha.1.md)
 - [REL-0016 — Editable object blends](changelog/0.3.10-alpha.1.md)

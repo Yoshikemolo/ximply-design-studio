@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  GradientPaint, cmykToRgb, defaultSwatches, gradientColorAt, gradientGeometry, grayToRgb, mixColors, presetPattern,
+  GradientPaint, cmykToRgb, defaultSwatches, gradientColorAt, gradientGeometry, grayToRgb, mixColors, paperLuminance, presetPattern,
   renderedStops, rgbToCmyk, rgbToGray, validFillPaint, validGradient, validSwatch,
 } from '../src/paint';
 
@@ -89,5 +89,18 @@ describe('colour models', () => {
   it('mix two colours, alpha included', () => {
     expect(mixColors('#000000', '#ffffff', 0.5)).toBe('#808080');
     expect(mixColors('#00000000', '#000000', 0.5)).toBe('#00000080');
+  });
+});
+
+describe('the luminance of a page', () => {
+  it('follows the WCAG definition', () => {
+    for (const [page, luminance] of [['#000000', 0], ['#ffffff', 1], ['#ff0000', 0.2126], ['#00ff00', 0.7152], ['#808080', 0.2159]] as const) expect(paperLuminance(page), page).toBeCloseTo(luminance, 4);
+  });
+
+  it('counts the white that shows through, and no colour as white', () => {
+    expect(paperLuminance('none')).toBe(1);
+    expect(paperLuminance('#000000ff')).toBe(0);
+    expect(paperLuminance('#00000000')).toBe(1);
+    expect(paperLuminance('#00000080')).toBeCloseTo(0.2122, 3);
   });
 });

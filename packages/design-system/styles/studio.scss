@@ -1040,7 +1040,10 @@ canvas {
 canvas.pixel-preview { image-rendering: pixelated; }
 /* The visible part of the page drawn sharp over the page canvas, which still takes the pointer. */
 .artboard canvas.detail-canvas { position: absolute; display: none; pointer-events: none; }
+/* Written on the page, so its ink follows the colour of the page and not the interface theme. */
 .canvas-welcome {
+  --page-ink: #182238;
+  --page-ink-soft: color-mix(in srgb, var(--page-ink) 88%, transparent);
   position: absolute;
   top: 50%;
   left: 0;
@@ -1048,21 +1051,21 @@ canvas.pixel-preview { image-rendering: pixelated; }
   transform: translateY(-50%);
   text-align: center;
   pointer-events: none;
-  color: #182238;
+  color: var(--page-ink);
+  &.on-dark { --page-ink: #f4f6fb; }
 }
 /* The brand of the header, drawn large above the call to action of an empty page. */
 .welcome-brand {
   display: inline-flex;
   gap: 16px;
   align-items: center;
-  margin-bottom: 22px;
-  color: var(--text);
+  margin-bottom: clamp(10px, 1.65vw, 22px);
   font-weight: 650;
   font-size: 44px;
   letter-spacing: -1.4px;
   line-height: 1;
   img { width: 64px; height: 64px; }
-  .brand-sub { display: block; margin-top: 4px; font-size: 13px; letter-spacing: 3px; font-weight: 450; color: var(--muted); }
+  .brand-sub { display: block; margin-top: 4px; font-size: 14px; letter-spacing: 2.8px; font-weight: 600; color: var(--page-ink-soft); }
 }
 .canvas-welcome h1 {
   font-size: clamp(17px, 2.1vw, 30px);
@@ -1071,8 +1074,8 @@ canvas.pixel-preview { image-rendering: pixelated; }
   margin: 8px;
 }
 .canvas-welcome p {
-  color: #8d95a4;
-  font-size: 11px;
+  color: var(--page-ink-soft);
+  font-size: 12px;
   margin: 12px;
 }
 .canvas-welcome button {

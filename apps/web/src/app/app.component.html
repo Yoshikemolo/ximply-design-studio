@@ -642,8 +642,8 @@
             }
 
             @if (editor.document().layers.length === 0) {
-              <div class="canvas-welcome">
-                <div class="welcome-brand" aria-label="Ximply Design Studio"><img src="/assets/icons/ximplicity-x.svg" alt="" /><span>ximply<span class="brand-sub">design studio</span></span></div>
+              <div class="canvas-welcome" [class.on-dark]="darkPage()">
+                <div class="welcome-brand" aria-label="Ximply Design Studio"><img [src]="lightPage() ? '/assets/icons/ximplicity-x-outline.svg' : '/assets/icons/ximplicity-x.svg'" alt="" /><span>ximply<span class="brand-sub">design studio</span></span></div>
                 <h1>{{ t("Draw, layer, explore.") }}</h1>
                 <p>{{ t("Choose a tool and make your first mark.") }}</p>
                 <button (click)="sample()">

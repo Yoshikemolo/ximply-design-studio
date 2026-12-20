@@ -129,6 +129,11 @@ over the canvas. View > Layout also shows and hides the context bar and the docu
 tabs, and the canvas takes the space they leave. The bottom sheet above remains a
 proposal, not delivered behaviour.
 
+The brand, the title and the help text of an empty page are written on the page: their ink
+follows the colour of the page, dark on a light or transparent one and light on a dark one,
+and not the interface theme. On a light page the mark is the X inside a black ring, without
+its disc; on any other it keeps the black disc and the white ring of the header.
+
 ## Candidate token system
 
 Dark: neutral near-black pasteboard, slightly lighter dock surfaces, off-white text.

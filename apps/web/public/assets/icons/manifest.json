@@ -9,6 +9,16 @@
       "retrievedAt": "2026-09-19",
       "geometryModified": false,
       "usage": "User-authorized brand resource; not a blanket third-party trademark licence"
+    },
+    {
+      "id": "ximplicity-x-outline",
+      "path": "/assets/icons/ximplicity-x-outline.svg",
+      "source": "/assets/icons/ximplicity-x.svg",
+      "sha256": "0cc7fb51986e3fbe6c97d4dc2fdde145b6c4d03fde37cde031acadf1f1b11873",
+      "owner": "Ximplicity",
+      "retrievedAt": "2026-12-20",
+      "geometryModified": false,
+      "usage": "The same mark without the disc and with a black ring, for the empty page when its colour is light; same authorization as ximplicity-x"
     }
   ]
 }
