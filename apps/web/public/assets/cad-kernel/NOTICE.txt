@@ -23,6 +23,21 @@ Source code
   Library: https://github.com/Open-Cascade-SAS/OCCT
   Build:   https://github.com/taucad/opencascade.js
 
+Written offer of the source code
+
+For at least three years after the last time Ximplicity Software Solutions serves this
+version of the module, it will give anyone who asks a complete copy of its corresponding
+source code, including the scripts used to build it, by download or on a medium
+customarily used for software interchange, for no more than the cost of providing it.
+Ask at info@ximplicity.es with "OpenCascade source" in the subject.
+
+Your rights
+
+The licence of Ximply Design Studio does not limit what the GNU Lesser General Public
+License gives you over this module: you may modify it or replace it, modify the
+combination of the application with it for your own use as far as that needs, and
+reverse engineer the application as far as needed to debug such modifications.
+
 Replacing the module
 
 You may replace this module with a modified or another build of the same interface.

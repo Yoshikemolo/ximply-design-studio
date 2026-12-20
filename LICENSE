@@ -1,5 +1,5 @@
 Ximply Design Studio — Limited Use Licence
-Version 1.0, 2026-09-21
+Version 1.1, 2026-12-20
 
 Copyright (c) 2026 Ximplicity Software Solutions, by Jorge Rodriguez Rengel
 (Yoshikemolo). All rights reserved.
@@ -37,11 +37,22 @@ holder, who is referred to here as the author.
 
 4. Third-party material
 
-   This repository carries material that belongs to others, such as dependencies,
-   fonts and icons, under their own licences, which continue to apply and are not
-   changed by this licence. Any drawing, logo or illustration shown in the
-   documentation or in a screenshot belongs to whoever owns it; its appearance here
-   illustrates the software and grants no right over it.
+   4.1 This repository carries material that belongs to others, such as dependencies,
+       fonts and icons, under their own licences, which continue to apply and are not
+       changed by this licence. Any drawing, logo or illustration shown in the
+       documentation or in a screenshot belongs to whoever owns it; its appearance
+       here illustrates the software and grants no right over it.
+   4.2 Some of that material is offered under licences that give you rights of their
+       own, and for that material its own licence governs: nothing in this licence
+       takes away or limits a right it gives you. One of them is the solid modelling
+       module served under assets/cad-kernel, a build of Open CASCADE Technology
+       licensed under the GNU Lesser General Public License, version 2.1. Sections 2.2
+       and 2.4 do not stop you from modifying that module or replacing it with another
+       build, from modifying the combination of this software with it for your own use
+       as far as that needs, or from the reverse engineering needed to debug such
+       modifications, as section 6 of that licence provides. Where to obtain its
+       complete source code is stated in assets/cad-kernel/NOTICE.txt and in the
+       third-party notices.
 
 5. No warranty
 

@@ -100,3 +100,11 @@ Open CASCADE Exception 1.0. It is a separate module served unchanged under
 /assets/cad-kernel, with the full licence text in /assets/cad-kernel/LICENSE and, in
 /assets/cad-kernel/NOTICE.txt, where its source is and how to replace it. The
 application loads it at run time and does not include it in its own code.
+
+For at least three years after the last time Ximplicity Software Solutions serves this
+version of the module, it will give anyone who asks a complete copy of its corresponding
+source code, including the scripts used to build it, for no more than the cost of
+providing it: ask at info@ximplicity.es with "OpenCascade source" in the subject. The
+licence of Ximply Design Studio does not limit the rights that the GNU Lesser General
+Public License gives over this module, including modifying or replacing it and the
+reverse engineering needed to debug such modifications.
