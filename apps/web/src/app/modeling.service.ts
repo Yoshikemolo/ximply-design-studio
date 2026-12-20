@@ -53,6 +53,11 @@ export const MATERIAL_PRESETS: readonly { name: string; look: Partial<Material3D
 export const PRIMITIVE_NAMES: Readonly<Record<PrimitiveType, string>> = { box: "Cube", sphere: "Sphere", quadSphere: "Quad sphere", icoSphere: "Ico sphere", cylinder: "Cylinder", torus: "Torus", capsule: "Capsule", plane: "Plane" };
 export const LIGHT_NAMES: Readonly<Record<Light3D["type"], string>> = { sun: "Sun", point: "Point light", spot: "Spotlight", area: "Area light" };
 const newId = () => crypto.randomUUID();
+/** Why the last step of a part failed, said in the view; the list marks it in red as well. */
+const FAILED_STEP: Readonly<Record<string, string>> = {
+  "no-edges": "No edge to change here.", "no-faces": "No face to open here.", "nothing-to-cut": "The tool does not touch the piece.", "empty-result": "Nothing would be left.",
+  "invalid-result": "The result would not be a valid solid: try a smaller size.", "invalid-input": "A size of this step is not possible.",
+};
 const NOTHING = emptyScene();
 
 /**
@@ -345,7 +350,11 @@ export class ModelingService {
         next = { ...next, meshes: [...next.meshes, mesh], nodes: next.nodes.map((node) => (node.id === id ? { ...node, shape: { ...part, mesh: mesh.id } } : node)) };
       }
       this.partErrors.set(errors);
-      return this.commit(pruneScene(next), pick);
+      const done = this.commit(pruneScene(next), pick);
+      // A step the kernel could not build is said at once, not only marked in the list.
+      const failed = parts.flatMap(({ id, part }) => (errors[id] ?? []).filter((error) => error.feature === part.features.at(-1)?.id));
+      if (done && failed.length) this.message.set(FAILED_STEP[failed[0].code] ?? "The solid kernel could not do this step: try a smaller size, or leave it out.");
+      return done;
     } catch (error) {
       this.message.set(error instanceof Error && /policy|wasm|WebAssembly/i.test(error.message) ? "The solid kernel cannot start in this browser or on this server." : "The solid kernel could not build the part.");
       return false;

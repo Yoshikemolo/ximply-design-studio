@@ -129,7 +129,8 @@ export class Viewport {
     };
     canvas.addEventListener('pointermove', watch);
     canvas.addEventListener('pointerdown', watch);
-    canvas.addEventListener('pointermove', (event) => { if (this.sketching || this.options?.sketch?.drawing) { const point = this.onSketch(event.clientX, event.clientY); if (point) this.events.sketch?.('move', point); } });
+    canvas.addEventListener('pointerleave', () => { if (this.hovered) this.hover(-1e6, -1e6); });
+    canvas.addEventListener('pointermove', (event) => { if (this.options?.edgePick && !event.buttons) this.hover(event.clientX, event.clientY); else if (this.hovered && !this.options?.edgePick) this.hover(-1e6, -1e6); if (this.sketching || this.options?.sketch?.drawing) { const point = this.onSketch(event.clientX, event.clientY); if (point) this.events.sketch?.('move', point); } });
     host.ownerDocument.addEventListener('keydown', watch);
     host.ownerDocument.addEventListener('keyup', watch);
     this.unwatch = () => { host.ownerDocument.removeEventListener('keydown', watch); host.ownerDocument.removeEventListener('keyup', watch); };
@@ -354,20 +355,63 @@ export class Viewport {
     const values = this.edgeSegments(id);
     return !!values && edgeChain(values, nearestSegment(values, a)).includes(nearestSegment(values, b));
   }
+  /**
+   * The visible edge of the piece being worked on nearest to a point of the screen, as a CAD
+   * program finds it: measured in pixels on the screen, within a few of them, and never an edge
+   * that a face of the piece hides. Returns its segment and the point of it under the pointer.
+   */
+  private edgeNear(clientX: number, clientY: number): { segment: number; point: Vec3 } | null {
+    const id = this.options?.edgePick?.id, object = id ? this.stage.object(id) : undefined, values = id ? this.edgeSegments(id) : null, place = id ? this.shapeMatrix(id) : null;
+    if (!id || !(object instanceof THREE.Mesh) || !values || !place) return null;
+    const box = this.renderer.domElement.getBoundingClientRect(), reach = 8;
+    const screen = (v: THREE.Vector3) => { const q = v.clone().project(this.camera); return new THREE.Vector2(box.left + ((q.x + 1) / 2) * box.width, box.top + ((1 - q.y) / 2) * box.height); };
+    const mouse = new THREE.Vector2(clientX, clientY), a = new THREE.Vector3(), b = new THREE.Vector3();
+    const found: { segment: number; gap: number; t: number }[] = [];
+    for (let segment = 0; segment * 6 + 5 < values.length; segment++) {
+      const at = segment * 6;
+      a.set(values[at], values[at + 1], values[at + 2]).applyMatrix4(place);
+      b.set(values[at + 3], values[at + 4], values[at + 5]).applyMatrix4(place);
+      const p = screen(a), q = screen(b), along = q.clone().sub(p), length = along.lengthSq();
+      const t = length > 0 ? Math.max(0, Math.min(1, mouse.clone().sub(p).dot(along) / length)) : 0;
+      const gap = p.clone().add(along.multiplyScalar(t)).distanceTo(mouse);
+      if (gap <= reach) found.push({ segment, gap, t });
+    }
+    found.sort((x, y) => x.gap - y.gap);
+    const back = place.clone().invert(), size = values.length ? new THREE.Box3().setFromArray(values).getSize(new THREE.Vector3()).length() : 1;
+    for (const { segment, t } of found) {
+      const at = segment * 6;
+      a.set(values[at], values[at + 1], values[at + 2]).applyMatrix4(place);
+      b.set(values[at + 3], values[at + 4], values[at + 5]).applyMatrix4(place);
+      const point = a.clone().lerp(b, t), eye = this.camera instanceof THREE.OrthographicCamera ? point.clone().add(this.camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(-1000)) : this.camera.position.clone();
+      // An edge behind a face is hidden: the face is met first on the way from the eye.
+      const towards = point.clone().sub(eye), distance = towards.length();
+      this.ray.set(eye, towards.normalize());
+      const hit = this.ray.intersectObject(object, false)[0];
+      if (hit && hit.distance < distance - size * 1e-3) continue;
+      return { segment, point: point.applyMatrix4(back).toArray() as Vec3 };
+    }
+    return null;
+  }
   /** The point of an edge of the piece being worked on under the screen, in the coordinates of its shape. */
-  private edgeAt(clientX: number, clientY: number): Vec3 | null {
-    const id = this.options?.edgePick?.id, object = id ? this.stage.object(id) : undefined, values = id ? this.edgeSegments(id) : null;
-    if (!id || !(object instanceof THREE.Mesh) || !values) return null;
-    const probe = this.lineObject(id, values, this.edgeInk, 0);
-    object.add(probe);
-    probe.raycast = THREE.LineSegments.prototype.raycast;
-    this.stage.scene.updateMatrixWorld();
-    const hit = this.cast(clientX, clientY, [probe])[0];
-    probe.removeFromParent();
-    probe.geometry.dispose();
-    if (!hit) return null;
-    const node = nodeOf(this.scene!, id)!, local = object.worldToLocal(hit.point.clone());
-    return [local.x + node.pivot[0], local.y + node.pivot[1], local.z + node.pivot[2]];
+  private edgeAt(clientX: number, clientY: number): Vec3 | null { return this.edgeNear(clientX, clientY)?.point ?? null; }
+  /** The edge under the pointer, lit before it is pressed. */
+  private hovered?: LineSegments2;
+  private readonly hoverInk = new LineMaterial({ color: 0x8fb4ff, linewidth: 4, depthTest: false, transparent: true, opacity: 0.8 });
+  private hover(clientX: number, clientY: number): void {
+    const id = this.options?.edgePick?.id, near = id ? this.edgeNear(clientX, clientY) : null, key = near ? `${id}:${near.segment}` : '';
+    this.renderer.domElement.style.cursor = near ? 'pointer' : '';
+    if (this.hovered?.userData['key'] === key) return;
+    if (this.hovered) { this.hovered.geometry.dispose(); this.hovered.removeFromParent(); this.hovered = undefined; }
+    const values = id ? this.edgeSegments(id) : null, object = id ? this.stage.object(id) : undefined, node = id ? nodeOf(this.scene!, id) : undefined;
+    if (near && values && object && node) {
+      const chain = edgeChain(values, near.segment).flatMap((segment) => Array.from(values.subarray(segment * 6, segment * 6 + 6)).map((value, i) => value - node.pivot[i % 3]));
+      this.hovered = new LineSegments2(new LineSegmentsGeometry().setPositions(chain), this.hoverInk);
+      this.hovered.raycast = () => undefined;
+      this.hovered.renderOrder = 5;
+      this.hovered.userData['key'] = key;
+      object.add(this.hovered);
+    }
+    this.draw();
   }
   /** The piece under a point of the screen; a light or a camera is taken by its mark. */
   at(clientX: number, clientY: number): string | null {
@@ -560,6 +604,8 @@ export class Viewport {
     this.follow();
     this.sizeBadges();
     this.pickedInk.resolution.set(this.host.clientWidth, this.host.clientHeight);
+    this.hoverInk.resolution.set(this.host.clientWidth, this.host.clientHeight);
+    if (!this.options?.edgePick && this.hovered) { this.hovered.geometry.dispose(); this.hovered.removeFromParent(); this.hovered = undefined; this.renderer.domElement.style.cursor = ''; }
     this.sketchInk.resolution.set(this.host.clientWidth, this.host.clientHeight);
     this.drawSketch();
     this.partEdges();
@@ -624,6 +670,7 @@ export class Viewport {
     this.wires.dispose();
     this.edgeInk.dispose();
     this.sketchInk.dispose();
+    this.hoverInk.dispose();
     this.pickedInk.dispose();
     this.edgeLines.dispose();
     this.stage.root.traverse((item) => { const lines = item.userData['edges'] as THREE.LineSegments | undefined; lines?.geometry.dispose(); });

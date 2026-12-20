@@ -10,7 +10,7 @@ import { EditorService } from "./editor.service";
 import { translate } from "./i18n";
 import { ViewGizmoComponent } from "./view-gizmo.component";
 import type { Combine } from "../../../../packages/domain/src/combine3d";
-import type { Feature3D, Operation, SketchPlane } from "../../../../packages/domain/src/part3d";
+import type { EdgeQuery, Feature3D, Operation, SketchPlane } from "../../../../packages/domain/src/part3d";
 import { Ring, circle, facePlane, fromPlane, polygon, rectangle, sketchOutlines, toPlane, usable } from "../../../../packages/domain/src/sketch3d";
 import { LIGHT_NAMES, MATERIAL_PRESETS, ModelingService, PRIMITIVE_NAMES } from "./modeling.service";
 
@@ -118,13 +118,13 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
 
   constructor(readonly modeling: ModelingService, readonly editor: EditorService) {
     effect(() => {
-      const tool = this.edgeTool(), sketch = this.sketch(), lines = this.sketchLines(), alive = this.alive(), scene = modeling.scene(), layout = modeling.layout(), chosen = modeling.selection(), settings = modeling.settings(), gizmo = modeling.gizmo(), local = modeling.local(), dark = this.theme() !== "light";
+      const tool = this.edgeTool(), other = this.featureTool(), sketch = this.sketch(), lines = this.sketchLines(), alive = this.alive(), scene = modeling.scene(), layout = modeling.layout(), chosen = modeling.selection(), settings = modeling.settings(), gizmo = modeling.gizmo(), local = modeling.local(), dark = this.theme() !== "light";
       modeling.layer();
       if (!alive) return;
       untracked(() => {
         const options = {
-          shading: settings.shading, gizmo: tool || sketch ? "select" as Gizmo : gizmo, local, edgePick: tool ? { id: tool.id, points: tool.points } : null,
-          facePick: sketch?.stage === "face" ? sketch.id : null, sketch: sketch?.plane ? { id: sketch.id, origin: sketch.plane.origin, normal: sketch.plane.normal, lines, drawing: sketch.stage === "draw" } : null, grid: settings.grid, helpers: settings.helpers, plainWires: settings.plainWires, accent: dark ? "#5b92ff" : "#0d59f2", background: dark ? "#1b1f28" : "#dfe4ec", gridColor: dark ? "#8fa3c4" : "#4b5a73",
+          shading: settings.shading, gizmo: tool || sketch || other ? "select" as Gizmo : gizmo, local, edgePick: tool ? { id: tool.id, points: tool.points } : null,
+          facePick: sketch?.stage === "face" ? sketch.id : other?.kind === "shell" || (other?.kind === "mirror" && other.plane === "face") ? other.id : null, sketch: sketch?.plane ? { id: sketch.id, origin: sketch.plane.origin, normal: sketch.plane.normal, lines, drawing: sketch.stage === "draw" } : null, grid: settings.grid, helpers: settings.helpers, plainWires: settings.plainWires, accent: dark ? "#5b92ff" : "#0d59f2", background: dark ? "#1b1f28" : "#dfe4ec", gridColor: dark ? "#8fa3c4" : "#4b5a73",
           snap: settings.snap ? { move: settings.snapMove, turn: settings.snapTurn, size: settings.snapSize } : { move: 0, turn: 0, size: 0 },
         };
         // The main view shows what the page shows, a camera of the scene included.
@@ -147,7 +147,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
       this.views = (this.paneHosts?.toArray() ?? []).map((host, index) => new Viewport(host.nativeElement, {
         pick: (id, add) => { this.activePane.set(index); this.sceneChosen.set(false); this.modeling.pick(id, add); }, drag: (delta, done, copy) => this.modeling.drag(delta, done, copy),
         edge: (point) => { this.activePane.set(index); this.chooseEdge(point); },
-        face: (point, normal) => { this.activePane.set(index); this.chooseFace(point, normal); },
+        face: (point, normal) => { this.activePane.set(index); if (this.featureTool()) this.toolFace(point, normal); else this.chooseFace(point, normal); },
         sketch: (phase, point) => { this.activePane.set(index); this.sketchAt(phase, point); },
         view: (view) => { const layout = this.modeling.layout(); if (!(index === layout.main ? this.modeling.scene().view : layout.panes[index]?.view)?.camera) this.modeling.paneView(index, view); },
       }));
@@ -175,6 +175,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   key(event: KeyboardEvent): boolean {
     if (this.dialog()) { if (event.key === "Escape") { this.dialog.set(null); return true; } return false; }
     if (this.edgeTool() && event.key === "Escape") { this.edgeTool.set(null); return true; }
+    if (this.featureTool() && event.key === "Escape") { this.featureTool.set(null); return true; }
     if (this.sketch() && event.key === "Escape") { const sketch = this.sketch()!; this.sketch.set(sketch.stage === "extrude" || sketch.stage === "revolve" ? { ...sketch, stage: "draw" } : null); return true; }
     if (this.sketch() && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && this.sketch()!.rings.length) { this.undoSketchShape(); return true; }
     if (this.edgeTool() && event.key === "Enter" && !(event.target as HTMLElement | null)?.closest?.("button")) { this.applyEdges(); return true; }
@@ -244,14 +245,92 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
    * Rounding or bevelling opens in the panel, as a CAD program does, so that edges are chosen in
    * the view meanwhile: a press on an edge takes it, a second one gives it back, none means all.
    */
-  readonly edgeTool = signal<{ type: "fillet" | "chamfer"; id: string; points: number[] } | null>(null);
+  readonly edgeTool = signal<{ type: "fillet" | "chamfer"; id: string; points: number[]; editing?: number } | null>(null);
+  /** Hollowing, mirroring and repeating a part, each in the panel as a CAD program shows them. */
+  readonly featureTool = signal<
+    | { kind: "shell"; id: string; points: number[]; thickness: number; editing?: number }
+    | { kind: "mirror"; id: string; plane: "x" | "y" | "z" | "face"; face: SketchPlane | null; editing?: number }
+    | { kind: "pattern"; id: string; mode: "linear" | "circular"; axis: "x" | "y" | "z"; count: number; step: number; editing?: number }
+    | null>(null);
+  readonly axisNames: readonly { id: "x" | "y" | "z"; label: string }[] = [{ id: "x", label: "X" }, { id: "y", label: "Y" }, { id: "z", label: "Z" }];
+  private static readonly AXES: Record<"x" | "y" | "z", Vec3> = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+  /** A feature made new, or the one being edited put back in its place with its name. */
+  private async commitFeature(id: string, feature: Feature3D, editing?: number) {
+    const shape = nodeOf(this.modeling.scene(), id)?.shape;
+    if (editing === undefined || shape?.type !== "part" || !shape.features[editing]) { await this.modeling.addFeature(id, feature); return; }
+    const features = [...shape.features], old = features[editing];
+    features[editing] = { ...feature, id: old.id, name: old.name, suppressed: old.suppressed } as Feature3D;
+    await this.modeling.editPart(id, features);
+  }
+  private closeTools() { this.edgeTool.set(null); this.sketch.set(null); this.featureTool.set(null); this.menu.set(null); this.modeling.message.set(""); this.sceneChosen.set(false); }
+  openTool(kind: "shell" | "mirror" | "pattern") {
+    const node = this.modeling.active();
+    if (!node?.shape) return;
+    this.closeTools();
+    this.featureTool.set(kind === "shell" ? { kind, id: node.id, points: [], thickness: +(0.05 * this.unitScale()).toFixed(4) } : kind === "mirror" ? { kind, id: node.id, plane: "x", face: null } : { kind, id: node.id, mode: "linear", axis: "x", count: 3, step: +(1.2 * this.unitScale()).toFixed(4) });
+  }
+  patchTool(patch: object) { const tool = this.featureTool(); if (tool) this.featureTool.set({ ...tool, ...patch } as never); }
+  /** A face pressed while hollowing opens it, a second press closes it again; while mirroring it gives the plane. */
+  private toolFace(point: Vec3, normal: Vec3) {
+    const tool = this.featureTool();
+    if (tool?.kind === "shell") {
+      const near = Array.from({ length: tool.points.length / 3 }, (_, i) => i).find((i) => Math.hypot(...tool.points.slice(i * 3, i * 3 + 3).map((value, axis) => value - point[axis])) < 1e-3);
+      this.featureTool.set({ ...tool, points: near === undefined ? [...tool.points, ...point] : [...tool.points.slice(0, near * 3), ...tool.points.slice(near * 3 + 3)] });
+    } else if (tool?.kind === "mirror" && tool.plane === "face") this.featureTool.set({ ...tool, face: facePlane(point, normal) });
+  }
+  async applyTool() {
+    const tool = this.featureTool();
+    if (!tool) return;
+    let feature: Feature3D;
+    if (tool.kind === "shell") {
+      const thickness = tool.thickness / this.unitScale();
+      if (!tool.points.length || !thickness) return;
+      feature = { id: crypto.randomUUID(), name: "Shell", suppressed: false, type: "shell", faces: { points: tool.points }, thickness };
+    } else if (tool.kind === "mirror") {
+      const plane = tool.plane === "face" ? tool.face : facePlane([0, 0, 0], ModelingComponent.AXES[tool.plane]);
+      if (!plane) return;
+      feature = { id: crypto.randomUUID(), name: "Mirror", suppressed: false, type: "mirror", plane };
+    } else {
+      if (!(tool.count >= 2) || !tool.step) return;
+      feature = { id: crypto.randomUUID(), name: "Pattern", suppressed: false, type: "pattern", mode: tool.mode, direction: ModelingComponent.AXES[tool.axis], point: [0, 0, 0], count: Math.round(tool.count), step: tool.mode === "linear" ? tool.step / this.unitScale() : tool.step };
+    }
+    this.featureTool.set(null);
+    await this.commitFeature(tool.id, feature, tool.editing);
+  }
+  /** A feature of the list opened again in its panel, to change it in its place. */
+  editFeature(id: string, editing: number) {
+    const shape = nodeOf(this.modeling.scene(), id)?.shape;
+    const feature = shape?.type === "part" ? shape.features[editing] : undefined;
+    if (!feature || feature.type === "body") return;
+    this.closeTools();
+    const scale = this.unitScale();
+    switch (feature.type) {
+      case "extrude": case "revolve": {
+        const rings = feature.profile.flatMap((outline) => [outline.points, ...outline.holes]);
+        this.extrudeHow.set(feature.operation === "remove" ? "cut" : feature.operation);
+        if (feature.type === "extrude") { this.extrudeDepth.set(+(Math.max(feature.depth, feature.back) * scale).toFixed(4)); this.symmetric.set(feature.symmetric); this.throughAll.set(false); }
+        else { this.revolveAxis.set(feature.axis); this.revolveAngle.set(feature.angle); }
+        this.sketch.set({ id, stage: feature.type, plane: feature.plane, rings, draft: null, start: null, editing });
+        break;
+      }
+      case "fillet": case "chamfer":
+        this.edgeSize.set(+((feature.type === "fillet" ? feature.radius : feature.distance) * scale).toFixed(4));
+        this.edgeTool.set({ type: feature.type, id, points: feature.edges.kind === "picked" ? [...feature.edges.points] : [], editing });
+        break;
+      case "shell": this.featureTool.set({ kind: "shell", id, points: [...feature.faces.points], thickness: +(feature.thickness * scale).toFixed(4), editing }); break;
+      case "mirror": this.featureTool.set({ kind: "mirror", id, plane: "face", face: feature.plane, editing }); break;
+      case "pattern": {
+        const axis = (["x", "y", "z"] as const).find((name) => ModelingComponent.AXES[name].every((value, at) => Math.abs(value - feature.direction[at]) < 1e-9)) ?? "x";
+        this.featureTool.set({ kind: "pattern", id, mode: feature.mode, axis, count: feature.count, step: feature.mode === "linear" ? +(feature.step * scale).toFixed(4) : feature.step, editing });
+        break;
+      }
+    }
+  }
   openEdges(kind: "fillet" | "chamfer") {
     const node = this.modeling.active();
     if (!node?.shape) return;
+    this.closeTools();
     this.edgeSize.set(+(0.05 * this.unitScale()).toFixed(4));
-    this.menu.set(null);
-    this.modeling.message.set("");
-    this.sceneChosen.set(false);
     this.edgeTool.set({ type: kind, id: node.id, points: [] });
   }
   // ---- Sketches on faces, extruded or revolved (SC-0177) ------------------------------------------
@@ -259,7 +338,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
    * A sketch as a CAD program opens one: a face is chosen, the view looks straight at it, shapes
    * are drawn on its plane, and the sketch is extruded out to add, in to cut, or revolved.
    */
-  readonly sketch = signal<{ id: string; stage: "face" | "draw" | "extrude" | "revolve"; plane: SketchPlane | null; rings: Ring[]; draft: Ring | null; start: [number, number] | null } | null>(null);
+  readonly sketch = signal<{ id: string; stage: "face" | "draw" | "extrude" | "revolve"; plane: SketchPlane | null; rings: Ring[]; draft: Ring | null; start: [number, number] | null; editing?: number } | null>(null);
   readonly sketchShape = signal<"rectangle" | "circle" | "polygon">("rectangle");
   readonly polygonSides = signal(6);
   readonly extrudeDepth = signal(0.2);
@@ -273,10 +352,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   openSketch() {
     const node = this.modeling.active();
     if (!node?.shape) return;
-    this.edgeTool.set(null);
-    this.menu.set(null);
-    this.modeling.message.set("");
-    this.sceneChosen.set(false);
+    this.closeTools();
     this.extrudeDepth.set(+(0.2 * this.unitScale()).toFixed(4));
     this.sketch.set({ id: node.id, stage: "face", plane: null, rings: [], draft: null, start: null });
   }
@@ -325,7 +401,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
       depth: this.symmetric() ? reach : inward ? 0 : reach, back: this.symmetric() ? 0 : inward ? reach : 0, symmetric: this.symmetric(), draft: 0, operation };
     if (!feature.profile.length) return;
     this.sketch.set(null);
-    await this.modeling.addFeature(sketch.id, feature);
+    await this.commitFeature(sketch.id, feature, sketch.editing);
   }
   async applyRevolve() {
     const sketch = this.sketch(), angle = this.revolveAngle();
@@ -333,7 +409,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     const how = this.extrudeHow(), operation: Operation = how === "add" ? "add" : how === "cut" ? "remove" : how;
     const feature: Feature3D = { id: crypto.randomUUID(), name: "Revolve", suppressed: false, type: "revolve", plane: sketch.plane, profile: sketchOutlines(sketch.rings), axis: this.revolveAxis(), angle: Math.min(360, angle), operation };
     this.sketch.set(null);
-    await this.modeling.addFeature(sketch.id, feature);
+    await this.commitFeature(sketch.id, feature, sketch.editing);
   }
   chooseEdge(point: Vec3) {
     const tool = this.edgeTool();
@@ -345,7 +421,9 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     const tool = this.edgeTool(), size = this.edgeSize() / this.unitScale();
     if (!tool || !(size > 0)) return;
     this.edgeTool.set(null);
-    void this.modeling.edges(tool.type, size, tool.points.length ? { kind: "picked", points: tool.points } : { kind: "all" });
+    const edges: EdgeQuery = tool.points.length ? { kind: "picked", points: tool.points } : { kind: "all" };
+    if (tool.editing !== undefined) { void this.commitFeature(tool.id, tool.type === "fillet" ? { id: "", name: "", suppressed: false, type: "fillet", edges, radius: size } : { id: "", name: "", suppressed: false, type: "chamfer", edges, distance: size }, tool.editing); return; }
+    void this.modeling.edges(tool.type, size, edges);
   }
   // ---- The features of a part, as a CAD program lists them -----------------------------------------
   featureIcon(feature: Feature3D) { return { body: "cube", fillet: "fillet", chamfer: "chamfer", extrude: "extrude", revolve: "rotate-3d", shell: "cube", mirror: "mirror", pattern: "duplicate" }[feature.type] ?? "cube"; }

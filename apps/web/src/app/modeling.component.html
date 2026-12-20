@@ -25,6 +25,9 @@
       <button class="family-primary" [disabled]="counts().chosen < 2 || !!modeling.busy()" [title]="t(item.label) + ' · ' + t('The first piece chosen stays; the others act on it.')" [attr.aria-label]="t(item.label)" (click)="modeling.combine(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.id + '.svg)'"></span></button>
     }
     <button class="family-primary" [class.active]="!!sketch()" [disabled]="!modeling.active()?.shape || !!modeling.busy()" [title]="t('Sketch on a face')" [attr.aria-label]="t('Sketch on a face')" (click)="openSketch()"><span class="tool-mask" style="--icon-file: url(/assets/icons/sketch-3d.svg)"></span></button>
+    @for (item of [['shell', 'Hollow out', 'shell-3d'], ['mirror', 'Mirror', 'mirror-3d'], ['pattern', 'Repeat', 'pattern-3d']]; track item[0]) {
+      <button class="family-primary" [class.active]="featureTool()?.kind === item[0]" [disabled]="!modeling.active()?.shape || !!modeling.busy()" [title]="t(item[1])" [attr.aria-label]="t(item[1])" (click)="openTool($any(item[0]))"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item[2] + '.svg)'"></span></button>
+    }
     <button class="family-primary" [disabled]="!modeling.active()?.shape || !!modeling.busy()" [title]="t('Round the edges')" [attr.aria-label]="t('Round the edges')" (click)="openEdges('fillet')"><span class="tool-mask" style="--icon-file: url(/assets/icons/fillet.svg)"></span></button>
     <button class="family-primary" [disabled]="!modeling.active()?.shape || !!modeling.busy()" [title]="t('Bevel the edges')" [attr.aria-label]="t('Bevel the edges')" (click)="openEdges('chamfer')"><span class="tool-mask" style="--icon-file: url(/assets/icons/chamfer.svg)"></span></button>
   </div>
@@ -119,7 +122,7 @@
   <div class="modeling-properties">
     @if (sketch(); as sk) {
       <section class="feature-tool" [attr.aria-label]="t('Sketch on a face')">
-        <div class="selected-kind"><span class="tool-mask small" style="--icon-file: url(/assets/icons/sketch-3d.svg)"></span>{{ t(sk.stage === "extrude" ? "Extrude the sketch" : sk.stage === "revolve" ? "Revolve the sketch" : "Sketch on a face") }}</div>
+        <div class="selected-kind"><span class="tool-mask small" style="--icon-file: url(/assets/icons/sketch-3d.svg)"></span>{{ t(sk.stage === "extrude" ? "Extrude the sketch" : sk.stage === "revolve" ? "Revolve the sketch" : "Sketch on a face") }}@if (sk.editing !== undefined) {<small>{{ t("Changing a step") }}</small>}</div>
         @switch (sk.stage) {
           @case ("face") {<p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Press a face of the piece to sketch on it.") }}</span></p>}
           @case ("draw") {
@@ -144,6 +147,29 @@
             }
           }
         }
+      </section>
+    } @else if (featureTool(); as tl) {
+      <section class="feature-tool" [attr.aria-label]="t(tl.kind === 'shell' ? 'Hollow out' : tl.kind === 'mirror' ? 'Mirror' : 'Repeat')">
+        <div class="selected-kind"><span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + tl.kind + '-3d.svg)'"></span>{{ t(tl.kind === "shell" ? "Hollow out" : tl.kind === "mirror" ? "Mirror" : "Repeat") }}</div>
+        @switch (tl.kind) {
+          @case ("shell") {
+            <p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Press the faces to leave open; a second press closes one again. The walls keep the thickness below.") }}</span></p>
+            <p class="feature-count">{{ t("Open faces") }}: {{ $any(tl).points.length / 3 }}</p>
+            <label class="wide-label">{{ t("Thickness") }} ({{ modeling.settings().unit }})<input type="number" step="any" [value]="$any(tl).thickness" (input)="patchTool({ thickness: +text($event) })" /></label>
+          }
+          @case ("mirror") {
+            <div class="segmented" role="radiogroup" [attr.aria-label]="t('Plane')">@for (item of [['x', 'YZ'], ['y', 'XZ'], ['z', 'XY'], ['face', 'A face']]; track item[0]) {<button type="button" role="radio" [attr.aria-checked]="$any(tl).plane === item[0]" [class.active]="$any(tl).plane === item[0]" (click)="patchTool({ plane: item[0] })">{{ t(item[1]) }}</button>}</div>
+            @if ($any(tl).plane === "face") {<p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t($any(tl).face ? "The plane of the face pressed. Press another face to change it." : "Press the face whose plane mirrors the piece.") }}</span></p>}
+            @else {<p class="hint">{{ t("The plane goes through the insertion point of the piece.") }}</p>}
+          }
+          @case ("pattern") {
+            <div class="segmented" role="radiogroup" [attr.aria-label]="t('Kind')"><button type="button" role="radio" [attr.aria-checked]="$any(tl).mode === 'linear'" [class.active]="$any(tl).mode === 'linear'" (click)="patchTool({ mode: 'linear', step: +(1.2 * unitScale()).toFixed(4) })">{{ t("In a row") }}</button><button type="button" role="radio" [attr.aria-checked]="$any(tl).mode === 'circular'" [class.active]="$any(tl).mode === 'circular'" (click)="patchTool({ mode: 'circular', step: 360 })">{{ t("Around an axis") }}</button></div>
+            <div class="segmented" role="radiogroup" [attr.aria-label]="t('Axis')">@for (item of axisNames; track item.id) {<button type="button" role="radio" [attr.aria-checked]="$any(tl).axis === item.id" [class.active]="$any(tl).axis === item.id" (click)="patchTool({ axis: item.id })">{{ item.label }}</button>}</div>
+            <label class="wide-label">{{ t("Copies, the piece included") }}<input type="number" min="2" max="500" step="1" [value]="$any(tl).count" (input)="patchTool({ count: +text($event) })" /></label>
+            <label class="wide-label">{{ t($any(tl).mode === "linear" ? "Distance between copies" : "Whole angle") }} ({{ $any(tl).mode === "linear" ? modeling.settings().unit : "°" }})<input type="number" step="any" [value]="$any(tl).step" (input)="patchTool({ step: +text($event) })" /></label>
+          }
+        }
+        <div class="panel-buttons"><button type="button" (click)="featureTool.set(null)">{{ t("Cancel") }}</button><button type="button" class="primary" [disabled]="!!modeling.busy() || (tl.kind === 'shell' && !$any(tl).points.length) || (tl.kind === 'mirror' && $any(tl).plane === 'face' && !$any(tl).face)" (click)="applyTool()">{{ t("Apply") }}</button></div>
       </section>
     } @else if (edgeTool(); as tool) {
       <section class="feature-tool" [attr.aria-label]="t(tool.type === 'fillet' ? 'Round the edges' : 'Bevel the edges')">
@@ -201,7 +227,8 @@
                     @let failed = featureError(node.id, feature.id);
                     <li [class.off]="feature.suppressed || at >= shape.rollback" [class.failed]="!!failed" [title]="failed ? t(failed) : ''">
                       <span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + featureIcon(feature) + '.svg)'"></span>
-                      <span class="feature-name">{{ feature.name }}@if (failed) {<small>{{ t(failed) }}</small>}</span>
+                      @if (feature.type === "body") {<span class="feature-name">{{ feature.name }}@if (failed) {<small>{{ t(failed) }}</small>}</span>}
+                      @else {<button type="button" class="feature-name" [title]="t('Change this step')" [attr.aria-label]="t('Change this step') + ': ' + feature.name" (click)="editFeature(node.id, at)">{{ feature.name }}@if (failed) {<small>{{ t(failed) }}</small>}</button>}
                       @if (featureSize(feature); as size) {<input type="number" min="0" step="any" [value]="shown(size.value, unitScale())" [attr.aria-label]="t(size.label) + ': ' + feature.name" [title]="t(size.label)" (change)="setFeatureSize(node.id, at, $event)" />}
                       <button type="button" class="visibility" [class.muted]="feature.suppressed" [title]="t(feature.suppressed ? 'Use it again' : 'Leave it out')" [attr.aria-label]="t(feature.suppressed ? 'Use it again' : 'Leave it out') + ': ' + feature.name" [disabled]="at === 0" (click)="toggleFeature(node.id, at)"><span class="row-icon eye" aria-hidden="true"></span></button>
                       <button type="button" class="icon-only destructive" [title]="t('Delete')" [attr.aria-label]="t('Delete') + ': ' + feature.name" [disabled]="at === 0" (click)="removeFeature(node.id, at)"><span class="destructive-icon alone" aria-hidden="true"></span></button>

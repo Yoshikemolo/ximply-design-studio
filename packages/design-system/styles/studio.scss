@@ -4617,3 +4617,6 @@ option.destructive-option {
 .feature-tool .segmented { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); width: 100%; margin: 4px 0 8px; button { min-width: 0; padding: 6px 4px; font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } }
 .feature-tool { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--border); .panel-buttons button.primary { background: var(--accent); } }
 .feature-count { margin: 6px 0 10px; font-size: 11px; color: var(--accent); }
+.feature-list button.feature-name { justify-content: flex-start; text-align: left; padding: 4px 2px; display: block; }
+.feature-list button.feature-name:hover { color: var(--accent); }
+.feature-tool .selected-kind small { margin-left: 6px; color: var(--muted); font-size: 10px; }
