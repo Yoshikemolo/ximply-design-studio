@@ -59,7 +59,7 @@
           ><button (click)="editor.duplicate()">
             {{ t("Duplicate") }}<kbd>{{ shortcut("duplicate") }}</kbd></button
           ><button class="destructive" (click)="editor.remove()">
-            <img class="destructive-icon" src="/assets/icons/delete-danger.svg" alt="" />{{ t("Delete") }}<kbd>{{ shortcut("remove") }}</kbd>
+            <span class="destructive-icon" aria-hidden="true"></span>{{ t("Delete") }}<kbd>{{ shortcut("remove") }}</kbd>
           </button>
           <hr />
           <button [disabled]="!commandEnabled('definePattern')" (click)="runCommand('definePattern')">{{ t("Define pattern") }}<kbd>{{ shortcut("definePattern") }}</kbd></button>
@@ -747,7 +747,7 @@
                       <li>
                         <button type="button" class="icon-only favourite" [attr.aria-pressed]="item.favorite" [title]="t(item.favorite ? 'Remove from favourites' : 'Mark as favourite')" [attr.aria-label]="t(item.favorite ? 'Remove from favourites' : 'Mark as favourite')" (click)="agent.toggleFavourite(item.id)"><img [src]="'/assets/icons/' + (item.favorite ? 'favorite-on' : 'favorite') + '.svg'" alt="" /></button>
                         <button type="button" class="agent-library-use" [title]="item.prompt || t(agentActionTitle(item.action))" (click)="useLibraryPrompt(item)"><span>{{ item.builtIn ? t(item.title) : item.title }}</span><small>{{ t(agentActionTitle(item.action)) }}</small></button>
-                        <button type="button" class="icon-only destructive" [title]="t('Remove prompt')" [attr.aria-label]="t('Remove prompt')" (click)="removeAgentPrompt(item)"><img src="/assets/icons/delete-danger.svg" alt="" /></button>
+                        <button type="button" class="icon-only destructive" [title]="t('Remove prompt')" [attr.aria-label]="t('Remove prompt')" (click)="removeAgentPrompt(item)"><span class="destructive-icon alone" aria-hidden="true"></span></button>
                       </li>
                     } @empty {
                       <li class="hint">{{ t(agent.search() ? 'No prompt matches these words.' : 'No saved prompts.') }}</li>
@@ -894,7 +894,7 @@
                   <ul class="history-comment-list">
                     @for (comment of vcs.comments(); track comment.id) {
                       <li><div><strong>{{ comment.author }}</strong><small [title]="fullDate(comment.createdAt)">{{ shortDate(comment.createdAt) }}</small>
-                        @if (comment.subject === session.session()?.subject || session.session()?.admin) {<button type="button" class="icon-only destructive" [title]="t('Remove comment')" [attr.aria-label]="t('Remove comment')" (click)="vcs.removeComment(comment.id)"><img src="/assets/icons/delete-danger.svg" alt="" /></button>}</div>
+                        @if (comment.subject === session.session()?.subject || session.session()?.admin) {<button type="button" class="icon-only destructive" [title]="t('Remove comment')" [attr.aria-label]="t('Remove comment')" (click)="vcs.removeComment(comment.id)"><span class="destructive-icon alone" aria-hidden="true"></span></button>}</div>
                         <p>{{ comment.text }}</p></li>
                     } @empty {<li class="hint">{{ t("No comments yet.") }}</li>}
                   </ul>
@@ -931,7 +931,7 @@
                 <div class="history-toolbar" role="toolbar" [attr.aria-label]="t('Change control')">
                   <button type="button" [title]="t('New branch')" [attr.aria-label]="t('New branch')" (click)="openVcsForm('branch')"><img src="/assets/icons/branch.svg" alt="" /></button>
                   <button type="button" [title]="t('Rename branch')" [attr.aria-label]="t('Rename branch')" [disabled]="!vcs.status()?.branch" (click)="openVcsForm('rename')"><img src="/assets/icons/rename.svg" alt="" /></button>
-                  <button type="button" class="destructive" [title]="t('Delete branch')" [attr.aria-label]="t('Delete branch')" (click)="deleteCurrentSelection()"><img src="/assets/icons/delete-danger.svg" alt="" /></button>
+                  <button type="button" class="destructive" [title]="t('Delete branch')" [attr.aria-label]="t('Delete branch')" (click)="deleteCurrentSelection()"><span class="destructive-icon alone" aria-hidden="true"></span></button>
                   <button type="button" [title]="t('Merge')" [attr.aria-label]="t('Merge')" [disabled]="!vcs.otherBranches().length" (click)="openVcsForm('merge')"><img src="/assets/icons/merge.svg" alt="" /></button>
                   <button type="button" [title]="t('Check out')" [attr.aria-label]="t('Check out')" [disabled]="!vcs.otherBranches().length" (click)="openVcsForm('checkout')"><img src="/assets/icons/checkout.svg" alt="" /></button>
                   <span class="divider"></span>
@@ -1000,7 +1000,7 @@
               </div>
               <div class="swatch-actions">
                 <button (click)="newSwatch()" [title]="t('New swatch')" [attr.aria-label]="t('New swatch')"><img src="/assets/icons/plus.svg" alt="" /></button>
-                <button class="destructive" [disabled]="!chosenSwatch()" (click)="deleteSwatch()" [title]="t('Delete swatch')" [attr.aria-label]="t('Delete swatch')"><img src="/assets/icons/delete-danger.svg" alt="" /></button>
+                <button class="destructive" [disabled]="!chosenSwatch()" (click)="deleteSwatch()" [title]="t('Delete swatch')" [attr.aria-label]="t('Delete swatch')"><span class="destructive-icon alone" aria-hidden="true"></span></button>
               </div>
             </div>
           </details>
@@ -1528,8 +1528,9 @@
                     class="destructive"
                     (click)="editor.remove()"
                     [title]="commandTitle('remove')"
+                    [attr.aria-label]="t('Delete')"
                   >
-                    <img src="/assets/icons/delete-danger.svg" [attr.alt]="t('Delete')" />
+                    <span class="destructive-icon alone" aria-hidden="true"></span>
                   </button>
                 </div>
               } @else {
@@ -1886,7 +1887,7 @@
           <button class="project-row" (click)="openServer(project.id)">
             {{ project.name }}<span>{{ project.updatedAt.slice(0, 10) }}</span>
           </button>
-          <button class="destructive" (click)="deleteServer(project)" [title]="t('Delete')" [attr.aria-label]="t('Delete') + ': ' + project.name"><img class="destructive-icon" src="/assets/icons/delete.svg" alt="" /></button>
+          <button class="destructive" (click)="deleteServer(project)" [title]="t('Delete')" [attr.aria-label]="t('Delete') + ': ' + project.name"><span class="destructive-icon alone" aria-hidden="true"></span></button>
         </div>
       }
       }
@@ -2283,7 +2284,7 @@
   <div class="modal-backdrop confirm-backdrop"><section class="server-dialog confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message" (keydown.escape)="confirmation.set(null); $event.stopPropagation()">
     <h2 id="confirm-title">{{ t(pending.title) }}</h2>
     <p id="confirm-message">{{ t(pending.message) }}</p>
-    <div class="dialog-actions"><button type="button" autofocus (click)="confirmation.set(null)">{{ t("Cancel") }}</button><button type="button" class="danger" (click)="confirm()">@if (pending.deletes) {<img class="destructive-icon on-danger" src="/assets/icons/delete.svg" alt="" />}{{ t(pending.action) }}</button></div>
+    <div class="dialog-actions"><button type="button" autofocus (click)="confirmation.set(null)">{{ t("Cancel") }}</button><button type="button" class="danger" (click)="confirm()">@if (pending.deletes) {<span class="destructive-icon" aria-hidden="true"></span>}{{ t(pending.action) }}</button></div>
   </section></div>
 }
 
@@ -2553,7 +2554,7 @@
                     <button class="danger" (click)="banUser()" [disabled]="adminBusy() || user.id === session.session()?.subject">{{ t("Ban") }}</button>
                   }
                 </fieldset>
-                <button class="destructive" (click)="deleteUser()" [disabled]="adminBusy() || user.id === session.session()?.subject"><img class="destructive-icon" src="/assets/icons/delete-danger.svg" alt="" />{{ t("Delete the user") }}</button>
+                <button class="destructive" (click)="deleteUser()" [disabled]="adminBusy() || user.id === session.session()?.subject"><span class="destructive-icon" aria-hidden="true"></span>{{ t("Delete the user") }}</button>
               </div>
             }
             @if (adminCategory() === 'roles' && adminSelectedRole(); as role) {
@@ -2620,7 +2621,7 @@
                   <dt>{{ t("Size") }}</dt><dd>{{ formatSize(item.size) }}</dd>
                   <dt>{{ t("Last change") }}</dt><dd>{{ formatDate(item.updatedAt) }}</dd>
                 </dl>
-                <button class="destructive" (click)="deleteDocument()" [disabled]="adminBusy()"><img class="destructive-icon" src="/assets/icons/delete-danger.svg" alt="" />{{ t("Delete the document") }}</button>
+                <button class="destructive" (click)="deleteDocument()" [disabled]="adminBusy()"><span class="destructive-icon" aria-hidden="true"></span>{{ t("Delete the document") }}</button>
               </div>
             }
           </aside>
@@ -2785,7 +2786,7 @@
         @if (!connecting) {
           <button type="button" [disabled]="!!ai.busy() || !provider.configured" [attr.aria-busy]="ai.busy() === 'testing'" (click)="ai.test()">@if (ai.busy() === 'testing') {<span class="busy-spinner" aria-hidden="true"></span>}{{ t(ai.busy() === 'testing' ? 'Testing…' : 'Test the connection') }}</button>
           <button type="button" [disabled]="!!ai.busy() || !provider.configured || ai.active() === provider.provider" (click)="ai.use(provider.provider)">{{ t('Use this provider') }}</button>
-          <button type="button" class="destructive" [disabled]="!!ai.busy() || !provider.configured" (click)="removeToken()"><img class="destructive-icon" src="/assets/icons/delete-danger.svg" alt="" />{{ t('Remove') }}</button>
+          <button type="button" class="destructive" [disabled]="!!ai.busy() || !provider.configured" (click)="removeToken()"><span class="destructive-icon" aria-hidden="true"></span>{{ t('Remove') }}</button>
         }
       </div>
     </form>

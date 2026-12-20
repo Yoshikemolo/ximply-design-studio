@@ -6,7 +6,7 @@
     }
     <button type="button" role="menuitem" tabindex="-1" [disabled]="entry.disabled" [class.destructive]="entry.destructive"
       [attr.aria-disabled]="entry.disabled ? 'true' : null" (click)="activate(entry)">
-      @if (entry.destructive) {<img class="destructive-icon" src="/assets/icons/delete-danger.svg" alt="" />}
+      @if (entry.destructive) {<span class="destructive-icon" aria-hidden="true"></span>}
       <span>{{ entry.label }}</span>
       @if (entry.shortcut) { <span class="context-menu-shortcut">{{ entry.shortcut }}</span> }
     </button>

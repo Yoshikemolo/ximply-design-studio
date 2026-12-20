@@ -535,19 +535,22 @@ describe('tier colours', () => {
 });
 
 describe('destructive actions', () => {
-  it('draws every deleting action with the red trash icon', () => {
+  it('draws every deleting action with the trash icon in the red of its text', () => {
     const template = readFileSync('apps/web/src/app/app.component.html', 'utf-8');
-    for (const call of ['editor.remove()', 'deleteSwatch()', 'deleteUser()', 'deleteDocument()', 'removeToken()']) {
+    for (const call of ['editor.remove()', 'deleteSwatch()', 'deleteUser()', 'deleteDocument()', 'removeToken()', 'deleteServer(project)']) {
       const at = template.indexOf(`(click)="${call}"`);
       const tag = template.slice(template.lastIndexOf('<button', at), template.indexOf('</button>', at));
       expect(tag, call).toContain('destructive');
-      expect(tag, call).toContain('delete-danger.svg');
+      expect(tag, call).toContain('destructive-icon');
     }
     expect(template).toContain('[class.destructive-option]="action.destructive"');
     expect(template).toContain('@if (pending.deletes)');
     const menu = readFileSync('apps/web/src/app/context-menu.component.html', 'utf-8');
     expect(menu).toContain('[class.destructive]="entry.destructive"');
-    expect(readFileSync('apps/web/public/assets/icons/delete-danger.svg', 'utf-8')).toContain('#e5484d');
+    // The file is only a mask: as a picture it would keep its own colour whatever the theme.
+    expect(template + menu).not.toMatch(/<img[^>]*\/delete[\w-]*\.svg/);
+    const styles = readFileSync('packages/design-system/styles/studio.scss', 'utf-8');
+    expect(styles.slice(styles.indexOf('\n.destructive-icon {')).split('}')[0]).toMatch(/background: currentColor;\s+mask: url\("\/assets\/icons\/delete\.svg"\)/);
   });
 });
 
