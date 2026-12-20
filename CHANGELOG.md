@@ -5,6 +5,7 @@ Application data and bundled Markdown are generated; do not edit them.
 
 [Unreleased](doc/changelog/Unreleased.md)
 
+- [0.22.0 — A 3D Modeling workspace: 3D objects on the page, parametric parts with sketches, booleans, rounds and shells, divided views, and 3D generated from a drawing](doc/changelog/0.22.0.md)
 - [0.21.1 — The logo and the texts of an empty page read clearly on it, whatever the theme and the page colour](doc/changelog/0.21.1.md)
 - [0.21.0 — AI Tools use a more precise image model and let you choose the quality of a picture](doc/changelog/0.21.0.md)
 - [0.20.0 — Groups open and close in the Layers panel, have their own name and transparency, and collapse into one object or an image](doc/changelog/0.20.0.md)

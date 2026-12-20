@@ -462,6 +462,27 @@ export class ModelingService {
     return path ? { type: "sweep", path: path.path, radius: 0.04, section: [], segments: Math.min(1000, path.path.length), sides: 16, closed: path.closed } : null;
   }
 
+  /**
+   * Artwork of the page, drawings or pictures, placed in the scene as a picture on an upright
+   * plane, its longest side one metre: the colours as its texture and, where the artwork lets the
+   * page show through, the same in 3D through an opacity map. One step of the history.
+   */
+  async pictureFromPage(ids: readonly string[]): Promise<boolean> {
+    if (!ids.length) { this.message.set("Choose a 3D object or a drawing first."); return false; }
+    this.busy.set("Placing the picture…");
+    try {
+      const image = await this.editor.rasterizePng({ ...DEFAULT_RASTER_OPTIONS, ppi: 150 }, [...ids]);
+      if (!image) { this.message.set(this.editor.status()); return false; }
+      const { colour, alpha, width, height } = await splitAlpha(image.source);
+      const scene = this.layer()?.scene3d ?? emptyScene(), name = (this.editor.document().layers.find((layer) => layer.id === ids[0])?.name ?? "Picture").slice(0, 140);
+      const long = Math.max(width, height), w = width / long, h = height / long, colourId = newId(), alphaId = newId(), materialId = newId(), id = newId();
+      const textures = [...scene.textures, { id: colourId, name, source: colour }, ...(alpha ? [{ id: alphaId, name: name + " · opacity", source: alpha }] : [])];
+      const material = newMaterial(materialId, freeName(scene.materials, name), { color: "#ffffff", roughness: 0.85, doubleSided: true, maps: { color: colourId, ...(alpha ? { opacity: alphaId } : {}) } });
+      const node = newNode(id, freeName(scene.nodes, name), { shape: { type: "plane", width: w, height: h, segments: 1 }, material: materialId, position: [0, h / 2, 0] });
+      return this.commit({ ...scene, textures, materials: [...scene.materials, material], nodes: [...scene.nodes, node] }, [id]);
+    } catch { this.message.set("The picture cannot be read."); return false; } finally { this.busy.set(""); }
+  }
+
   // ---- Files -----------------------------------------------------------------------------------
   async importFile(file: File): Promise<void> {
     this.busy.set("Reading the 3D file…");
@@ -514,4 +535,27 @@ async function pictureFile(file: File): Promise<string> {
   bitmap.close();
   const small = canvas.toDataURL("image/webp", 0.92);
   return small.startsWith("data:image/webp") ? small : canvas.toDataURL("image/png");
+}
+
+/**
+ * The colours of a picture, at most 2048 pixels, and, when some of it lets what is behind show
+ * through, its opacity as a grey picture (white where it covers), which an opacity map reads.
+ */
+async function splitAlpha(source: string): Promise<{ colour: string; alpha: string | null; width: number; height: number }> {
+  const picture = new Image();
+  picture.src = source;
+  await picture.decode();
+  const scale = Math.min(1, 2048 / Math.max(picture.naturalWidth, picture.naturalHeight)), width = Math.max(1, Math.round(picture.naturalWidth * scale)), height = Math.max(1, Math.round(picture.naturalHeight * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d")!;
+  context.drawImage(picture, 0, 0, width, height);
+  const colour = canvas.toDataURL("image/png"), pixels = context.getImageData(0, 0, width, height);
+  let seeThrough = false;
+  for (let i = 3; i < pixels.data.length; i += 4) if (pixels.data[i] < 255) { seeThrough = true; break; }
+  if (!seeThrough) return { colour, alpha: null, width, height };
+  for (let i = 0; i < pixels.data.length; i += 4) { const a = pixels.data[i + 3]; pixels.data[i] = pixels.data[i + 1] = pixels.data[i + 2] = a; pixels.data[i + 3] = 255; }
+  context.putImageData(pixels, 0, 0);
+  return { colour, alpha: canvas.toDataURL("image/png"), width, height };
 }
