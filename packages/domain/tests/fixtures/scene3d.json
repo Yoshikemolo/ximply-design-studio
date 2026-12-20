@@ -1,0 +1,343 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "n-group",
+      "name": "Lamp",
+      "parent": null,
+      "position": [
+        0,
+        0.5,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "pivot": [
+        0,
+        0,
+        0
+      ],
+      "visible": true,
+      "locked": false
+    },
+    {
+      "id": "n-base",
+      "name": "Base",
+      "parent": "n-group",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "pivot": [
+        0,
+        -0.5,
+        0
+      ],
+      "visible": true,
+      "locked": false,
+      "shape": {
+        "type": "cylinder",
+        "top": 0.5,
+        "bottom": 0.5,
+        "height": 1,
+        "segments": 48,
+        "open": false
+      },
+      "material": "m-gold"
+    },
+    {
+      "id": "n-shade",
+      "name": "Shade",
+      "parent": "n-group",
+      "position": [
+        0,
+        1,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "pivot": [
+        0,
+        0,
+        0
+      ],
+      "visible": true,
+      "locked": false,
+      "shape": {
+        "type": "lathe",
+        "profile": [
+          0.1,
+          0,
+          0.4,
+          0.3,
+          0.2,
+          0.6
+        ],
+        "segments": 48,
+        "angle": 360
+      },
+      "material": "m-gold"
+    },
+    {
+      "id": "n-logo",
+      "name": "Logo",
+      "parent": null,
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "pivot": [
+        0,
+        0,
+        0
+      ],
+      "visible": true,
+      "locked": false,
+      "shape": {
+        "type": "extrude",
+        "outlines": [
+          {
+            "points": [
+              0,
+              0,
+              1,
+              0,
+              1,
+              1,
+              0,
+              1
+            ],
+            "holes": [
+              [
+                0.25,
+                0.25,
+                0.25,
+                0.75,
+                0.75,
+                0.75,
+                0.75,
+                0.25
+              ]
+            ]
+          }
+        ],
+        "depth": 0.1,
+        "bevel": 0.01,
+        "bevelSegments": 2
+      }
+    },
+    {
+      "id": "n-wing",
+      "name": "Wing",
+      "parent": null,
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0.3826834323650898,
+        0,
+        0.9238795325112867
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "pivot": [
+        0,
+        0,
+        0
+      ],
+      "visible": true,
+      "locked": false,
+      "shape": {
+        "type": "mesh",
+        "mesh": "g-triangle"
+      }
+    },
+    {
+      "id": "n-sun",
+      "name": "Sun",
+      "parent": null,
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        -0.40821789367673483,
+        0.23456971600980447,
+        0.109381654946615,
+        0.875426098065593
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "pivot": [
+        0,
+        0,
+        0
+      ],
+      "visible": true,
+      "locked": false,
+      "light": {
+        "type": "sun",
+        "color": "#ffffff",
+        "intensity": 2.5,
+        "distance": 0,
+        "angle": 35,
+        "softness": 0.4,
+        "width": 1,
+        "height": 1,
+        "shadow": true
+      }
+    },
+    {
+      "id": "n-camera",
+      "name": "Camera",
+      "parent": null,
+      "position": [
+        0,
+        1.5,
+        4
+      ],
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "pivot": [
+        0,
+        0,
+        0
+      ],
+      "visible": true,
+      "locked": false,
+      "camera": {
+        "type": "perspective",
+        "fov": 40,
+        "size": 4,
+        "near": 0.01,
+        "far": 1000
+      }
+    }
+  ],
+  "materials": [
+    {
+      "id": "m-gold",
+      "name": "Gold",
+      "color": "#f2b84b",
+      "metalness": 1,
+      "roughness": 0.2,
+      "emissive": "#000000",
+      "emissiveIntensity": 1,
+      "opacity": 1,
+      "transmission": 0,
+      "ior": 1.5,
+      "clearcoat": 0,
+      "doubleSided": false,
+      "normalScale": 1,
+      "displacementScale": 0,
+      "maps": {
+        "color": "t-pixel"
+      },
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "turn": 0
+    }
+  ],
+  "textures": [
+    {
+      "id": "t-pixel",
+      "name": "Pixel",
+      "source": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    }
+  ],
+  "meshes": [
+    {
+      "id": "g-triangle",
+      "positions": "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA",
+      "indices": "AAAAAAEAAAACAAAA"
+    }
+  ],
+  "view": {
+    "position": [
+      2.6,
+      1.9,
+      3.4
+    ],
+    "target": [
+      0,
+      0,
+      0
+    ],
+    "fov": 35,
+    "orthographic": false,
+    "camera": null
+  },
+  "world": {
+    "environment": "studio",
+    "intensity": 1,
+    "background": null,
+    "exposure": 1
+  }
+}

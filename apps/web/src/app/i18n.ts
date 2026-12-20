@@ -1,3 +1,4 @@
+import { ES_3D } from "./i18n-3d";
 const ES: Record<string, string> = {
   "About Ximply Design Studio": "Acerca de Ximply Design Studio",
   "Legal information": "Información legal",
@@ -1586,5 +1587,5 @@ const ES: Record<string, string> = {
   "OpenRouter has no company for this result under the private option, so it was not passed on. You can change the option in Settings > External tokens.": "OpenRouter no tiene ninguna empresa para este resultado con la opción privada, así que no se ha reenviado. Puedes cambiar la opción en Ajustes > Tokens externos.",
 };
 export function translate(key: string, locale: string) {
-  return locale === "es" ? (ES[key] ?? key) : key;
+  return locale === "es" ? (ES[key] ?? ES_3D[key] ?? key) : key;
 }

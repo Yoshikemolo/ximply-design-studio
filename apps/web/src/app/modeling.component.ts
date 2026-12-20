@@ -1,0 +1,297 @@
+import { NgTemplateOutlet } from "@angular/common";
+import { AfterViewInit, Component, ElementRef, OnDestroy, ViewChild, computed, effect, input, signal, untracked } from "@angular/core";
+import { ENVIRONMENTS, MAP_SLOTS, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Vec3, nodeOf, withDescendants } from "../../../../packages/domain/src/scene3d";
+import { degreesFromQuat, quatFromDegrees } from "../../../../packages/domain/src/space3d";
+import type { TurnAxis } from "../../../../packages/domain/src/drawing3d";
+import { EXPORTS, ExportFormat, IMPORTS } from "../../../../packages/renderer-3d/src/exchange";
+import { Gizmo, Shading, Viewport } from "../../../../packages/renderer-3d/src/viewport";
+import { cameraOf } from "../../../../packages/renderer-3d/src/stage";
+import { EditorService } from "./editor.service";
+import { translate } from "./i18n";
+import { LIGHT_NAMES, MATERIAL_PRESETS, ModelingService, PRIMITIVE_NAMES } from "./modeling.service";
+
+interface Row { node: Node3D; depth: number; children: boolean; open: boolean }
+interface ShapeField { key: string; label: string; min: number; max: number; step: number; whole?: boolean; index?: number; plain?: boolean }
+const UNITS = { m: 1, cm: 100, mm: 1000 } as const;
+/** What can be typed of each shape; lengths follow the unit of the workspace. */
+const size = (key: string, label: string, index?: number): ShapeField => ({ key, label, min: 0.0001, max: 1e6, step: 0.01, ...(index === undefined ? {} : { index }) });
+const parts = (key: string, label: string, min: number, max: number, index?: number): ShapeField => ({ key, label, min, max, step: 1, whole: true, plain: true, ...(index === undefined ? {} : { index }) });
+const SHAPE_FIELDS: Record<string, ShapeField[]> = {
+  box: [size("size", "Width", 0), size("size", "Height", 1), size("size", "Depth", 2), parts("segments", "Parts X", 1, 200, 0), parts("segments", "Parts Y", 1, 200, 1), parts("segments", "Parts Z", 1, 200, 2)],
+  sphere: [size("radius", "Radius"), parts("segments", "Segments", 3, 512), parts("rings", "Rings", 2, 256)],
+  quadSphere: [size("radius", "Radius"), parts("segments", "Segments", 1, 200)],
+  cylinder: [{ ...size("top", "Top radius"), min: 0 }, { ...size("bottom", "Bottom radius"), min: 0 }, size("height", "Height"), parts("segments", "Segments", 3, 512)],
+  torus: [size("radius", "Radius"), size("tube", "Thickness"), parts("segments", "Segments", 3, 512), parts("sides", "Sides", 3, 256)],
+  capsule: [size("radius", "Radius"), { ...size("length", "Length"), min: 0 }, parts("segments", "Segments", 3, 256)],
+  plane: [size("width", "Width"), size("height", "Height"), parts("segments", "Segments", 1, 500)],
+  extrude: [size("depth", "Depth"), { ...size("bevel", "Bevel"), min: 0, step: 0.005 }, parts("bevelSegments", "Bevel segments", 0, 32)],
+  lathe: [{ key: "angle", label: "Angle", min: 1, max: 360, step: 5, plain: true }, parts("segments", "Segments", 3, 512)],
+  sweep: [{ ...size("radius", "Radius"), step: 0.005 }, parts("segments", "Segments", 1, 5000), parts("sides", "Sides", 3, 256)],
+};
+const SIDES: Readonly<Record<string, { label: string; from: Vec3 }>> = {
+  front: { label: "Front view", from: [0, 0, 1] }, back: { label: "Back view", from: [0, 0, -1] }, right: { label: "Right view", from: [1, 0, 0] }, left: { label: "Left view", from: [-1, 0, 0] },
+  top: { label: "Top view", from: [0, 1, 0.0001] }, bottom: { label: "Bottom view", from: [0, -1, 0.0001] }, corner: { label: "Corner view", from: [0.76, 0.56, 1] },
+};
+
+/** The 3D Modeling workspace: tools on the left, the scene in the middle and its pieces on the right. */
+@Component({ selector: "xds-modeling", standalone: true, imports: [NgTemplateOutlet], templateUrl: "./modeling.component.html", host: { class: "modeling", "(contextmenu)": "$event.preventDefault()" } })
+export class ModelingComponent implements AfterViewInit, OnDestroy {
+  readonly locale = input("en");
+  readonly theme = input("dark");
+  @ViewChild("viewport") private viewportHost?: ElementRef<HTMLElement>;
+  @ViewChild("modelFile") private modelFile?: ElementRef<HTMLInputElement>;
+  @ViewChild("mapFile") private mapFile?: ElementRef<HTMLInputElement>;
+  private view?: Viewport;
+  private readonly alive = signal(false);
+  readonly tab = signal<"object" | "material" | "world">("object");
+  readonly menu = signal<string | null>(null);
+  readonly menuPlace = signal({ x: 0, y: 0 });
+  readonly dialog = signal<"extrude" | "lathe" | "sweep" | "texture" | "export" | null>(null);
+  readonly chosenDrawings = signal<readonly string[]>([]);
+  readonly axis = signal<TurnAxis>("left");
+  readonly exportFormat = signal<ExportFormat>("glb");
+  readonly exportChosen = signal(false);
+  readonly renaming = signal<string | null>(null);
+  readonly frameBox = signal<{ width: number; height: number } | null>(null);
+  readonly toolsOpen = signal(false);
+  readonly panelsOpen = signal(false);
+  private readonly closed = signal<ReadonlySet<string>>(new Set());
+  private slot: MapSlot = "color";
+  readonly primitives = Object.keys(PRIMITIVES) as PrimitiveType[];
+  readonly primitiveNames = PRIMITIVE_NAMES;
+  readonly lights = Object.keys(LIGHT_NAMES) as Light3D["type"][];
+  readonly lightNames = LIGHT_NAMES;
+  readonly presets = MATERIAL_PRESETS;
+  readonly formats = EXPORTS;
+  readonly accepts = IMPORTS.map((format) => "." + format).join(",");
+  readonly slots = MAP_SLOTS;
+  readonly slotNames: Record<MapSlot, string> = { color: "Color", normal: "Relief (normal)", roughness: "Roughness", metalness: "Metal", occlusion: "Contact shadows", emissive: "Glow", displacement: "Displacement", opacity: "Opacity" };
+  readonly environments = ENVIRONMENTS.map((id) => ({ id, label: { studio: "Studio", soft: "Soft sky", none: "None" }[id] }));
+  readonly gizmos: readonly { id: Gizmo; label: string; icon: string; key: string }[] = [
+    { id: "select", label: "Select", icon: "select", key: "Q" }, { id: "move", label: "Move", icon: "move-3d", key: "G" }, { id: "turn", label: "Rotate", icon: "rotate-3d", key: "R" }, { id: "size", label: "Scale", icon: "scale", key: "S" },
+  ];
+  readonly shadings: readonly { id: Shading; label: string; icon: string }[] = [
+    { id: "wire", label: "Wireframe", icon: "shade-wire" }, { id: "solid", label: "Solid", icon: "shade-solid" }, { id: "material", label: "Material preview", icon: "shade-material" }, { id: "rendered", label: "Rendered, as on the page", icon: "shade-rendered" },
+  ];
+  readonly sides = Object.entries(SIDES).map(([id, { label }]) => ({ id, label }));
+  readonly axes: readonly { id: TurnAxis; label: string }[] = [{ id: "left", label: "Left edge" }, { id: "middle", label: "Middle" }, { id: "right", label: "Right edge" }];
+  readonly unitScale = computed(() => UNITS[this.modeling.settings().unit]);
+  readonly rows = computed<Row[]>(() => {
+    const { nodes } = this.modeling.scene(), closed = this.closed(), depth = new Map<string, number>(), hidden = new Set<string>(), parents = new Set(nodes.map((node) => node.parent));
+    return nodes.flatMap((node) => {
+      const level = node.parent ? (depth.get(node.parent) ?? 0) + 1 : 0, open = !closed.has(node.id);
+      depth.set(node.id, level);
+      if (node.parent && hidden.has(node.parent)) { hidden.add(node.id); return []; }
+      if (!open) hidden.add(node.id);
+      return [{ node, depth: level, children: parents.has(node.id), open }];
+    });
+  });
+  readonly turn = computed(() => { const node = this.modeling.active(); return node ? degreesFromQuat(node.rotation) : null; });
+  readonly shapeFields = computed(() => SHAPE_FIELDS[this.modeling.active()?.shape?.type ?? ""] ?? []);
+  readonly counts = computed(() => { const { nodes } = this.modeling.scene(); return { pieces: nodes.length, chosen: this.modeling.selection().length }; });
+
+  constructor(readonly modeling: ModelingService, readonly editor: EditorService) {
+    effect(() => {
+      const alive = this.alive(), scene = modeling.scene(), chosen = modeling.selection(), settings = modeling.settings(), gizmo = modeling.gizmo(), local = modeling.local(), dark = this.theme() !== "light";
+      modeling.layer();
+      if (!alive) return;
+      untracked(() => {
+        this.view?.show(scene, chosen, {
+          shading: settings.shading, gizmo, local, grid: settings.grid, helpers: settings.helpers, accent: dark ? "#5b92ff" : "#0d59f2", background: dark ? "#1b1f28" : "#dfe4ec", gridColor: dark ? "#8fa3c4" : "#4b5a73",
+          snap: settings.snap ? { move: settings.snapMove, turn: settings.snapTurn, size: settings.snapSize } : { move: 0, turn: 0, size: 0 },
+        });
+        this.measure();
+      });
+    });
+  }
+  ngAfterViewInit() {
+    this.modeling.enter();
+    if (this.modeling.request() === "export") { this.modeling.request.set(null); queueMicrotask(() => this.openDialog("export")); }
+    try {
+      this.view = new Viewport(this.viewportHost!.nativeElement, {
+        pick: (id, add) => this.modeling.pick(id, add), drag: (delta, done) => this.modeling.drag(delta, done),
+        view: (view) => { if (!this.modeling.scene().view.camera) this.modeling.view(view); },
+      });
+      this.alive.set(true);
+    } catch { this.modeling.message.set("This browser cannot draw 3D: WebGL is off or not available."); }
+  }
+  ngOnDestroy() {
+    this.view?.dispose();
+    void this.modeling.leave();
+  }
+  t(text: string) { return translate(text, this.locale()); }
+  text(event: Event) { return (event.target as HTMLInputElement | HTMLSelectElement).value; }
+  checked(event: Event) { return (event.target as HTMLInputElement).checked; }
+  /** What the page will show, drawn over the view while there is room for it. */
+  private measure() {
+    const layer = this.modeling.layer(), host = this.viewportHost?.nativeElement;
+    if (!layer || !host || !this.modeling.settings().frame) { this.frameBox.set(null); return; }
+    const height = host.clientHeight, width = (height * layer.width) / layer.height;
+    this.frameBox.set(width < host.clientWidth ? { width, height } : null);
+  }
+
+  // ---- Keys -------------------------------------------------------------------------------------
+  /** The keys of Blender for what it has too. Returns whether the key was taken. */
+  key(event: KeyboardEvent): boolean {
+    if (this.dialog()) { if (event.key === "Escape") { this.dialog.set(null); return true; } return false; }
+    if (this.menu() && event.key === "Escape") { this.menu.set(null); return true; }
+    const target = event.target as HTMLElement | null;
+    if (target?.closest?.('input,textarea,select,[contenteditable="true"]')) return false;
+    const letter = event.key.toLowerCase(), mod = event.ctrlKey || event.metaKey, modeling = this.modeling;
+    const run = (action: () => void) => { action(); return true; };
+    if (mod) return letter === "g" ? run(() => modeling.group()) : letter === "a" ? run(() => modeling.pickAll()) : false;
+    if (event.altKey) return letter === "h" ? run(() => modeling.showAll()) : letter === "p" ? run(() => modeling.link(null)) : false;
+    if (event.code.startsWith("Numpad")) {
+      const side = { Numpad1: "front", Numpad3: "right", Numpad7: "top", Numpad9: "bottom", Numpad0: "corner" }[event.code];
+      if (side) return run(() => this.look(side));
+      if (event.code === "Numpad5") return run(() => this.flatten());
+      if (event.code === "NumpadDecimal") return run(() => this.frame());
+    }
+    if (event.shiftKey) return letter === "d" ? run(() => modeling.duplicate()) : false;
+    switch (letter) {
+      case "q": case "w": return run(() => modeling.gizmo.set("select"));
+      case "g": return run(() => modeling.gizmo.set("move"));
+      case "r": return run(() => modeling.gizmo.set("turn"));
+      case "s": return run(() => modeling.gizmo.set("size"));
+      case "a": return run(() => modeling.pickAll());
+      case "x": case "delete": case "backspace": return run(() => modeling.remove());
+      case "h": return run(() => modeling.toggle("visible"));
+      case "f": case ".": return run(() => this.frame());
+      case "z": return run(() => this.nextShading());
+      case "escape": return run(() => modeling.pick(null));
+      case "f2": return run(() => this.renaming.set(modeling.active()?.id ?? null));
+      default: return false;
+    }
+  }
+  private nextShading() {
+    const now = this.shadings.findIndex((item) => item.id === this.modeling.settings().shading);
+    this.modeling.set({ shading: this.shadings[(now + 1) % this.shadings.length].id });
+  }
+
+  // ---- Views ------------------------------------------------------------------------------------
+  look(side: string) {
+    const view = this.view?.framing(this.modeling.selection(), SIDES[side].from);
+    this.modeling.view({ ...(view ?? {}), camera: null });
+    this.menu.set(null);
+  }
+  frame() { const view = this.view?.framing(this.modeling.selection()); if (view) this.modeling.view({ ...view, camera: null }); }
+  flatten() { this.modeling.view({ orthographic: !this.modeling.scene().view.orthographic }); }
+  through(id: string | null) { this.modeling.view({ camera: id }); this.menu.set(null); }
+  readonly cameras = computed(() => this.modeling.scene().nodes.filter((node) => node.camera));
+  addCamera() {
+    const view = this.modeling.scene().view, stage = this.view?.stage;
+    if (stage) { const camera = cameraOf(view, stage, 1); this.modeling.addCamera({ position: camera.position.toArray(), rotation: [camera.quaternion.x, camera.quaternion.y, camera.quaternion.z, camera.quaternion.w] }); }
+    this.menu.set(null);
+  }
+
+  // ---- Menus and dialogs ------------------------------------------------------------------------
+  openMenu(id: string, event: MouseEvent) {
+    if (this.menu() === id) { this.menu.set(null); return; }
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect(), wide = window.innerWidth;
+    this.menuPlace.set({ x: Math.max(8, Math.min(wide - 240, box.left > wide / 2 ? box.right - 230 : box.right + 6)), y: Math.max(8, Math.min(window.innerHeight - 330, box.top)) });
+    this.menu.set(id);
+  }
+  openDialog(kind: "extrude" | "lathe" | "sweep" | "texture" | "export") {
+    this.menu.set(null);
+    this.modeling.message.set("");
+    this.chosenDrawings.set(this.editor.selectedLayers().filter((layer) => !layer.scene3d).map((layer) => layer.id));
+    this.dialog.set(kind);
+  }
+  chooseDrawing(id: string) { this.chosenDrawings.update((ids) => (ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id])); }
+  applyDialog() {
+    const kind = this.dialog(), material = this.modeling.material();
+    if (kind === "texture") { if (material) void this.modeling.setMapFromPage(material.id, this.slot, this.chosenDrawings()); }
+    else if (kind === "export") void this.modeling.exportFile(this.exportFormat(), this.exportChosen());
+    else if (kind && !this.modeling.fromDrawing(kind, this.chosenDrawings(), this.axis())) return;
+    this.dialog.set(null);
+  }
+  pickModel() { this.menu.set(null); this.modelFile?.nativeElement.click(); }
+  readModel(event: Event) { const field = event.target as HTMLInputElement, file = field.files?.[0]; field.value = ""; if (file) void this.modeling.importFile(file); }
+  dropModel(event: DragEvent) { event.preventDefault(); const file = event.dataTransfer?.files[0]; if (file) void this.modeling.importFile(file); }
+  pickMap(slot: MapSlot) { this.slot = slot; this.mapFile?.nativeElement.click(); }
+  readMap(event: Event) {
+    const field = event.target as HTMLInputElement, file = field.files?.[0], material = this.modeling.material();
+    field.value = "";
+    if (file && material) void this.modeling.setMapFromFile(material.id, this.slot, file);
+  }
+  mapFromPage(slot: MapSlot) { this.slot = slot; this.openDialog("texture"); }
+  picture(material: Material3D, slot: MapSlot) { return this.modeling.scene().textures.find((texture) => texture.id === material.maps[slot]); }
+
+  // ---- The list of pieces -----------------------------------------------------------------------
+  icon(node: Node3D): string {
+    if (node.light) return node.light.type === "sun" ? "sun" : "light";
+    if (node.camera) return "camera";
+    return !node.shape ? "group" : node.shape.type === "mesh" || node.shape.type === "extrude" || node.shape.type === "lathe" || node.shape.type === "sweep" ? "mesh-3d" : "cube";
+  }
+  fold(id: string) { this.closed.update((ids) => { const next = new Set(ids); if (!next.delete(id)) next.add(id); return next; }); }
+  private dragged: string[] = [];
+  dragRow(event: DragEvent, node: Node3D) {
+    const chosen = this.modeling.selection();
+    this.dragged = chosen.includes(node.id) ? [...chosen] : [node.id];
+    event.dataTransfer?.setData("text/plain", node.name);
+  }
+  dropRow(event: DragEvent, parent: string | null) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (this.dragged.length && !(parent && this.dragged.includes(parent))) this.modeling.linkTo(this.dragged, parent);
+    this.dragged = [];
+  }
+  rename(node: Node3D, event: Event) {
+    const name = this.text(event).trim().slice(0, 150);
+    this.renaming.set(null);
+    if (name && name !== node.name) this.modeling.patch(node.id, { name });
+  }
+  /** What a piece may be linked to: anything that does not hang from what is chosen. */
+  readonly parents = computed(() => { const scene = this.modeling.scene(), under = withDescendants(scene, this.modeling.selection()); return scene.nodes.filter((node) => !under.has(node.id)); });
+  nameOf(id: string | null) { return nodeOf(this.modeling.scene(), id)?.name ?? ""; }
+
+  // ---- Numbers ----------------------------------------------------------------------------------
+  shown(value: number, scale = 1) { return +(value * scale).toFixed(4); }
+  private typed(event: Event, min = -1e6, max = 1e6): number | null {
+    const field = event.target as HTMLInputElement, value = field.value === "" ? NaN : Number(field.value);
+    return Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : null;
+  }
+  place(key: "position" | "scale" | "pivot", axis: number, event: Event) {
+    const node = this.modeling.active(), value = this.typed(event);
+    if (!node || value === null) return;
+    const next = [...node[key]] as Vec3;
+    next[axis] = key === "scale" ? value || 0.0001 : value / this.unitScale();
+    if (key === "pivot") this.modeling.insertion(node.id, next); else this.modeling.patch(node.id, { [key]: next });
+  }
+  turnTo(axis: number, event: Event) {
+    const node = this.modeling.active(), degrees = this.turn(), value = this.typed(event, -36000, 36000);
+    if (!node || !degrees || value === null) return;
+    const next = [...degrees] as Vec3;
+    next[axis] = value;
+    this.modeling.patch(node.id, { rotation: quatFromDegrees(next) });
+  }
+  shapeValue(field: ShapeField): number {
+    const value = (this.modeling.active()!.shape as unknown as Record<string, number | number[]>)[field.key], number = field.index === undefined ? (value as number) : (value as number[])[field.index];
+    return this.shown(number, field.plain ? 1 : this.unitScale());
+  }
+  setShape(field: ShapeField, event: Event) {
+    const node = this.modeling.active(), typed = this.typed(event);
+    if (!node?.shape || typed === null) return;
+    const value = Math.max(field.min, Math.min(field.max, field.whole ? Math.round(typed) : typed / (field.plain ? 1 : this.unitScale())));
+    const old = (node.shape as unknown as Record<string, number | number[]>)[field.key];
+    this.modeling.patchShape(node.id, { [field.key]: field.index === undefined ? value : (old as number[]).map((item, index) => (index === field.index ? value : item)) });
+  }
+  centreInsertion(where: "middle" | "base") {
+    const node = this.modeling.active(), box = node && this.view?.bounds(node.id);
+    if (node && box) this.modeling.insertion(node.id, [(box.min[0] + box.max[0]) / 2 + node.pivot[0], (where === "base" ? box.min[1] : (box.min[1] + box.max[1]) / 2) + node.pivot[1], (box.min[2] + box.max[2]) / 2 + node.pivot[2]]);
+  }
+  setMaterial(key: keyof Material3D, event: Event, min = 0, max = 1) {
+    const material = this.modeling.material(), value = this.typed(event, min, max);
+    if (material && value !== null) this.modeling.patchMaterial(material.id, { [key]: value });
+  }
+  setPair(key: "repeat" | "offset", index: number, event: Event) {
+    const material = this.modeling.material(), value = this.typed(event, key === "repeat" ? 0.001 : -1000, 1000);
+    if (!material || value === null) return;
+    const next = [...material[key]] as [number, number];
+    next[index] = value;
+    this.modeling.patchMaterial(material.id, { [key]: next });
+  }
+  setLight(key: keyof Light3D, event: Event, min = 0, max = 100000) { const node = this.modeling.active(), value = this.typed(event, min, max); if (node && value !== null) this.modeling.patchLight(node.id, { [key]: value }); }
+  setCamera(key: "fov" | "size", event: Event, min: number, max: number) { const node = this.modeling.active(), value = this.typed(event, min, max); if (node && value !== null) this.modeling.patchCamera(node.id, { [key]: value }); }
+  setWorld(key: "intensity" | "exposure", event: Event, min: number, max: number) { const value = this.typed(event, min, max); if (value !== null) this.modeling.patchWorld({ [key]: value }); }
+}

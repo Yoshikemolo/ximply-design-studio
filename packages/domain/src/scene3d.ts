@@ -1,0 +1,328 @@
+import { Matrix4, decompose4, invert4, localMatrix, multiply4, packedLength, unpackFloats, unpackIndices } from "./space3d";
+
+/**
+ * The scene of a 3D object (ADR-0043): pieces in a tree, with their insertion points, shapes,
+ * materials, textures, lights and cameras. It is plain data without Three.js. A layer of the
+ * document holds one, together with its last render, which is what the page shows.
+ *
+ * Units are metres, Y is up and the front looks along +Z, as in glTF, so that what is exported
+ * opens upright and at its size in Blender and other programs.
+ */
+export type Vec3 = [number, number, number];
+/** A unit quaternion: x, y, z, w. */
+export type Quat = [number, number, number, number];
+
+/** A closed outline as x, y pairs, Y up, with the holes inside it. */
+export interface Outline3D { points: number[]; holes: number[][] }
+export type Shape3D =
+  | { type: "box"; size: Vec3; segments: Vec3 }
+  | { type: "sphere"; radius: number; segments: number; rings: number }
+  | { type: "quadSphere"; radius: number; segments: number }
+  | { type: "cylinder"; top: number; bottom: number; height: number; segments: number; open: boolean }
+  | { type: "torus"; radius: number; tube: number; segments: number; sides: number }
+  | { type: "capsule"; radius: number; length: number; segments: number }
+  | { type: "plane"; width: number; height: number; segments: number }
+  | { type: "extrude"; outlines: Outline3D[]; depth: number; bevel: number; bevelSegments: number }
+  /** A profile of radius, height pairs turned about the Y axis. */
+  | { type: "lathe"; profile: number[]; segments: number; angle: number }
+  /** A round section, or a drawn one, carried along a path of x, y, z triples. */
+  | { type: "sweep"; path: number[]; radius: number; section: number[]; segments: number; sides: number; closed: boolean }
+  | { type: "mesh"; mesh: string };
+export type ShapeType = Shape3D["type"];
+
+export interface Light3D {
+  type: "sun" | "point" | "spot" | "area";
+  color: string;
+  intensity: number;
+  /** Reach of a point or spot light; 0 has no end. */
+  distance: number;
+  /** Half the opening of a spot light, in degrees, and how soft its edge is. */
+  angle: number;
+  softness: number;
+  /** Size of an area light. */
+  width: number;
+  height: number;
+  shadow: boolean;
+}
+export interface Camera3D { type: "perspective" | "orthographic"; fov: number; size: number; near: number; far: number }
+
+export interface Node3D {
+  id: string;
+  name: string;
+  /** The piece this one is linked to and moves with. */
+  parent: string | null;
+  /** Where the insertion point of the piece sits, measured from that of its parent. */
+  position: Vec3;
+  rotation: Quat;
+  scale: Vec3;
+  /** The insertion point, in the coordinates of the shape: the piece turns about it. */
+  pivot: Vec3;
+  visible: boolean;
+  locked: boolean;
+  shape?: Shape3D;
+  material?: string;
+  smooth?: boolean;
+  light?: Light3D;
+  camera?: Camera3D;
+}
+
+export const MAP_SLOTS = ["color", "normal", "roughness", "metalness", "occlusion", "emissive", "displacement", "opacity"] as const;
+export type MapSlot = (typeof MAP_SLOTS)[number];
+export interface Material3D {
+  id: string;
+  name: string;
+  color: string;
+  metalness: number;
+  roughness: number;
+  emissive: string;
+  emissiveIntensity: number;
+  opacity: number;
+  /** How much light goes through, as in glass, and how much it bends. */
+  transmission: number;
+  ior: number;
+  clearcoat: number;
+  doubleSided: boolean;
+  normalScale: number;
+  displacementScale: number;
+  maps: Partial<Record<MapSlot, string>>;
+  /** How many times the textures repeat across the piece, and their turn in degrees. */
+  repeat: [number, number];
+  offset: [number, number];
+  turn: number;
+}
+export interface Texture3D { id: string; name: string; source: string }
+/** Stored geometry: little-endian numbers in base64, 32 bits each, as glTF keeps them. */
+export interface Mesh3D { id: string; positions: string; indices: string; normals?: string; uvs?: string; colors?: string }
+
+export interface View3D {
+  position: Vec3;
+  target: Vec3;
+  fov: number;
+  orthographic: boolean;
+  /** The camera of the scene it looks through, or null for a view of its own. */
+  camera: string | null;
+}
+export const ENVIRONMENTS = ["studio", "soft", "none"] as const;
+export interface World3D {
+  environment: (typeof ENVIRONMENTS)[number];
+  intensity: number;
+  /** Null leaves what is behind see-through, so the page shows. */
+  background: string | null;
+  exposure: number;
+}
+export interface Scene3D {
+  version: 1;
+  nodes: Node3D[];
+  materials: Material3D[];
+  textures: Texture3D[];
+  meshes: Mesh3D[];
+  view: View3D;
+  world: World3D;
+}
+
+export const MAX_NODES = 2000;
+export const MAX_MATERIALS = 500;
+export const MAX_TEXTURES = 200;
+export const MAX_MESHES = 1000;
+/** Corners one stored mesh may have. */
+export const MAX_VERTICES = 2_000_000;
+
+// ---- What new things look like ----------------------------------------------------------------
+export function newNode(id: string, name: string, extra: Partial<Node3D> = {}): Node3D {
+  return { id, name, parent: null, position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], pivot: [0, 0, 0], visible: true, locked: false, ...extra };
+}
+export function newMaterial(id: string, name: string, extra: Partial<Material3D> = {}): Material3D {
+  return {
+    id, name, color: "#b9c2d0", metalness: 0, roughness: 0.55, emissive: "#000000", emissiveIntensity: 1, opacity: 1, transmission: 0, ior: 1.5, clearcoat: 0,
+    doubleSided: false, normalScale: 1, displacementScale: 0, maps: {}, repeat: [1, 1], offset: [0, 0], turn: 0, ...extra,
+  };
+}
+export function newLight(type: Light3D["type"], extra: Partial<Light3D> = {}): Light3D {
+  return { type, color: "#ffffff", intensity: { sun: 2.5, point: 20, spot: 60, area: 8 }[type], distance: 0, angle: 35, softness: 0.4, width: 1, height: 1, shadow: type !== "area", ...extra };
+}
+export const newCamera = (extra: Partial<Camera3D> = {}): Camera3D => ({ type: "perspective", fov: 40, size: 4, near: 0.01, far: 1000, ...extra });
+
+/** The shapes the workspace offers, about a metre across and centred on their insertion point. */
+export type PrimitiveType = Exclude<ShapeType, "extrude" | "lathe" | "sweep" | "mesh">;
+export const PRIMITIVES: Readonly<Record<PrimitiveType, Shape3D>> = {
+  box: { type: "box", size: [1, 1, 1], segments: [1, 1, 1] },
+  sphere: { type: "sphere", radius: 0.5, segments: 48, rings: 24 },
+  quadSphere: { type: "quadSphere", radius: 0.5, segments: 16 },
+  cylinder: { type: "cylinder", top: 0.5, bottom: 0.5, height: 1, segments: 48, open: false },
+  torus: { type: "torus", radius: 0.4, tube: 0.15, segments: 64, sides: 24 },
+  capsule: { type: "capsule", radius: 0.3, length: 0.6, segments: 32 },
+  plane: { type: "plane", width: 1, height: 1, segments: 1 },
+};
+export function emptyScene(): Scene3D {
+  return {
+    version: 1, nodes: [], materials: [], textures: [], meshes: [],
+    view: { position: [2.6, 1.9, 3.4], target: [0, 0, 0], fov: 35, orthographic: false, camera: null },
+    world: { environment: "studio", intensity: 1, background: null, exposure: 1 },
+  };
+}
+
+// ---- The tree ---------------------------------------------------------------------------------
+export const nodeOf = (scene: Scene3D, id: string | null | undefined): Node3D | undefined => (id ? scene.nodes.find((node) => node.id === id) : undefined);
+export function worldMatrix(scene: Scene3D, id: string | null): Matrix4 {
+  const node = nodeOf(scene, id);
+  if (!node) return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  return node.parent ? multiply4(worldMatrix(scene, node.parent), localMatrix(node)) : localMatrix(node);
+}
+/** Some pieces with all that hangs from them. */
+export function withDescendants(scene: Scene3D, ids: Iterable<string>): Set<string> {
+  const taken = new Set(ids);
+  // Parents come before their pieces, so one pass finds them all.
+  for (const node of scene.nodes) if (node.parent && taken.has(node.parent)) taken.add(node.id);
+  return taken;
+}
+/** Parents before their pieces, keeping the order among siblings. */
+export function sortNodes(nodes: readonly Node3D[]): Node3D[] {
+  const children = new Map<string | null, Node3D[]>(), known = new Set(nodes.map((node) => node.id));
+  for (const node of nodes) {
+    const parent = node.parent && known.has(node.parent) ? node.parent : null;
+    const siblings = children.get(parent) ?? [];
+    siblings.push(parent === node.parent ? node : { ...node, parent });
+    children.set(parent, siblings);
+  }
+  const out: Node3D[] = [];
+  const visit = (id: string | null) => { for (const node of children.get(id) ?? []) { out.push(node); visit(node.id); } };
+  visit(null);
+  return out;
+}
+export const patchNode = (scene: Scene3D, id: string, patch: Partial<Node3D>): Scene3D => ({ ...scene, nodes: scene.nodes.map((node) => (node.id === id ? { ...node, ...patch } : node)) });
+/** Links pieces to another one, or to nothing, leaving each where it is. Null when a piece would hang from itself. */
+export function linkNodes(scene: Scene3D, ids: readonly string[], parent: string | null): Scene3D | null {
+  const moving = new Set(ids);
+  if (parent && withDescendants(scene, ids).has(parent)) return null;
+  const inverse = invert4(worldMatrix(scene, parent));
+  if (!inverse) return null;
+  return { ...scene, nodes: sortNodes(scene.nodes.map((node) => moving.has(node.id) && node.parent !== parent
+    ? { ...node, parent, ...decompose4(multiply4(inverse, worldMatrix(scene, node.id))) } : node)) };
+}
+/** Moves, turns or stretches pieces by a change measured in the world; those that hang from another one of them go with it. */
+export function transformNodes(scene: Scene3D, ids: readonly string[], delta: Matrix4): Scene3D {
+  const moving = new Set(ids.filter((id) => !nodeOf(scene, id)?.locked && !ids.some((other) => other !== id && withDescendants(scene, [other]).has(id))));
+  return { ...scene, nodes: scene.nodes.map((node) => {
+    const inverse = moving.has(node.id) ? invert4(worldMatrix(scene, node.parent)) : null;
+    return inverse ? { ...node, ...decompose4(multiply4(inverse, multiply4(delta, worldMatrix(scene, node.id)))) } : node;
+  }) };
+}
+/** Takes pieces away with everything that hangs from them, and what nothing uses any more. */
+export function removeNodes(scene: Scene3D, ids: Iterable<string>): Scene3D {
+  const gone = withDescendants(scene, ids);
+  return pruneScene({ ...scene, nodes: scene.nodes.filter((node) => !gone.has(node.id)), view: scene.view.camera && gone.has(scene.view.camera) ? { ...scene.view, camera: null } : scene.view });
+}
+/** Copies pieces with what hangs from them; the copies share materials and stored meshes. */
+export function copyNodes(scene: Scene3D, ids: readonly string[], makeId: () => string): { scene: Scene3D; ids: string[] } {
+  const taken = withDescendants(scene, ids), renamed = new Map([...taken].map((id) => [id, makeId()]));
+  const copies = scene.nodes.filter((node) => taken.has(node.id))
+    .map((node) => ({ ...structuredClone(node), id: renamed.get(node.id)!, parent: node.parent && renamed.has(node.parent) ? renamed.get(node.parent)! : node.parent }));
+  return { scene: { ...scene, nodes: sortNodes([...scene.nodes, ...copies]) }, ids: ids.map((id) => renamed.get(id)!) };
+}
+/** Moves the insertion point of a piece, in its own coordinates, leaving the piece and what hangs from it where they are. */
+export function moveInsertion(scene: Scene3D, id: string, pivot: Vec3): Scene3D {
+  const node = nodeOf(scene, id);
+  if (!node) return scene;
+  const shift = pivot.map((value, axis) => value - node.pivot[axis]), m = localMatrix(node);
+  const position = [0, 1, 2].map((row) => m[12 + row] + m[row] * shift[0] + m[4 + row] * shift[1] + m[8 + row] * shift[2]) as Vec3;
+  return { ...scene, nodes: scene.nodes.map((item) => item.id === id ? { ...item, pivot, position }
+    : item.parent === id ? { ...item, position: item.position.map((value, axis) => value - shift[axis]) as Vec3 } : item) };
+}
+/** Drops the meshes and the textures that nothing uses. Materials stay: they are the palette of the scene. */
+export function pruneScene(scene: Scene3D): Scene3D {
+  const meshes = new Set(scene.nodes.flatMap((node) => (node.shape?.type === "mesh" ? [node.shape.mesh] : [])));
+  const textures = new Set(scene.materials.flatMap((material) => Object.values(material.maps)));
+  return { ...scene, meshes: scene.meshes.filter((mesh) => meshes.has(mesh.id)), textures: scene.textures.filter((texture) => textures.has(texture.id)) };
+}
+/** A name nobody in the list has: Box, Box 2, Box 3. */
+export function freeName(taken: readonly { name: string }[], name: string): string {
+  const names = new Set(taken.map((item) => item.name)), base = name.replace(/ \d+$/, "");
+  if (!names.has(name)) return name;
+  let index = 2;
+  while (names.has(`${base} ${index}`)) index++;
+  return `${base} ${index}`;
+}
+
+// ---- Checking what is stored ------------------------------------------------------------------
+type Field = (value: unknown) => boolean;
+const number = (min: number, max: number): Field => (value) => typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
+const whole = (min: number, max: number): Field => (value) => Number.isInteger(value) && number(min, max)(value);
+const text = (max: number, min = 0): Field => (value) => typeof value === "string" && value.length >= min && value.length <= max;
+const flag: Field = (value) => typeof value === "boolean";
+const oneOf = (...values: readonly unknown[]): Field => (value) => values.includes(value);
+const color: Field = (value) => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
+const list = (item: Field, min: number, max: number): Field => (value) => Array.isArray(value) && value.length >= min && value.length <= max && value.every(item);
+const tuple = (item: Field, length: number): Field => list(item, length, length);
+const maybe = (field: Field): Field => (value) => value === undefined || field(value);
+const orNull = (field: Field): Field => (value) => value === null || field(value);
+const identity = text(100, 1), coordinate = number(-1e6, 1e6), size = number(1e-6, 1e6);
+/** Exactly these fields, each one valid. */
+const record = (fields: Record<string, Field>): Field => (value) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const given = value as Record<string, unknown>;
+  return Object.keys(given).every((key) => Object.hasOwn(fields, key) && given[key] !== undefined) && Object.entries(fields).every(([key, field]) => field(given[key]));
+};
+const groupsOf = (length: number, min: number, max: number): Field => (value) => list(coordinate, min * length, max * length)(value) && (value as number[]).length % length === 0;
+const SHAPES: Record<ShapeType, Field> = {
+  box: record({ type: oneOf("box"), size: tuple(size, 3), segments: tuple(whole(1, 200), 3) }),
+  sphere: record({ type: oneOf("sphere"), radius: size, segments: whole(3, 512), rings: whole(2, 256) }),
+  quadSphere: record({ type: oneOf("quadSphere"), radius: size, segments: whole(1, 200) }),
+  cylinder: record({ type: oneOf("cylinder"), top: number(0, 1e6), bottom: number(0, 1e6), height: size, segments: whole(3, 512), open: flag }),
+  torus: record({ type: oneOf("torus"), radius: size, tube: size, segments: whole(3, 512), sides: whole(3, 256) }),
+  capsule: record({ type: oneOf("capsule"), radius: size, length: number(0, 1e6), segments: whole(3, 256) }),
+  plane: record({ type: oneOf("plane"), width: size, height: size, segments: whole(1, 500) }),
+  extrude: record({ type: oneOf("extrude"), outlines: list(record({ points: groupsOf(2, 3, 20000), holes: list(groupsOf(2, 3, 20000), 0, 500) }), 1, 500), depth: size, bevel: number(0, 1e6), bevelSegments: whole(0, 32) }),
+  lathe: record({ type: oneOf("lathe"), profile: groupsOf(2, 2, 5000), segments: whole(3, 512), angle: number(1, 360) }),
+  sweep: record({ type: oneOf("sweep"), path: groupsOf(3, 2, 5000), radius: size, section: groupsOf(2, 0, 2000), segments: whole(1, 5000), sides: whole(3, 256), closed: flag }),
+  mesh: record({ type: oneOf("mesh"), mesh: identity }),
+};
+const shape: Field = (value) => {
+  const type = typeof value === "object" && value !== null ? (value as { type?: unknown }).type : undefined;
+  return typeof type === "string" && Object.hasOwn(SHAPES, type) && SHAPES[type as ShapeType](value);
+};
+const light = record({ type: oneOf("sun", "point", "spot", "area"), color, intensity: number(0, 100000), distance: number(0, 1e6), angle: number(1, 89), softness: number(0, 1), width: size, height: size, shadow: flag });
+const camera = record({ type: oneOf("perspective", "orthographic"), fov: number(1, 170), size, near: number(1e-4, 1e6), far: number(1e-3, 1e7) });
+/** A rotation is a quaternion of length one, give or take what a file of other programs rounds. */
+const unitLength = (q: readonly number[]) => Math.abs(Math.hypot(...q) - 1) <= 1e-3;
+const node = record({
+  id: identity, name: text(150), parent: orNull(identity), position: tuple(coordinate, 3), rotation: (value) => tuple(number(-1.0001, 1.0001), 4)(value) && unitLength(value as number[]), scale: tuple(coordinate, 3), pivot: tuple(coordinate, 3),
+  visible: flag, locked: flag, shape: maybe(shape), material: maybe(identity), smooth: maybe(flag), light: maybe(light), camera: maybe(camera),
+});
+const maps = record(Object.fromEntries(MAP_SLOTS.map((slot) => [slot, maybe(identity)])));
+const material = record({
+  id: identity, name: text(150), color, metalness: number(0, 1), roughness: number(0, 1), emissive: color, emissiveIntensity: number(0, 1000), opacity: number(0, 1), transmission: number(0, 1), ior: number(1, 2.5), clearcoat: number(0, 1),
+  doubleSided: flag, normalScale: number(0, 10), displacementScale: number(-1000, 1000), maps, repeat: tuple(number(0.001, 1000), 2), offset: tuple(number(-1000, 1000), 2), turn: number(-360, 360),
+});
+const texture = record({ id: identity, name: text(150), source: (value) => typeof value === "string" && /^data:image\/(png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(value) });
+const packed: Field = (value) => typeof value === "string" && packedLength(value) >= 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(value);
+const mesh = record({ id: identity, positions: packed, indices: packed, normals: maybe(packed), uvs: maybe(packed), colors: maybe(packed) });
+const view = record({ position: tuple(coordinate, 3), target: tuple(coordinate, 3), fov: number(1, 170), orthographic: flag, camera: orNull(identity) });
+const world = record({ environment: oneOf(...ENVIRONMENTS), intensity: number(0, 20), background: orNull(color), exposure: number(0.01, 20) });
+const sceneFields = record({
+  version: oneOf(1), nodes: list(node, 0, MAX_NODES), materials: list(material, 0, MAX_MATERIALS), textures: list(texture, 0, MAX_TEXTURES), meshes: list(mesh, 0, MAX_MESHES), view, world,
+});
+/** Whether stored geometry holds together: whole corners, the same count in every list, and faces that name corners it has. */
+export function validMesh(data: Mesh3D): boolean {
+  const corners = packedLength(data.positions) / 3, faces = packedLength(data.indices) / 3;
+  if (!Number.isInteger(corners) || !Number.isInteger(faces) || corners < 3 || faces < 1 || corners > MAX_VERTICES) return false;
+  for (const [values, width] of [[data.normals, 3], [data.uvs, 2], [data.colors, 3]] as const) if (values !== undefined && packedLength(values) !== corners * width) return false;
+  for (const index of unpackIndices(data.indices)) if (index >= corners) return false;
+  for (const values of [data.positions, data.normals, data.uvs, data.colors]) if (values !== undefined) for (const value of unpackFloats(values)) if (!Number.isFinite(value)) return false;
+  return true;
+}
+/** A strict check of a stored scene: known fields, parents before their pieces, and no name that leads nowhere. */
+export function validScene(value: unknown): value is Scene3D {
+  if (!sceneFields(value)) return false;
+  const scene = value as Scene3D, seen = new Set<string>();
+  const names = (items: readonly { id: string }[]) => new Set(items.map((item) => item.id));
+  if (![scene.nodes, scene.materials, scene.textures, scene.meshes].every((items) => names(items).size === items.length)) return false;
+  const materials = names(scene.materials), textures = names(scene.textures), meshes = names(scene.meshes);
+  for (const item of scene.nodes) {
+    if ((item.parent && !seen.has(item.parent)) || (item.material && !materials.has(item.material)) || (item.shape?.type === "mesh" && !meshes.has(item.shape.mesh))) return false;
+    if ([item.shape, item.light, item.camera].filter(Boolean).length > 1) return false;
+    seen.add(item.id);
+  }
+  if (scene.materials.some((item) => Object.values(item.maps).some((map) => !textures.has(map)))) return false;
+  if (scene.view.camera && !scene.nodes.some((item) => item.id === scene.view.camera && item.camera)) return false;
+  return scene.meshes.every(validMesh);
+}

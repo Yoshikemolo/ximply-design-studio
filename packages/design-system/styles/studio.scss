@@ -4368,3 +4368,179 @@ option.destructive-option {
   .autosave-notice img,
   .autosave-notice:not(.problem) > span { animation: none; }
 }
+
+/* The 3D Modeling workspace (FEAT-0014): the frame of the drawing workspace with a scene in the middle. */
+.in-3d .contextbar, .in-3d main.workspace { display: none !important; }
+.tool-mask {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  background: currentColor;
+  mask: var(--icon-file) no-repeat center / contain;
+  -webkit-mask: var(--icon-file) no-repeat center / contain;
+}
+.tool-mask.small { width: 15px; height: 15px; }
+.modeling, .modeling-loading { position: relative; flex: 1; min-height: 0; }
+.view-gizmo {
+  position: absolute;
+  z-index: 6;
+  display: block;
+  touch-action: none;
+  svg { display: block; cursor: grab; border-radius: 50%; outline-offset: 2px; }
+  svg:active { cursor: grabbing; }
+  .gizmo-ground { fill: color-mix(in srgb, var(--panel) 72%, transparent); stroke: var(--border); }
+  .gizmo-axis { cursor: pointer; }
+  text { fill: #fff; font-size: 9px; font-weight: 700; pointer-events: none; }
+}
+.modeling-loading { display: grid; place-items: center; color: var(--muted); }
+.modeling {
+  display: grid;
+  grid-template-columns: 100px minmax(0, 1fr) 290px;
+  > .toolrail { grid-column: 1; grid-row: 1; overflow-y: auto; }
+  > .modeling-stage { grid-column: 2; grid-row: 1; }
+  > .inspector { grid-column: 3; grid-row: 1; display: flex; flex-direction: column; overflow-y: auto; }
+  > .drawer-handle { display: none; }
+  .toolrail .has-menu { position: relative; }
+  .toolrail .has-menu::after { content: ""; position: absolute; right: 3px; bottom: 3px; border: 2.5px solid; border-color: transparent currentColor currentColor transparent; opacity: 0.6; }
+  fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+}
+.modeling-backdrop { display: none; }
+.modeling-stage { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.modeling-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  select { max-width: 180px; font-size: 11px; }
+  .aid-pair button { font-size: 11px; min-height: 28px; }
+  .tool-mask { width: 17px; height: 17px; }
+}
+.bar-toggle { padding: 5px 7px; border-radius: 5px; border: 1px solid transparent; }
+.bar-toggle.active { background: var(--selected); border-color: var(--accent); }
+.viewport-3d { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; }
+.viewport-3d-canvas { position: absolute; inset: 0; display: block; touch-action: none; outline: 0; }
+.page-frame-3d {
+  position: absolute;
+  inset: 0 auto;
+  left: 50%;
+  z-index: 1;
+  transform: translateX(-50%);
+  border: 1px dashed color-mix(in srgb, var(--muted) 70%, transparent);
+  border-width: 0 1px;
+  pointer-events: none;
+  span { position: absolute; top: 8px; left: 10px; color: var(--muted); font-size: 10px; }
+}
+.modeling-welcome {
+  position: absolute;
+  inset: auto 16px 12%;
+  z-index: 2;
+  text-align: center;
+  h2 { margin: 0 0 6px; font-size: 20px; font-weight: 600; }
+  p { margin: 0 0 14px; color: var(--muted); }
+  div { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; }
+  button { border: 1px solid var(--border); background: var(--panel); }
+  button.primary { background: var(--accent); }
+}
+.modeling-message {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 32px);
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 26px #0005;
+}
+.piece-list { max-height: 34vh; overflow-y: auto; padding: 4px 6px 8px; }
+.piece-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 0 4px 0 calc(var(--depth) * 14px + 2px);
+  border-left: 2px solid transparent;
+  border-radius: 4px;
+  &.selected { background: var(--selected); border-left-color: var(--accent); }
+  &.off > .tool-mask, &.off > .piece-name { opacity: 0.45; }
+}
+.group-toggle-space { width: 20px; flex-shrink: 0; }
+.piece-name { flex: 1; min-width: 0; justify-content: flex-start; padding: 6px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.modeling-properties {
+  padding: 12px 14px 24px;
+  .hint { margin: 8px 0; }
+  .property-grid { margin-bottom: 8px; }
+  .property-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .property-grid input[type="color"] { height: 28px; padding: 3px 4px; }
+  .selected-kind { gap: 8px; margin-bottom: 4px; }
+}
+.slider-row { display: grid; grid-template-columns: 1fr 34px; align-items: center; gap: 2px 8px; margin: 9px 0; font-size: 11px; color: var(--muted); input { grid-column: 1; width: 100%; } small { text-align: right; } }
+.panel-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0 12px; button { justify-content: center; width: 100%; border: 1px solid var(--border); font-size: 11px; } button.active { background: var(--selected); border-color: var(--accent); } }
+.panel-buttons.one { grid-template-columns: 1fr; }
+.swatch-row { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 10px; }
+.material-swatch {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: radial-gradient(circle at 32% 28%, color-mix(in srgb, var(--swatch) 45%, white), var(--swatch) 48%, color-mix(in srgb, var(--swatch) 62%, black));
+  &.metal { background: conic-gradient(from 200deg, color-mix(in srgb, var(--swatch) 45%, black), color-mix(in srgb, var(--swatch) 50%, white), var(--swatch), color-mix(in srgb, var(--swatch) 45%, black)); }
+  &.active { outline: 2px solid var(--accent); outline-offset: 2px; }
+}
+.map-list {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  li { display: flex; align-items: center; gap: 7px; min-height: 36px; border-bottom: 1px solid var(--border); }
+  img, .map-empty { width: 26px; height: 26px; border-radius: 4px; border: 1px solid var(--border); object-fit: cover; flex-shrink: 0; }
+  .map-name { flex: 1; min-width: 0; font-size: 11px; small { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+  button { padding: 5px; }
+}
+.menu-shade { position: fixed; inset: 0; z-index: 94; }
+.modeling-dialog { max-width: 460px; width: calc(100vw - 32px); }
+.format-list, .drawing-list { display: grid; gap: 6px; max-height: 46vh; overflow-y: auto; margin: 12px 0; }
+.format-list label, .drawing-list label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  cursor: pointer;
+  &.active { border-color: var(--accent); background: var(--selected); }
+  small { color: var(--muted); }
+  strong { display: block; font-weight: 600; }
+}
+.drawing-list label small { margin-left: auto; }
+.drawing-color { width: 18px; height: 18px; border-radius: 4px; border: 1px solid var(--border); }
+@media (max-width: 1000px) {
+  .modeling { grid-template-columns: 0 minmax(0, 1fr) 0; }
+  .modeling > .drawer-handle { display: block; }
+  .modeling > .toolrail, .modeling > .inspector {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 55;
+    visibility: hidden;
+    transition: transform 0.22s ease, visibility 0s linear 0.22s;
+  }
+  .modeling > .toolrail { left: 0; width: 100px; transform: translateX(-105%); box-shadow: 10px 0 30px #0006; }
+  .modeling > .inspector { right: 0; width: min(300px, 86vw); transform: translateX(105%); box-shadow: -10px 0 30px #0006; }
+  .modeling > .drawer-open { visibility: visible; transform: none; transition: transform 0.22s ease; }
+  .modeling-backdrop { display: block; position: absolute; inset: 0; z-index: 50; background: #0003; }
+}
+/* On a phone the way back from the 3D workspace stays in the header. */
+@media (width <= 720px) {
+  .in-3d .header-workspace { display: flex; font-size: 0; gap: 0; select { max-width: 112px; } }
+}

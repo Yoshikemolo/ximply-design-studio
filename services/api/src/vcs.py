@@ -42,7 +42,7 @@ MAX_LOG = 400
 # What one user may create where projects are private, which is where strangers may hold a licence.
 MAX_PROJECTS = 30
 GIT_TIMEOUT = 60
-RESOURCE = re.compile(r'^xds-resource:([0-9a-f]{64})\.(png|jpg|webp|gif)$')
+RESOURCE = re.compile(r'^xds-resource:([0-9a-f]{64})\.(png|jpg|webp|gif|bin)$')
 DATA_URL = re.compile(r'^data:image/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=\s]+)$')
 EXTENSIONS = {'png': 'png', 'jpeg': 'jpg', 'webp': 'webp', 'gif': 'gif'}
 MEDIA = {'png': 'png', 'jpg': 'jpeg', 'webp': 'webp', 'gif': 'gif'}
@@ -79,8 +79,22 @@ def canonical(document: Any) -> str:
     return json.dumps(document, sort_keys=True, indent=2, ensure_ascii=False) + '\n'
 
 
+def geometry_resource(value: Any, resources: dict[str, bytes]) -> Any:
+    """The numbers of a mesh as a binary file, so that a history keeps each version of a piece once."""
+    if not isinstance(value, str) or len(value) <= 200 or not re.fullmatch(r'[A-Za-z0-9+/]+={0,2}', value):
+        return value
+    data = base64.b64decode(value)
+    if base64.b64encode(data).decode() != value:
+        return value
+    name = hashlib.sha256(data).hexdigest() + '.bin'
+    resources[name] = data
+    return 'xds-resource:' + name
+
+
 def extract_resources(document: Any, resources: dict[str, bytes]) -> Any:
-    """The document with every inline picture replaced by a reference to a file named by its hash."""
+    """The document with every inline picture, and the geometry of 3D objects, replaced by a reference to a file named by its hash."""
+    if isinstance(document, dict) and isinstance(document.get('positions'), str) and isinstance(document.get('indices'), str):
+        return {key: geometry_resource(value, resources) for key, value in document.items()}
     if isinstance(document, dict):
         return {key: extract_resources(value, resources) for key, value in document.items()}
     if isinstance(document, list):
@@ -111,7 +125,8 @@ def restore_resources(document: Any, read: Callable[[str], bytes]) -> Any:
             data = read(name)
             if hashlib.sha256(data).hexdigest() != match.group(1):
                 raise VcsError(422, 'A picture of the project does not match its name')
-            return f'data:image/{MEDIA[match.group(2)]};base64,' + base64.b64encode(data).decode()
+            text = base64.b64encode(data).decode()
+            return text if match.group(2) == 'bin' else f'data:image/{MEDIA[match.group(2)]};base64,' + text
     return document
 
 

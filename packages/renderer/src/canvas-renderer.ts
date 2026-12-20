@@ -25,6 +25,8 @@ const browserCanvas: CanvasFactory = (width, height) => {
 export class CanvasRenderer {
   constructor(private readonly createCanvas: CanvasFactory = browserCanvas) {}
   private images = new Map<string, HTMLImageElement>();
+  /** The last picture shown of each 3D object, kept on the page until its next one is decoded. */
+  private shown = new Map<string, HTMLImageElement>();
   private measureContext?: CanvasRenderingContext2D;
   /** The patterns of the document being drawn, and their tiles drawn once each. */
   private patterns = new Map<string, PatternDefinition>();
@@ -36,17 +38,23 @@ export class CanvasRenderer {
     this.measureContext.font = textFont(size, typography);
     return this.measureContext.measureText(text).width;
   };
-  image(source: string, ready: () => void): HTMLImageElement | undefined {
+  image(source: string, ready: () => void, keep?: string): HTMLImageElement | undefined {
     if (!source) return undefined;
     const cached = this.images.get(source);
-    if (cached)
-      return cached.complete && cached.naturalWidth > 0 ? cached : undefined;
+    if (cached?.complete && cached.naturalWidth > 0) {
+      if (keep) this.shown.set(keep, cached);
+      return cached;
+    }
+    // A 3D object that is turning changes its picture many times a second: its last one stays
+    // until the next is ready, so the page never shows it blank in between.
+    const last = keep ? this.shown.get(keep) : undefined;
+    if (cached) return last;
     const image = new Image();
     image.onload = ready;
     image.onerror = () => this.images.delete(source);
     image.src = source;
     this.images.set(source, image);
-    return undefined;
+    return last;
   }
   prune(layers: Layer[]) {
     const active = new Set(
@@ -54,6 +62,9 @@ export class CanvasRenderer {
     );
     for (const key of this.images.keys())
       if (!active.has(key)) this.images.delete(key);
+    const objects = new Set(heldLayers(layers).filter((l) => l.scene3d).map((l) => l.id));
+    for (const key of this.shown.keys())
+      if (!objects.has(key)) this.shown.delete(key);
   }
   draw(
     canvas: HTMLCanvasElement,
@@ -590,7 +601,7 @@ export class CanvasRenderer {
       ctx.restore();
     }
     if (l.kind === "image") {
-      const image = painting ?? this.image(l.source, ready);
+      const image = painting ?? this.image(l.source, ready, l.scene3d ? l.id : undefined);
       ctx.filter = `brightness(${l.adjustments.brightness}%) contrast(${l.adjustments.contrast}%) saturate(${l.adjustments.saturation}%) blur(${l.adjustments.blur}px)`;
       if (image) ctx.drawImage(image, 0, 0, l.width, l.height);
     }

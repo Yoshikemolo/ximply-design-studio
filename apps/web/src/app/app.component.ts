@@ -52,9 +52,14 @@ import { NgTemplateOutlet } from "@angular/common";
 import type { SpatialPreview } from "./spatial";
 /** The commands a text field keeps for itself, because they edit the text it holds. */
 const FIELD_COMMANDS = ["undo", "redo", "copy", "cut", "paste", "pasteInFront", "pasteInBack", "selectAll", "remove", "finish", "cancel", "panHold"];
+/** What the 3D workspace shares with the page. */
+const SHARED_COMMANDS = ["undo", "redo", "save", "saveAs", "open", "new", "settings"];
 import { EditorService, ContextAction, ContextTarget } from "./editor.service";
 import { groupTitle, inGroup, stackRows, type LayerGroup, type StackItem, type StackPlace, type StackRow } from "../../../../packages/domain/src/groups";
 import { ContextMenuComponent, ContextMenuEntry } from "./context-menu.component";
+import { ModelingComponent } from "./modeling.component";
+import { ViewGizmoComponent } from "./view-gizmo.component";
+import { ModelingService, Settings3D } from "./modeling.service";
 import { SmartTableComponent } from "./smart-table.component";
 import { TOOLS, ToolId, TOOL_FAMILIES, ToolFamily } from "./tools";
 import { translate } from "./i18n";
@@ -134,7 +139,7 @@ const LEAF_TYPE_LABELS: Record<string, string> = { swing: "Hinged", sliding: "Sl
 @Component({
   selector: "xds-root",
   standalone: true,
-  imports: [FormsModule, NgTemplateOutlet, ContextMenuComponent, SmartTableComponent],
+  imports: [FormsModule, NgTemplateOutlet, ContextMenuComponent, SmartTableComponent, ModelingComponent, ViewGizmoComponent],
   templateUrl: "./app.component.html",
 })
 export class AppComponent implements AfterViewInit, OnDestroy {
@@ -150,6 +155,8 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   /** The visible part of the page drawn at the screen's resolution while the view is still. */
   @ViewChild("detail") detail?: ElementRef<HTMLCanvasElement>;
   @ViewChild("viewport") viewport?: ElementRef<HTMLDivElement>;
+  @ViewChild("modelingView") modelingView?: ModelingComponent;
+  readonly modelAccept = ".glb,.gltf,.stl,.obj,.ply,.fbx,.3mf,.dae,.usdz";
   @ViewChild("spatialHost") spatialHost?: ElementRef<HTMLDivElement>;
   @ViewChild("imageFile") imageFile?: ElementRef<HTMLInputElement>;
   @ViewChild("projectFile") projectFile?: ElementRef<HTMLInputElement>;
@@ -309,6 +316,12 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   };
   readonly actionGroups = [
     {
+      id: "spatial3d",
+      label: "3D tools",
+      icon: "cube",
+      commands: ["open3d", "extrude3d", "lathe3d", "sweep3d"],
+    },
+    {
       id: "objectBlend",
       label: "Blend objects",
       icon: "object-blend",
@@ -356,6 +369,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     { id: "anchors", label: "Selection and anchor display", icon: "addAnchor" },
     { id: "measurement", label: "Units and snapping", icon: "rulers" },
     { id: "appearance", label: "Appearance", icon: "theme" },
+    { id: "modeling3d", label: "3D modeling", icon: "cube" },
     { id: "files", label: "Files", icon: "save" },
     { id: "shortcuts", label: "Keyboard shortcuts", icon: "keyboard" },
     { id: "tokens", label: "External tokens", icon: "ai-tools" },
@@ -364,7 +378,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   visibleSettingsCategories() {
     return this.settingsCategories.filter((category) => category.id !== "tokens" || this.session.capability("ai-tools").allowed);
   }
-  readonly settingsCategory = signal<"cursor" | "selection" | "anchors" | "measurement" | "appearance" | "files" | "shortcuts" | "tokens">("cursor");
+  readonly settingsCategory = signal<"cursor" | "selection" | "anchors" | "measurement" | "appearance" | "modeling3d" | "files" | "shortcuts" | "tokens">("cursor");
   /** The commands of Object > Path, and those the path panel offers, in Illustrator's order. */
   readonly pathMenuCommands = ["joinPaths", "averageAnchors", "simplifyPath", "outlineStroke", "selectStray"] as const;
   /** Object > Lock and Object > Hide, with their companions, in the order Illustrator gives them. */
@@ -414,6 +428,46 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   readonly locale = signal(localStorage.getItem("xds-locale") ?? "en");
   readonly panels = signal(true);
   readonly workspace = signal("Drawing");
+  readonly modelingOpen = computed(() => this.workspace() === "3D Modeling");
+  /** The gizmo that turns a chosen 3D object on the page, beside the top right corner of its box. */
+  readonly viewGizmo = computed(() => {
+    const layer = this.editor.selected();
+    if (this.modelingOpen() || this.activeTool() !== "select" || this.editor.selectedIds().length !== 1 || !layer?.scene3d || !this.editor.isShown(layer) || this.editor.isEffectivelyLocked(layer)) return null;
+    const turn = (layer.rotation * Math.PI) / 180, zoom = this.editor.zoom(), half = { x: layer.width / 2, y: -layer.height / 2 };
+    const corner = { x: layer.x + layer.width / 2 + half.x * Math.cos(turn) - half.y * Math.sin(turn), y: layer.y + layer.height / 2 + half.x * Math.sin(turn) + half.y * Math.cos(turn) };
+    return { layer, x: corner.x * zoom + 10, y: corner.y * zoom - 4 };
+  });
+  chooseWorkspace(name: string) {
+    this.finishTextEditing();
+    this.editor.finishPath();
+    this.workspace.set(name);
+    this.editor.tool.set(name === "Retouching" ? "brush" : "select");
+  }
+  /** Takes a drawing, or the chosen 3D object, to the 3D workspace. */
+  openModeling(kind?: "extrude" | "lathe" | "sweep") {
+    if (kind) {
+      this.modeling.open(null);
+      if (!this.modeling.fromDrawing(kind, this.editor.selectedLayers().map((layer) => layer.id))) { this.editor.status.set(this.modeling.message()); return; }
+    } else if (this.editor.selected()?.scene3d) this.modeling.open(this.editor.selectedId());
+    this.chooseWorkspace("3D Modeling");
+  }
+  /** File > Import a 3D file: into the chosen 3D object, or a new one, shown in the 3D workspace. */
+  async modelInput(event: Event) {
+    const input = event.target as HTMLInputElement, file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    this.modeling.open(this.editor.selected()?.scene3d ? this.editor.selectedId() : null);
+    this.chooseWorkspace("3D Modeling");
+    await this.modeling.importFile(file);
+  }
+  /** File > Export in 3D: the formats are chosen in the 3D workspace, where the object is seen. */
+  exportModel() {
+    if (!this.modeling.objects().length) return;
+    if (!this.editor.selected()?.scene3d) this.modeling.open(this.modeling.objects().at(-1)!.id);
+    if (this.modelingOpen()) this.modelingView?.openDialog("export");
+    else { this.modeling.request.set("export"); this.openModeling(); }
+  }
+  readonly lengthUnits: readonly { id: Settings3D["unit"]; label: string }[] = [{ id: "m", label: "Metres" }, { id: "cm", label: "Centimetres" }, { id: "mm", label: "Millimetres" }];
   readonly about = signal(false);
   readonly spatial = signal(false);
   readonly spatialParallax = signal(false);
@@ -441,6 +495,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     readonly ai: AgentProvidersService,
     readonly vcs: ChangeControlService,
     readonly autosave: AutosaveService,
+    readonly modeling: ModelingService,
   ) {
     effect(() => {
       // The project list loads the first time the History tab is shown to a licensed user.
@@ -2101,7 +2156,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
           };
       // The whole page is drawn at one pixel per unit, which the browser magnifies while the
       // view pans, zooms or a gesture runs; once still, the part in view is drawn again sharp.
-      this.editor.renderer.draw(this.canvas.nativeElement, document, ids, () => this.schedule(), this.editor.painting, false, options);
+      this.editor.renderer.draw(this.canvas.nativeElement, document, ids, () => this.schedule(), this.editor.painting ?? this.editor.liveScene, false, options);
       this.drawDetail(document, ids, options);
     });
   }
@@ -2135,7 +2190,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     const bounds = view.getBoundingClientRect(), rect = canvas.getBoundingClientRect();
     const region = detailRegion(rect, { left: bounds.left + view.clientLeft, top: bounds.top + view.clientTop, width: view.clientWidth, height: view.clientHeight }, zoom, window.devicePixelRatio || 1);
     if (!region) { this.hideDetail(); return; }
-    this.editor.renderer.draw(detail, document, ids, () => this.schedule(), this.editor.painting, false, options, region.page);
+    this.editor.renderer.draw(detail, document, ids, () => this.schedule(), this.editor.painting ?? this.editor.liveScene, false, options, region.page);
     Object.assign(detail.style, { display: "block", left: `${canvas.offsetLeft + region.css.left}px`, top: `${canvas.offsetTop + region.css.top}px`, width: `${region.css.width}px`, height: `${region.css.height}px` });
     // The page canvas stays underneath to take the pointer, but is not seen through the sharp one.
     canvas.style.opacity = "0";
@@ -2377,6 +2432,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   canvasDoubleClick(event: MouseEvent) {
     if (event.button !== 0) return;
     const point = this.point(event);
+    if (this.activeTool() === "select" && this.editor.selected()?.scene3d) { event.preventDefault(); this.openModeling(); return; }
     if (this.activeTool() === "crop" && this.editor.cropContains(point)) { event.preventDefault(); void this.editor.applyCrop(); return; }
     if (this.editor.resetPivotAt(point)) event.preventDefault();
   }
@@ -2841,6 +2897,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   }
   commandEnabled(id: string) {
     if (id === "makeBlend") return this.editor.canCreateBlend() && this.blendStepLimit() > 0;
+    if (["extrude3d", "lathe3d", "sweep3d"].includes(id)) return this.editor.selectedLayers().some((layer) => !layer.scene3d);
     if (id === "expandBlend" || id === "releaseBlend") return !!this.editor.selectedBlend() && !this.blendIsLocked();
     // The clipboard actions say what they need: something selected, or something copied.
     if (["copy", "cut", "duplicate", "duplicateSeries", "outlineStroke"].includes(id)) return this.editor.selectedLayers().length > 0;
@@ -2957,6 +3014,8 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   runCommand(id: string) {
     this.flyout.set(null);
     if (!this.commandEnabled(id)) return;
+    if (id === "open3d") { this.openModeling(); return; }
+    if (id === "extrude3d" || id === "lathe3d" || id === "sweep3d") { this.openModeling(id.slice(0, -2) as "extrude" | "lathe" | "sweep"); return; }
     if (id === "displacement" || id === "rotation") { this.openTransformDialog(id); return; }
     if (id === "makeBlend") { this.editor.createBlend(this.blendStepCount(), this.currentBlendEasing()); return; }
     if (id === "expandBlend") { this.editor.expandBlend(); return; }
@@ -3198,7 +3257,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   activeSettingsCategory() {
     return this.settingsCategories.find(category => category.id === this.settingsCategory())!;
   }
-  selectSettingsCategory(id: "cursor" | "selection" | "anchors" | "measurement" | "appearance" | "files" | "shortcuts" | "tokens") {
+  selectSettingsCategory(id: "cursor" | "selection" | "anchors" | "measurement" | "appearance" | "modeling3d" | "files" | "shortcuts" | "tokens") {
     this.recording.set(null);
     this.settingsCategory.set(id);
     if (id === "tokens") { this.ai.edit(this.ai.active() ?? this.ai.editing()); void this.ai.load(); }
@@ -3608,6 +3667,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       this.spatial()
     )
       return;
+    if (this.modelingOpen?.() && this.modelingView?.key(event)) { event.preventDefault(); return; }
     // A field keeps the keys that write in it; a command of the editor still runs, as it
     // does in Illustrator, and the text being written is committed before it does.
     if (target?.closest('input,textarea,select,[contenteditable="true"]') || this.textEditing()) {
@@ -3627,7 +3687,8 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       }
     }
     const command = matchShortcut(this.preferences.bindings(), event);
-    if (!command) return;
+    // The tools of the page rest while the 3D workspace is open.
+    if (!command || (this.modelingOpen?.() && !SHARED_COMMANDS.includes(command))) return;
     event.preventDefault();
     if (command === "panHold") {
       // While the Pen is placing an anchor, Space moves the anchor instead of the view.

@@ -1,0 +1,345 @@
+import { Injectable, computed, signal } from "@angular/core";
+import type { Layer, StudioDocument } from "../../../../packages/domain/src/document";
+import { DrawingScale, TurnAxis, drawingOutlines, drawingPath, drawingProfile, drawingScale } from "../../../../packages/domain/src/drawing3d";
+import {
+  Camera3D, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Scene3D, Shape3D, Vec3, View3D, World3D, copyNodes, emptyScene, freeName, linkNodes, moveInsertion, newCamera, newLight,
+  newMaterial, newNode, nodeOf, patchNode, pruneScene, removeNodes, sortNodes, transformNodes, withDescendants,
+} from "../../../../packages/domain/src/scene3d";
+import { Matrix4, quatFromDegrees } from "../../../../packages/domain/src/space3d";
+import { DEFAULT_RASTER_OPTIONS } from "../../../../packages/domain/src/rasterize";
+import type { SceneCamera } from "../../../../packages/renderer-3d/src/stage";
+import type { ExportFormat } from "../../../../packages/renderer-3d/src/exchange";
+import type { Gizmo, Shading } from "../../../../packages/renderer-3d/src/viewport";
+import { EditorService } from "./editor.service";
+
+const SETTINGS_KEY = "xds-3d-settings";
+export interface Settings3D {
+  shading: Shading;
+  grid: boolean;
+  helpers: boolean;
+  frame: boolean;
+  snap: boolean;
+  snapMove: number;
+  snapTurn: number;
+  snapSize: number;
+  /** How many pixels the picture on the page has for each of its own. */
+  detail: 1 | 2 | 3;
+  unit: "m" | "cm" | "mm";
+}
+export const SETTINGS_3D: Settings3D = { shading: "material", grid: true, helpers: true, frame: true, snap: false, snapMove: 0.1, snapTurn: 15, snapSize: 0.1, detail: 2, unit: "m" };
+export function validSettings3D(value: unknown): Settings3D {
+  const given = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>, base = SETTINGS_3D;
+  const flag = (key: "grid" | "helpers" | "frame" | "snap") => (typeof given[key] === "boolean" ? (given[key] as boolean) : base[key]);
+  const step = (key: "snapMove" | "snapTurn" | "snapSize", most: number) => (typeof given[key] === "number" && (given[key] as number) > 0 && (given[key] as number) <= most ? (given[key] as number) : base[key]);
+  const one = <T>(key: keyof Settings3D, options: readonly T[]) => (options.includes(given[key] as T) ? (given[key] as T) : (base[key] as T));
+  return {
+    shading: one("shading", ["rendered", "material", "solid", "wire"] as const), grid: flag("grid"), helpers: flag("helpers"), frame: flag("frame"), snap: flag("snap"),
+    snapMove: step("snapMove", 1000), snapTurn: step("snapTurn", 180), snapSize: step("snapSize", 10), detail: one("detail", [1, 2, 3] as const), unit: one("unit", ["m", "cm", "mm"] as const),
+  };
+}
+/** Surfaces to start from, named as a person would ask for them. */
+export const MATERIAL_PRESETS: readonly { name: string; look: Partial<Material3D> }[] = [
+  { name: "Matte", look: { color: "#b9c2d0", roughness: 0.9 } }, { name: "Plastic", look: { color: "#2f6fed", roughness: 0.35, clearcoat: 0.5 } }, { name: "Rubber", look: { color: "#23262d", roughness: 0.95 } },
+  { name: "Polished metal", look: { color: "#d7dbe2", metalness: 1, roughness: 0.12 } }, { name: "Brushed metal", look: { color: "#a6acb8", metalness: 1, roughness: 0.45 } }, { name: "Gold", look: { color: "#f2b84b", metalness: 1, roughness: 0.2 } },
+  { name: "Copper", look: { color: "#d8805a", metalness: 1, roughness: 0.28 } }, { name: "Glass", look: { color: "#ffffff", roughness: 0.02, transmission: 1, ior: 1.5 } }, { name: "Glowing", look: { color: "#1a1a1a", emissive: "#4da3ff", emissiveIntensity: 3 } },
+  { name: "Clay", look: { color: "#c9855f", roughness: 0.85 } }, { name: "Ceramic", look: { color: "#f4f1ea", roughness: 0.25, clearcoat: 1 } }, { name: "Wood", look: { color: "#9a6a3f", roughness: 0.7 } },
+];
+export const PRIMITIVE_NAMES: Readonly<Record<PrimitiveType, string>> = { box: "Cube", sphere: "Sphere", quadSphere: "Quad sphere", cylinder: "Cylinder", torus: "Torus", capsule: "Capsule", plane: "Plane" };
+export const LIGHT_NAMES: Readonly<Record<Light3D["type"], string>> = { sun: "Sun", point: "Point light", spot: "Spotlight", area: "Area light" };
+const newId = () => crypto.randomUUID();
+const NOTHING = emptyScene();
+
+/**
+ * The 3D Modeling workspace (FEAT-0014): which 3D object of the page is open, what is chosen in
+ * it and every change to it. A change is one step of the history of the document, and the
+ * picture that the page shows is drawn again after it.
+ */
+@Injectable({ providedIn: "root" })
+export class ModelingService {
+  readonly layerId = signal<string | null>(null);
+  readonly gizmo = signal<Gizmo>("move");
+  readonly local = signal(false);
+  readonly message = signal("");
+  readonly busy = signal("");
+  readonly settings = signal<Settings3D>(ModelingService.load());
+  /** The workspace opens with this dialog, when a menu of the page asks for it. */
+  readonly request = signal<"export" | null>(null);
+  /** The graphics card that draws, once anything 3D has been drawn. */
+  readonly card = signal<{ name: string; software: boolean } | null>(null);
+  private readonly picked = signal<readonly string[]>([]);
+  /** The scene as a drag leaves it, until it ends. */
+  private readonly draft = signal<Scene3D | null>(null);
+  readonly layer = computed<Layer | null>(() => this.editor.document().layers.find((layer) => layer.id === this.layerId() && layer.scene3d) ?? null);
+  readonly scene = computed<Scene3D>(() => this.draft() ?? this.layer()?.scene3d ?? NOTHING);
+  readonly selection = computed(() => this.picked().filter((id) => this.scene().nodes.some((node) => node.id === id)));
+  readonly active = computed(() => nodeOf(this.scene(), this.selection().at(-1)));
+  readonly objects = computed(() => this.editor.document().layers.filter((layer) => layer.scene3d));
+  readonly material = computed(() => this.scene().materials.find((material) => material.id === this.active()?.material));
+  private camera?: SceneCamera;
+  private timer?: ReturnType<typeof setTimeout>;
+  private drawing: Promise<void> = Promise.resolve();
+
+  constructor(private readonly editor: EditorService) {}
+
+  private static load(): Settings3D {
+    try { return validSettings3D(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}")); } catch { return SETTINGS_3D; }
+  }
+  set(change: Partial<Settings3D>): void {
+    this.settings.set(validSettings3D({ ...this.settings(), ...change }));
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings())); } catch { /* They last until the page closes. */ }
+  }
+
+  /** Opens the chosen 3D object of the page, or the one that was open, or leaves an empty space to start in. */
+  enter(): void {
+    const chosen = this.editor.selected();
+    if (chosen?.scene3d) this.open(chosen.id);
+    else if (!this.layer()) this.open(this.objects().at(-1)?.id ?? null);
+  }
+  open(id: string | null): void {
+    if (id !== this.layerId()) { this.picked.set([]); this.draft.set(null); }
+    this.layerId.set(id);
+  }
+  /** The page must show the last change before anybody sees it again. */
+  async leave(): Promise<void> {
+    this.draft.set(null);
+    if (this.timer) { clearTimeout(this.timer); this.timer = undefined; await this.render(); }
+    await this.drawing;
+  }
+  pick(id: string | null, add = false): void {
+    if (!id) { if (!add) this.picked.set([]); return; }
+    const now = this.selection();
+    this.picked.set(!add ? [id] : now.includes(id) ? now.filter((item) => item !== id) : [...now, id]);
+  }
+  pickAll(): void { this.picked.set(this.scene().nodes.filter((node) => !node.locked && node.visible).map((node) => node.id)); }
+
+  // ---- Changes --------------------------------------------------------------------------------
+  /** One step of the history. The first one makes the object on the page. */
+  commit(next: Scene3D | null, pick?: readonly string[]): boolean {
+    this.draft.set(null);
+    if (!next) return false;
+    const layer = this.layer();
+    if (next === layer?.scene3d) return false;
+    if (layer && this.editor.isEffectivelyLocked(layer)) { this.message.set("Unlock the 3D object on the page to change it."); return false; }
+    const id = layer ? this.editor.changeScene(layer.id, next) : this.editor.addScene(next, this.name());
+    if (!id) { this.message.set(this.editor.status()); return false; }
+    this.message.set("");
+    this.layerId.set(id);
+    if (pick) this.picked.set(pick);
+    this.renderSoon();
+    return true;
+  }
+  private name(): string { return freeName(this.editor.document().layers, "3D object"); }
+  private change(update: (scene: Scene3D) => Scene3D | null, pick?: readonly string[]): boolean { return this.commit(update(this.layer()?.scene3d ?? emptyScene()), pick); }
+
+  add(name: string, extra: Partial<Node3D>, parent: string | null = null): string {
+    const id = newId(), scene = this.layer()?.scene3d ?? emptyScene();
+    const drawn = !!extra.shape && !extra.material, first = drawn && !scene.materials.length;
+    const material = first ? newMaterial(newId(), "Material") : scene.materials.find((item) => item.id === this.material()?.id) ?? scene.materials[0];
+    const node = newNode(id, freeName(scene.nodes, name), { parent, ...(drawn && material ? { material: material.id } : {}), ...extra });
+    this.commit({ ...scene, materials: first ? [...scene.materials, material] : scene.materials, nodes: sortNodes([...scene.nodes, node]) }, [id]);
+    return id;
+  }
+  addPrimitive(type: PrimitiveType): void {
+    const shape = PRIMITIVES[type];
+    // It stands on the ground instead of being half under it.
+    this.add(PRIMITIVE_NAMES[type], { shape: structuredClone(shape), position: [0, type === "plane" ? 0 : type === "torus" ? 0.55 : type === "capsule" ? 0.6 : 0.5, 0], ...(type === "plane" ? { rotation: quatFromDegrees([-90, 0, 0]) } : {}) });
+  }
+  addLight(type: Light3D["type"]): void {
+    this.add(LIGHT_NAMES[type], { light: newLight(type), position: [1.6, 2.6, 1.8], rotation: quatFromDegrees([-50, 38, 0]) });
+  }
+  /** A camera where the view is now, so that it frames the same. */
+  addCamera(place: Pick<Node3D, "position" | "rotation">): void { this.add("Camera", { camera: newCamera({ fov: this.scene().view.fov }), ...place }); }
+  group(): void {
+    const ids = this.selection(), id = newId();
+    if (!ids.length) return;
+    this.change((scene) => linkNodes({ ...scene, nodes: sortNodes([...scene.nodes, newNode(id, freeName(scene.nodes, "Group"))]) }, ids.filter((item) => !ids.includes(nodeOf(scene, item)!.parent ?? "")), id), [id]);
+  }
+  link(parent: string | null): void {
+    const ids = this.selection().filter((id) => id !== parent);
+    const next = ids.length ? linkNodes(this.scene(), ids, parent) : null;
+    if (!next) { if (ids.length) this.message.set("A piece cannot be linked to one that hangs from it."); return; }
+    this.commit(next);
+  }
+  linkTo(ids: readonly string[], parent: string | null): void { this.picked.set(ids); this.link(parent); }
+  remove(): void { const ids = this.selection(); if (ids.length) this.change((scene) => removeNodes(scene, ids), []); }
+  duplicate(): void {
+    const ids = this.selection();
+    if (!ids.length) return;
+    const scene = this.scene(), own = ids.filter((id) => !ids.some((other) => other !== id && withDescendants(scene, [other]).has(id)));
+    const { scene: copied, ids: copies } = copyNodes(scene, own, newId);
+    let named = copied;
+    for (const id of copies) named = patchNode(named, id, { name: freeName(named.nodes.filter((node) => node.id !== id), nodeOf(named, id)!.name) });
+    this.commit(named, copies);
+  }
+  patch(id: string, patch: Partial<Node3D>): void { this.change((scene) => patchNode(scene, id, patch)); }
+  patchShape(id: string, patch: object): void {
+    const node = nodeOf(this.scene(), id);
+    if (node?.shape) this.patch(id, { shape: { ...node.shape, ...patch } as Shape3D });
+  }
+  patchLight(id: string, patch: Partial<Light3D>): void { const node = nodeOf(this.scene(), id); if (node?.light) this.patch(id, { light: { ...node.light, ...patch } }); }
+  patchCamera(id: string, patch: Partial<Camera3D>): void { const node = nodeOf(this.scene(), id); if (node?.camera) this.patch(id, { camera: { ...node.camera, ...patch } }); }
+  insertion(id: string, pivot: Vec3): void { this.change((scene) => moveInsertion(scene, id, pivot)); }
+  patchWorld(patch: Partial<World3D>): void { this.change((scene) => ({ ...scene, world: { ...scene.world, ...patch } })); }
+  toggle(key: "visible" | "locked"): void {
+    const ids = new Set(this.selection()), on = this.scene().nodes.some((node) => ids.has(node.id) && node[key]);
+    if (ids.size) this.change((scene) => ({ ...scene, nodes: scene.nodes.map((node) => (ids.has(node.id) ? { ...node, [key]: !on } : node)) }));
+  }
+  showAll(): void { this.change((scene) => (scene.nodes.some((node) => !node.visible) ? { ...scene, nodes: scene.nodes.map((node) => (node.visible ? node : { ...node, visible: true })) } : scene)); }
+  /** A drag of the handles: what is chosen as it goes, and one step when it ends. */
+  drag(delta: Matrix4, done: boolean): void {
+    const stored = this.layer()?.scene3d, ids = this.selection();
+    if (!stored || !ids.length) return;
+    const still = delta.every((value, index) => Math.abs(value - (index % 5 ? 0 : 1)) < 1e-9);
+    const next = still ? stored : transformNodes(stored, ids, delta);
+    if (done) this.commit(next); else this.draft.set(next);
+  }
+  /** Where the view stands is kept with the object, but it is not a step to undo. */
+  view(view: Partial<View3D>): void {
+    const layer = this.layer();
+    if (!layer || this.draft()) return;
+    this.editor.refreshScene(layer.id, { ...layer.scene3d!, view: { ...layer.scene3d!.view, ...view } });
+    this.renderSoon();
+  }
+
+  /**
+   * The gizmo of the page turns the point of view of a 3D object (SC-0172): the picture follows
+   * the drag roughly, and its end is one step of the history, drawn again in full.
+   */
+  private turning?: { id: string; before: StudioDocument };
+  private quick = false;
+  private again = false;
+  turnView(id: string, view: View3D, done: boolean): void {
+    const layer = this.editor.document().layers.find((item) => item.id === id);
+    if (!layer?.scene3d || this.editor.isEffectivelyLocked(layer)) return;
+    if (this.turning?.id !== id) this.turning = { id, before: this.editor.document() };
+    const scene = { ...layer.scene3d, view };
+    if (!done) {
+      if (this.camera) {
+        const scale = Math.min(1, 1600 / Math.max(layer.width, layer.height));
+        this.editor.liveScene = { id, canvas: this.camera.live(scene, layer.width * scale, layer.height * scale) };
+      } else this.renderQuick(id);
+      // The page draws again on its next frame, with the canvas just drawn.
+      this.editor.refreshScene(id, scene);
+      return;
+    }
+    const before = this.turning.before;
+    this.turning = undefined;
+    this.again = false;
+    const settled = this.editor.settleScene(id, scene, before);
+    // The live canvas stays until the finished picture is on the page, so nothing blinks.
+    void (settled ? this.render(id) : Promise.resolve()).finally(() => { if (!this.turning) this.editor.liveScene = undefined; });
+  }
+  private renderQuick(id: string): void {
+    if (this.quick) { this.again = true; return; }
+    this.quick = true;
+    // Each picture is drawn just before a frame of the screen, never more often than it shows them.
+    void new Promise((frame) => requestAnimationFrame(frame)).then(() => this.render(id, 1, true)).finally(() => {
+      this.quick = false;
+      if (this.again && this.turning) { this.again = false; this.renderQuick(id); }
+    });
+  }
+
+  // ---- Materials and textures -----------------------------------------------------------------
+  addMaterial(preset = MATERIAL_PRESETS[0]): void {
+    const ids = new Set(this.selection()), id = newId();
+    this.change((scene) => ({ ...scene, materials: [...scene.materials, newMaterial(id, freeName(scene.materials, preset.name), preset.look)], nodes: scene.nodes.map((node) => (ids.has(node.id) && node.shape ? { ...node, material: id } : node)) }));
+  }
+  useMaterial(id: string): void {
+    const ids = new Set(this.selection());
+    if (ids.size) this.change((scene) => ({ ...scene, nodes: scene.nodes.map((node) => (ids.has(node.id) && node.shape ? { ...node, material: id } : node)) }));
+  }
+  patchMaterial(id: string, patch: Partial<Material3D>): void { this.change((scene) => pruneScene({ ...scene, materials: scene.materials.map((material) => (material.id === id ? { ...material, ...patch } : material)) })); }
+  removeMaterial(id: string): void {
+    this.change((scene) => pruneScene({ ...scene, materials: scene.materials.filter((material) => material.id !== id), nodes: scene.nodes.map((node) => { if (node.material !== id) return node; const { material: _gone, ...rest } = node; return rest; }) }));
+  }
+  setMap(material: string, slot: MapSlot, source: string | null, name = "Texture"): void {
+    this.change((scene) => {
+      const id = newId();
+      const maps = (item: Material3D) => { const { [slot]: _old, ...rest } = item.maps; return source ? { ...rest, [slot]: id } : rest; };
+      return pruneScene({ ...scene, textures: source ? [...scene.textures, { id, name: name.slice(0, 150), source }] : scene.textures,
+        // White under a picture leaves its colours as they are.
+        materials: scene.materials.map((item) => (item.id === material ? { ...item, maps: maps(item), ...(source && slot === "color" && !item.maps.color ? { color: "#ffffff" } : {}), ...(source && slot === "displacement" && !item.displacementScale ? { displacementScale: 0.05 } : {}) } : item)) });
+    });
+  }
+  async setMapFromFile(material: string, slot: MapSlot, file: File): Promise<void> {
+    try { this.setMap(material, slot, await pictureFile(file), file.name); } catch (error) { this.message.set(error instanceof Error ? error.message : "The picture cannot be read."); }
+  }
+  /** Artwork of the page as a texture. */
+  async setMapFromPage(material: string, slot: MapSlot, layers: readonly string[]): Promise<void> {
+    const image = layers.length ? await this.editor.rasterizePng(DEFAULT_RASTER_OPTIONS, [...layers]) : null;
+    if (image) this.setMap(material, slot, image.source, this.editor.document().layers.find((layer) => layer.id === layers[0])?.name);
+    else this.message.set(this.editor.status());
+  }
+
+  // ---- From the drawings of the page -----------------------------------------------------------
+  /** What may be used from the page: anything visible that is not a 3D object itself. */
+  readonly drawings = computed(() => this.editor.document().layers.filter((layer) => !layer.scene3d && !layer.guide && !layer.dimension && this.editor.isShown(layer)).reverse());
+  fromDrawing(kind: "extrude" | "lathe" | "sweep", ids: readonly string[], axis: TurnAxis = "left"): boolean {
+    const layers = this.editor.document().layers.filter((layer) => ids.includes(layer.id)), place = drawingScale(layers);
+    const shape = place && this.drawn(kind, layers, place, axis);
+    if (!shape) { this.message.set(kind === "extrude" ? "Choose closed shapes; turn text into outlines first." : "Choose a path or a shape; turn text into outlines first."); return false; }
+    const paint = layers.find((layer) => /^#[0-9a-f]{6}/i.test(layer.fill))?.fill.slice(0, 7), scene = this.layer()?.scene3d ?? emptyScene();
+    const material = newMaterial(newId(), freeName(scene.materials, layers[0].name.slice(0, 140)), { ...(paint ? { color: paint } : {}), doubleSided: kind === "lathe" });
+    const id = newId();
+    return this.commit({ ...scene, materials: [...scene.materials, material], nodes: [...scene.nodes, newNode(id, freeName(scene.nodes, layers[0].name.slice(0, 140)), { shape, material: material.id, position: [0, 0.5, 0] })] }, [id]);
+  }
+  private drawn(kind: "extrude" | "lathe" | "sweep", layers: readonly Layer[], place: DrawingScale, axis: TurnAxis): Shape3D | null {
+    if (kind === "extrude") { const outlines = drawingOutlines(layers, place); return outlines.length ? { type: "extrude", outlines, depth: 0.2, bevel: 0.01, bevelSegments: 3 } : null; }
+    if (kind === "lathe") { const profile = drawingProfile(layers, place, axis); return profile ? { type: "lathe", profile, segments: 64, angle: 360 } : null; }
+    const path = drawingPath(layers, place);
+    return path ? { type: "sweep", path: path.path, radius: 0.04, section: [], segments: Math.min(1000, path.path.length), sides: 16, closed: path.closed } : null;
+  }
+
+  // ---- Files -----------------------------------------------------------------------------------
+  async importFile(file: File): Promise<void> {
+    this.busy.set("Reading the 3D file…");
+    try {
+      const { importModel } = await import("../../../../packages/renderer-3d/src/exchange");
+      const scene = this.layer()?.scene3d ?? emptyScene(), read = await importModel(file.name, await file.arrayBuffer(), newId, scene.nodes);
+      this.commit({ ...scene, nodes: [...scene.nodes, ...read.nodes], materials: [...scene.materials, ...read.materials], textures: [...scene.textures, ...read.textures], meshes: [...scene.meshes, ...read.meshes] },
+        read.nodes.filter((node) => !node.parent).map((node) => node.id));
+    } catch (error) { this.message.set(error instanceof Error ? error.message : "The 3D file cannot be read."); } finally { this.busy.set(""); }
+  }
+  async exportFile(format: ExportFormat, onlyChosen: boolean): Promise<void> {
+    this.busy.set("Writing the 3D file…");
+    try {
+      const { EXPORTS, exportScene } = await import("../../../../packages/renderer-3d/src/exchange"), name = this.layer()?.name ?? "model";
+      const blob = await exportScene(this.scene(), format, { name, ...(onlyChosen && this.selection().length ? { ids: [...withDescendants(this.scene(), this.selection())] } : {}) });
+      this.editor.download(blob, `${name}.${EXPORTS.find((item) => item.id === format)!.extension}`);
+    } catch (error) { this.message.set(error instanceof Error ? error.message : "The 3D file cannot be written."); } finally { this.busy.set(""); }
+  }
+
+  // ---- The picture on the page -----------------------------------------------------------------
+  private renderSoon(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => { this.timer = undefined; void this.render(); }, 350);
+  }
+  /** Draws the object again for the page, one picture at a time. */
+  render(id = this.layerId(), detail: number = this.settings().detail, quick = false): Promise<void> {
+    return (this.drawing = this.drawing.then(async () => {
+      const layer = this.editor.document().layers.find((item) => item.id === id && item.scene3d);
+      if (!layer?.scene3d) return;
+      try {
+        if (!this.camera) {
+          this.camera = new (await import("../../../../packages/renderer-3d/src/stage")).SceneCamera();
+          try { this.card.set(this.camera.card()); } catch { /* Some browsers do not say. */ }
+        }
+        const { scene3d: scene, width, height } = layer, scale = Math.min(detail, 2048 / Math.max(width, height));
+        const source = await this.camera.picture(scene, width * scale, height * scale, quick);
+        this.editor.refreshScene(layer.id, scene, source);
+      } catch { this.message.set("This browser cannot draw 3D: WebGL is off or not available."); }
+    }));
+  }
+}
+
+/** A picture file as a texture no larger than 2048 pixels. */
+async function pictureFile(file: File): Promise<string> {
+  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 20_000_000) throw new Error("Choose a PNG, JPEG or WebP image under 20 MB.");
+  const bitmap = await createImageBitmap(file), scale = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height)), canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const small = canvas.toDataURL("image/webp", 0.92);
+  return small.startsWith("data:image/webp") ? small : canvas.toDataURL("image/png");
+}
