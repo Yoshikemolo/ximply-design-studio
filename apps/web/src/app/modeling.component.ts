@@ -143,7 +143,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     this.views = [];
     try {
       this.views = (this.paneHosts?.toArray() ?? []).map((host, index) => new Viewport(host.nativeElement, {
-        pick: (id, add) => { this.activePane.set(index); this.sceneChosen.set(false); this.modeling.pick(id, add); }, drag: (delta, done) => this.modeling.drag(delta, done),
+        pick: (id, add) => { this.activePane.set(index); this.sceneChosen.set(false); this.modeling.pick(id, add); }, drag: (delta, done, copy) => this.modeling.drag(delta, done, copy),
         edge: (point) => { this.activePane.set(index); this.chooseEdge(point); },
         view: (view) => { const layout = this.modeling.layout(); if (!(index === layout.main ? this.modeling.scene().view : layout.panes[index]?.view)?.camera) this.modeling.paneView(index, view); },
       }));

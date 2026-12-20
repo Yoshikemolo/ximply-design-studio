@@ -194,10 +194,19 @@ export class ModelingService {
   }
   showAll(): void { this.change((scene) => (scene.nodes.some((node) => !node.visible) ? { ...scene, nodes: scene.nodes.map((node) => (node.visible ? node : { ...node, visible: true })) } : scene)); }
   /** A drag of the handles: what is chosen as it goes, and one step when it ends. */
-  drag(delta: Matrix4, done: boolean): void {
+  drag(delta: Matrix4, done: boolean, copy = false): void {
     const stored = this.layer()?.scene3d, ids = this.selection();
     if (!stored || !ids.length) return;
     const still = delta.every((value, index) => Math.abs(value - (index % 5 ? 0 : 1)) < 1e-9);
+    if (copy && !still) {
+      // Alt, as on the page: copies go where the drag ends and the originals stay.
+      const own = ids.filter((id) => !ids.some((other) => other !== id && withDescendants(stored, [other]).has(id)));
+      const { scene: copied, ids: copies } = copyNodes(stored, own, newId);
+      let named = transformNodes(copied, copies, delta);
+      for (const id of copies) named = patchNode(named, id, { name: freeName(named.nodes.filter((node) => node.id !== id), nodeOf(named, id)!.name) });
+      if (done) this.commit(named, copies); else this.draft.set(named);
+      return;
+    }
     const next = still ? stored : transformNodes(stored, ids, delta);
     if (done) this.commit(next); else this.draft.set(next);
   }

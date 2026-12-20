@@ -12,6 +12,7 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { Node3D, Scene3D, Vec3, View3D, nodeOf, withDescendants, worldMatrix } from '../../domain/src/scene3d';
 import { unpackFloats } from '../../domain/src/space3d';
+import { SHIFT_TURN, constrainMove, constrainScale } from '../../domain/src/constrain3d';
 import type { Matrix4 } from '../../domain/src/space3d';
 import { Stage, cameraOf, makeRenderer, shaped } from './stage';
 
@@ -37,8 +38,8 @@ export interface ViewportOptions {
 export interface ViewportEvents {
   /** A press on a piece, or on nothing. */
   pick(id: string | null, add: boolean): void;
-  /** A drag of the handles: how far what is chosen has gone since it began. */
-  drag(delta: Matrix4, done: boolean): void;
+  /** A drag of the handles: how far what is chosen has gone since it began, and whether it leaves a copy (Alt). */
+  drag(delta: Matrix4, done: boolean, copy?: boolean): void;
   view(view: Pick<View3D, 'position' | 'target'>): void;
   /** While edges are being chosen: a press on an edge of the piece, at a point in the coordinates of its shape. */
   edge?(point: Vec3): void;
@@ -95,9 +96,28 @@ export class Viewport {
     this.orbit.addEventListener('end', () => this.events.view(this.where()));
     this.handles = new TransformControls(this.camera, canvas);
     this.handles.addEventListener('change', () => this.draw());
-    this.handles.addEventListener('mouseDown', () => { this.dragging = true; this.orbit.enabled = false; this.hold.updateMatrixWorld(); this.start.copy(this.hold.matrixWorld).invert(); });
-    this.handles.addEventListener('objectChange', () => { if (this.dragging) this.events.drag(this.moved(), false); });
-    this.handles.addEventListener('mouseUp', () => { this.dragging = false; this.orbit.enabled = true; this.events.drag(this.moved(), true); });
+    this.handles.addEventListener('mouseDown', () => {
+      this.dragging = true;
+      this.orbit.enabled = false;
+      this.hold.updateMatrixWorld();
+      this.start.copy(this.hold.matrixWorld).invert();
+      this.startPosition.copy(this.hold.position);
+    });
+    this.handles.addEventListener('objectChange', () => { if (this.dragging) { this.constrain(); this.events.drag(this.moved(), false, this.keys.alt); } });
+    this.handles.addEventListener('mouseUp', () => { this.dragging = false; this.orbit.enabled = true; this.events.drag(this.moved(), true, this.keys.alt); });
+    // The keys of the page while dragging: Shift constrains and Alt leaves a copy behind.
+    const watch = (event: KeyboardEvent | PointerEvent) => {
+      const keys = { shift: event.shiftKey, alt: event.altKey };
+      if (keys.shift === this.keys.shift && keys.alt === this.keys.alt) return;
+      this.keys = keys;
+      this.handles.setRotationSnap(keys.shift ? (SHIFT_TURN * Math.PI) / 180 : this.options?.snap.turn ? (this.options.snap.turn * Math.PI) / 180 : null);
+      if (this.dragging) { this.constrain(); this.events.drag(this.moved(), false, keys.alt); this.draw(); }
+    };
+    canvas.addEventListener('pointermove', watch);
+    canvas.addEventListener('pointerdown', watch);
+    host.ownerDocument.addEventListener('keydown', watch);
+    host.ownerDocument.addEventListener('keyup', watch);
+    this.unwatch = () => { host.ownerDocument.removeEventListener('keydown', watch); host.ownerDocument.removeEventListener('keyup', watch); };
     this.stage.scene.add(this.hold, this.aids, this.marks, this.handles.getHelper());
     canvas.addEventListener('pointerdown', this.down);
     canvas.addEventListener('pointerup', this.up);
@@ -150,6 +170,24 @@ export class Viewport {
       item.add(lines);
       item.userData['edges'] = lines;
     });
+  }
+  private keys = { shift: false, alt: false };
+  private readonly startPosition = new THREE.Vector3();
+  private unwatch = () => {};
+  /**
+   * Shift as on the page: a move on a plane keeps to an axis or the diagonal, a scale on a plane
+   * or the centre changes its axes alike. Measured along the handles, which may be turned.
+   */
+  private constrain(): void {
+    const axis = this.handles.axis;
+    if (!this.keys.shift || !axis) return;
+    const turn = this.hold.quaternion;
+    if (this.handles.mode === 'translate') {
+      const along = this.hold.position.clone().sub(this.startPosition).applyQuaternion(turn.clone().invert());
+      const kept = new THREE.Vector3(...constrainMove(along.toArray() as Vec3, axis)).applyQuaternion(turn);
+      this.hold.position.copy(this.startPosition).add(kept);
+    } else if (this.handles.mode === 'scale') this.hold.scale.fromArray(constrainScale(this.hold.scale.toArray() as Vec3, axis));
+    this.hold.updateMatrixWorld();
   }
   private moved(): Matrix4 {
     this.hold.updateMatrixWorld();
@@ -497,6 +535,7 @@ export class Viewport {
   dispose(): void {
     cancelAnimationFrame(this.frame);
     this.watch.disconnect();
+    this.unwatch();
     this.outlinePass?.dispose();
     this.composer.dispose();
     this.orbit.dispose();
