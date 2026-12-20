@@ -1,11 +1,30 @@
 {
-  "currentVersion": "0.22.1",
+  "currentVersion": "0.22.2",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.22.2",
+      "date": "2026-12-20",
+      "summary": "On a phone the header keeps only what is used all the time; the licence, workspace, language and theme are in the menu",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Improvement",
+          "description": "On a phone the header keeps the menu, the brand, the document, the account, full screen and the agent. The licence, with what it includes, the workspace, the language, the theme and a new account are in a Preferences part of the menu, and a signed-in account shows as a round avatar with two initials."
+        },
+        {
+          "type": "Engineering",
+          "description": "The content of the licence badge is one template, shown by the badge and by the menu of a phone."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.22.2.md",
+      "source": "doc/changelog/0.22.2.md"
+    },
     {
       "version": "0.22.1",
       "date": "2026-12-20",

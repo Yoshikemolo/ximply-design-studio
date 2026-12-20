@@ -16,7 +16,7 @@ capability_status: "local-preview"
 
 # Unreleased — Pending changes
 
-Changes after 0.22.1 are recorded here until the next release.
+Changes after 0.22.2 are recorded here until the next release.
 
 ## Breaking changes
 
@@ -28,7 +28,7 @@ None.
 
 ## Improvements
 
-- On a phone the header keeps the menu, the brand, the document, the account, full screen and the agent. The licence, with what it includes, the workspace, the language, the theme and a new account are in a Preferences part of the menu, and a signed-in account shows as a round avatar with two initials.
+None.
 
 ## Fixes
 
