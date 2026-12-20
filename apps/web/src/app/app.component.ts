@@ -60,6 +60,7 @@ import { ContextMenuComponent, ContextMenuEntry } from "./context-menu.component
 import { ModelingComponent } from "./modeling.component";
 import { ViewGizmoComponent } from "./view-gizmo.component";
 import { ModelingService, Settings3D } from "./modeling.service";
+import { Generate3dService } from "./generate3d.service";
 import { SmartTableComponent } from "./smart-table.component";
 import { TOOLS, ToolId, TOOL_FAMILIES, ToolFamily } from "./tools";
 import { translate } from "./i18n";
@@ -119,6 +120,7 @@ const PAGE_CATEGORIES: { id: PageCategory; label: string }[] = [
 ];
 /** Command icons follow the shapes used by drawing programs for pathfinder, align and transform actions. */
 const COMMAND_ICONS: Record<string, string> = {
+  generate3d: "ai-tools", open3d: "cube", extrude3d: "extrude",
   union: "union", subtract: "subtract", intersect: "intersect", exclude: "exclude",
   alignLeft: "alignLeft", alignCenterX: "alignCenterX", alignRight: "alignRight",
   alignTop: "alignTop", alignCenterY: "alignCenterY", alignBottom: "alignBottom",
@@ -319,7 +321,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       id: "spatial3d",
       label: "3D tools",
       icon: "cube",
-      commands: ["open3d", "extrude3d", "lathe3d", "sweep3d"],
+      commands: ["open3d", "extrude3d", "lathe3d", "sweep3d", "generate3d"],
     },
     {
       id: "objectBlend",
@@ -508,6 +510,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     readonly vcs: ChangeControlService,
     readonly autosave: AutosaveService,
     readonly modeling: ModelingService,
+    readonly generate3d: Generate3dService,
   ) {
     effect(() => {
       // The project list loads the first time the History tab is shown to a licensed user.
@@ -528,7 +531,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     effect(() => {
       // The providers are read with the panel, and forgotten when the user or the licence goes.
       const allowed = session.capability("ai-tools").allowed, shown = this.inspectorTab() === "ai";
-      untracked(() => { if (!allowed) ai.reset(); else if (shown) void ai.load(); });
+      untracked(() => { if (!allowed) ai.reset(); else { if (shown) void ai.load(); void this.generate3d.prepare(); } });
     });
     effect(() => {
       const config: SnapConfig = {
@@ -2858,7 +2861,8 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     );
   }
   flyoutActions() {
-    return this.flyoutActionsFor(this.flyout() ?? "");
+    // Generating needs a provider with a token: without one the command is not offered at all.
+    return this.flyoutActionsFor(this.flyout() ?? "").filter((id) => id !== "generate3d" || this.generate3d.available());
   }
   /** A family shows its arrow when it has more than one tool or a command of its own. */
   familyHasOptions(family: { id: string; tools: readonly string[] }) {
@@ -2913,6 +2917,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   }
   commandEnabled(id: string) {
     if (id === "makeBlend") return this.editor.canCreateBlend() && this.blendStepLimit() > 0;
+    if (id === "generate3d") return this.generate3d.enabled();
     if (["extrude3d", "lathe3d", "sweep3d"].includes(id)) return this.editor.selectedLayers().some((layer) => !layer.scene3d);
     if (id === "expandBlend" || id === "releaseBlend") return !!this.editor.selectedBlend() && !this.blendIsLocked();
     // The clipboard actions say what they need: something selected, or something copied.
@@ -3031,6 +3036,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     this.flyout.set(null);
     if (!this.commandEnabled(id)) return;
     if (id === "open3d") { this.openModeling(); return; }
+    if (id === "generate3d") { this.editor.status.set(this.t("Building the 3D object…")); void this.generate3d.generate().then((id) => { const note = this.generate3d.message(); if (note) this.editor.status.set(this.t(note.text)); if (id) this.editor.selectLayer(id); }); return; }
     if (id === "extrude3d" || id === "lathe3d" || id === "sweep3d") { this.openModeling(id.slice(0, -2) as "extrude" | "lathe" | "sweep"); return; }
     if (id === "displacement" || id === "rotation") { this.openTransformDialog(id); return; }
     if (id === "makeBlend") { this.editor.createBlend(this.blendStepCount(), this.currentBlendEasing()); return; }

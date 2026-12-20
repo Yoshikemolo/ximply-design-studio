@@ -68,6 +68,7 @@ export const COMMANDS: Command[] = [
   { id: "extrude3d", label: "Give depth to a shape", keys: [] },
   { id: "lathe3d", label: "Turn a profile around an axis", keys: [] },
   { id: "sweep3d", label: "Tube along a path", keys: [] },
+  { id: "generate3d", label: "Generate 3D object from selection", keys: [] },
   { id: "definePattern", label: "Define pattern", keys: [] },
   { id: "makeBlend", label: "Make blend", keys: [] },
   { id: "expandBlend", label: "Expand blend", keys: [] },
