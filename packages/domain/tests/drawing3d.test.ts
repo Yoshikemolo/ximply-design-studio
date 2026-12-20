@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { Layer, newLayer } from "../src/document";
 import { drawingOutlines, drawingPath, drawingProfile, drawingScale } from "../src/drawing3d";
 import { validScene } from "../src/scene3d";
+import { packNumbers } from "../src/space3d";
 
 /** Drawings of the page as the start of 3D pieces (FEAT-0014, SC-0171). */
 const rect = (id: string, x: number, y: number, width: number, height: number): Layer => ({ ...newLayer("rectangle", id, { x, y }), width, height });
@@ -73,5 +74,38 @@ describe("the shared 3D scene", () => {
     expect(broken((s) => (s.textures[0].source = "https://example.com/a.png"))).toBe(false);
     expect(broken((s) => (s.nodes[4].rotation = [1, 1, 1, 1]))).toBe(false);
     expect(broken((s) => (s.view.camera = "nobody"))).toBe(false);
+  });
+  it("refuses the same broken parts and layouts as the API", () => {
+    const broken = (edit: (scene: any) => void) => { const scene = structuredClone(fixture); edit(scene); return validScene(scene); };
+    const part = (s: any) => s.nodes.at(-1).shape, features = (s: any) => part(s).features;
+    const edits: ((s: any) => void)[] = [
+      (s) => (part(s).rollback = 9),
+      (s) => (features(s)[1].id = "f-base"),
+      (s) => (features(s)[2].edges.feature = "f-ring"),
+      (s) => (features(s)[2].edges.feature = "nobody"),
+      (s) => features(s).push({ id: "f-x", name: "X", suppressed: false, type: "loft" }),
+      (s) => (features(s)[0].name = ""),
+      (s) => (features(s)[0].plane.normal = [0, 2, 0]),
+      (s) => (features(s)[0].plane.xAxis = [0, 1, 0]),
+      (s) => (features(s)[0].operation = "xor"),
+      (s) => (features(s)[0].draft = 90),
+      (s) => (features(s)[3].edges.points = [0, 0]),
+      (s) => (features(s)[6].count = 1),
+      (s) => (features(s)[1].matrix = [1, 0, 0]),
+      (s) => (features(s)[1].shape = { type: "capsule", radius: 1 }),
+      (s) => (features(s)[1].shape = { type: "mesh", mesh: "nothing" }),
+      (s) => (part(s).mesh = "nothing"),
+      (s) => (features(s)[0].script = "x"),
+      (s) => (s.meshes.at(-1).lines = packNumbers([0, 0, 0])),
+      (s) => (s.meshes.at(-1).lines = packNumbers([Infinity, 0, 0, 0, 0, 0])),
+      (s) => (s.layout.split = "quad"),
+      (s) => (s.layout.main = 2),
+      (s) => (s.layout.panes[0].shading = "toon"),
+      (s) => (s.layout.panes[0].shading = null),
+      (s) => (s.layout.panes[0].name = ""),
+      (s) => (s.layout.panes[1].view.camera = "nobody"),
+    ];
+    expect(broken(() => undefined)).toBe(true);
+    edits.forEach((edit, index) => expect(broken(edit), `edit ${index}`).toBe(false));
   });
 });
