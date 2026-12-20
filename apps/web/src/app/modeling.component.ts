@@ -117,12 +117,12 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
 
   constructor(readonly modeling: ModelingService, readonly editor: EditorService) {
     effect(() => {
-      const alive = this.alive(), scene = modeling.scene(), layout = modeling.layout(), chosen = modeling.selection(), settings = modeling.settings(), gizmo = modeling.gizmo(), local = modeling.local(), dark = this.theme() !== "light";
+      const tool = this.edgeTool(), alive = this.alive(), scene = modeling.scene(), layout = modeling.layout(), chosen = modeling.selection(), settings = modeling.settings(), gizmo = modeling.gizmo(), local = modeling.local(), dark = this.theme() !== "light";
       modeling.layer();
       if (!alive) return;
       untracked(() => {
         const options = {
-          shading: settings.shading, gizmo, local, grid: settings.grid, helpers: settings.helpers, plainWires: settings.plainWires, accent: dark ? "#5b92ff" : "#0d59f2", background: dark ? "#1b1f28" : "#dfe4ec", gridColor: dark ? "#8fa3c4" : "#4b5a73",
+          shading: settings.shading, gizmo: tool ? "select" as Gizmo : gizmo, local, edgePick: tool ? { id: tool.id, points: tool.points } : null, grid: settings.grid, helpers: settings.helpers, plainWires: settings.plainWires, accent: dark ? "#5b92ff" : "#0d59f2", background: dark ? "#1b1f28" : "#dfe4ec", gridColor: dark ? "#8fa3c4" : "#4b5a73",
           snap: settings.snap ? { move: settings.snapMove, turn: settings.snapTurn, size: settings.snapSize } : { move: 0, turn: 0, size: 0 },
         };
         // The main view shows what the page shows, a camera of the scene included.
@@ -144,6 +144,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     try {
       this.views = (this.paneHosts?.toArray() ?? []).map((host, index) => new Viewport(host.nativeElement, {
         pick: (id, add) => { this.activePane.set(index); this.sceneChosen.set(false); this.modeling.pick(id, add); }, drag: (delta, done) => this.modeling.drag(delta, done),
+        edge: (point) => { this.activePane.set(index); this.chooseEdge(point); },
         view: (view) => { const layout = this.modeling.layout(); if (!(index === layout.main ? this.modeling.scene().view : layout.panes[index]?.view)?.camera) this.modeling.paneView(index, view); },
       }));
       if (this.activePane() >= this.views.length) this.activePane.set(this.modeling.layout().main);
@@ -169,6 +170,8 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   /** The keys of Blender for what it has too. Returns whether the key was taken. */
   key(event: KeyboardEvent): boolean {
     if (this.dialog()) { if (event.key === "Escape") { this.dialog.set(null); return true; } return false; }
+    if (this.edgeTool() && event.key === "Escape") { this.edgeTool.set(null); return true; }
+    if (this.edgeTool() && event.key === "Enter" && !(event.target as HTMLElement | null)?.closest?.("button")) { this.applyEdges(); return true; }
     if (this.menu() && event.key === "Escape") { this.menu.set(null); return true; }
     const target = event.target as HTMLElement | null;
     if (target?.closest?.('input,textarea,select,[contenteditable="true"]')) return false;
@@ -231,7 +234,32 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     if (index === this.modeling.layout().main && this.modeling.scene().view.camera) this.modeling.lookThrough(null);
     this.modeling.paneView(index, { ...view, camera: null });
   }
-  openEdges(kind: "fillet" | "chamfer") { this.edgeSize.set(+(0.05 * this.unitScale()).toFixed(4)); this.menu.set(null); this.modeling.message.set(""); this.dialog.set(kind); }
+  /**
+   * Rounding or bevelling opens in the panel, as a CAD program does, so that edges are chosen in
+   * the view meanwhile: a press on an edge takes it, a second one gives it back, none means all.
+   */
+  readonly edgeTool = signal<{ type: "fillet" | "chamfer"; id: string; points: number[] } | null>(null);
+  openEdges(kind: "fillet" | "chamfer") {
+    const node = this.modeling.active();
+    if (!node?.shape) return;
+    this.edgeSize.set(+(0.05 * this.unitScale()).toFixed(4));
+    this.menu.set(null);
+    this.modeling.message.set("");
+    this.sceneChosen.set(false);
+    this.edgeTool.set({ type: kind, id: node.id, points: [] });
+  }
+  chooseEdge(point: Vec3) {
+    const tool = this.edgeTool();
+    if (!tool) return;
+    const points = tool.points, at = Array.from({ length: points.length / 3 }, (_, i) => i).find((i) => this.view?.sameEdge(tool.id, point, points.slice(i * 3, i * 3 + 3) as Vec3));
+    this.edgeTool.set({ ...tool, points: at === undefined ? [...points, ...point] : [...points.slice(0, at * 3), ...points.slice(at * 3 + 3)] });
+  }
+  applyEdges() {
+    const tool = this.edgeTool(), size = this.edgeSize() / this.unitScale();
+    if (!tool || !(size > 0)) return;
+    this.edgeTool.set(null);
+    void this.modeling.edges(tool.type, size, tool.points.length ? { kind: "picked", points: tool.points } : { kind: "all" });
+  }
   // ---- The features of a part, as a CAD program lists them -----------------------------------------
   featureIcon(feature: Feature3D) { return { body: "cube", fillet: "fillet", chamfer: "chamfer", extrude: "extrude", revolve: "rotate-3d", shell: "cube", mirror: "mirror", pattern: "duplicate" }[feature.type] ?? "cube"; }
   featureSize(feature: Feature3D): { label: string; value: number } | null {

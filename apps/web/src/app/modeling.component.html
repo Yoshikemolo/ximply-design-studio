@@ -116,7 +116,15 @@
     </div>
   </details>
   <div class="modeling-properties">
-    @if (sceneChosen() || !modeling.active()) {
+    @if (edgeTool(); as tool) {
+      <section class="feature-tool" [attr.aria-label]="t(tool.type === 'fillet' ? 'Round the edges' : 'Bevel the edges')">
+        <div class="selected-kind"><span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + tool.type + '.svg)'"></span>{{ t(tool.type === "fillet" ? "Round the edges" : "Bevel the edges") }}</div>
+        <p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Press the edges in the view; a second press gives one back. With none chosen, every edge changes.") }}</span></p>
+        <p class="feature-count">{{ tool.points.length ? t("Edges chosen") + ": " + tool.points.length / 3 : t("Every edge") }}</p>
+        <label class="wide-label">{{ t(tool.type === "fillet" ? "Radius" : "Distance") }} ({{ modeling.settings().unit }})<input type="number" min="0" step="any" [value]="edgeSize()" (input)="edgeSize.set(+text($event))" /></label>
+        <div class="panel-buttons"><button type="button" (click)="edgeTool.set(null)">{{ t("Cancel") }}</button><button type="button" class="primary" [disabled]="!(edgeSize() > 0) || !!modeling.busy()" (click)="applyEdges()">{{ t("Apply") }}</button></div>
+      </section>
+    } @else if (sceneChosen() || !modeling.active()) {
       <div class="selected-kind"><span class="tool-mask small" style="--icon-file: url(/assets/icons/scene-3d.svg)"></span>{{ t("Scene") }}</div>
         @let world = modeling.scene().world;
         <fieldset [disabled]="!modeling.layer()">

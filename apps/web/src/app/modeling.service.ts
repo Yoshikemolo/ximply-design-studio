@@ -8,7 +8,7 @@ import {
 import { Matrix4, packedLength, quatFromDegrees } from "../../../../packages/domain/src/space3d";
 import { DEFAULT_RASTER_OPTIONS } from "../../../../packages/domain/src/rasterize";
 import { Combine, asPart, combineProblem, combinedPart } from "../../../../packages/domain/src/combine3d";
-import type { Feature3D, Part3D } from "../../../../packages/domain/src/part3d";
+import type { EdgeQuery, Feature3D, Part3D } from "../../../../packages/domain/src/part3d";
 import type { CadKernel } from "../../../../packages/cad-kernel/src/client";
 import type { FeatureError } from "../../../../packages/cad-kernel/src/protocol";
 import type { SceneCamera } from "../../../../packages/renderer-3d/src/stage";
@@ -366,14 +366,14 @@ export class ModelingService {
     await this.buildParts({ ...scene!, nodes: scene!.nodes.filter((node) => !tools.includes(node.id)) }, [{ id: target, part }], meshes, [target]);
   }
   /** Rounds or bevels every edge of the chosen piece, which becomes a part if it was not one. */
-  async edges(type: "fillet" | "chamfer", size: number): Promise<void> {
+  async edges(type: "fillet" | "chamfer", size: number, edges: EdgeQuery = { kind: "all" }): Promise<void> {
     const scene = this.layer()?.scene3d, node = this.active();
     if (!scene || !node?.shape) { this.message.set("Choose a solid piece first."); return; }
     const { meshes, meshOf } = await this.meshesFor(scene, [node.id]), part = asPart(node, newId, meshOf, "pending");
     if (!part) { this.message.set("A plane or an open cylinder has no inside: it cannot be combined."); return; }
     const feature: Feature3D = type === "fillet"
-      ? { id: newId(), name: freeName(part.features, "Fillet"), suppressed: false, type: "fillet", edges: { kind: "all" }, radius: size }
-      : { id: newId(), name: freeName(part.features, "Chamfer"), suppressed: false, type: "chamfer", edges: { kind: "all" }, distance: size };
+      ? { id: newId(), name: freeName(part.features, "Fillet"), suppressed: false, type: "fillet", edges, radius: size }
+      : { id: newId(), name: freeName(part.features, "Chamfer"), suppressed: false, type: "chamfer", edges, distance: size };
     const features = [...part.features, feature];
     await this.buildParts(scene, [{ id: node.id, part: { ...part, features, rollback: features.length } }], meshes, [node.id]);
   }

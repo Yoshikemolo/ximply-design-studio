@@ -7,7 +7,11 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutlinePass } from 'three/addons/postprocessing/OutlinePass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { Pass } from 'three/addons/postprocessing/Pass.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { Node3D, Scene3D, Vec3, View3D, nodeOf, withDescendants, worldMatrix } from '../../domain/src/scene3d';
+import { unpackFloats } from '../../domain/src/space3d';
 import type { Matrix4 } from '../../domain/src/space3d';
 import { Stage, cameraOf, makeRenderer, shaped } from './stage';
 
@@ -24,6 +28,8 @@ export interface ViewportOptions {
   helpers: boolean;
   /** In wireframe, the diagonal that splits each flat four-sided face is left out, as in Blender. */
   plainWires: boolean;
+  /** Edges of one piece being chosen for a fillet or a chamfer, by points on them in the coordinates of its shape. */
+  edgePick?: { id: string; points: readonly number[] } | null;
   background: string;
   gridColor: string;
   accent: string;
@@ -34,6 +40,8 @@ export interface ViewportEvents {
   /** A drag of the handles: how far what is chosen has gone since it began. */
   drag(delta: Matrix4, done: boolean): void;
   view(view: Pick<View3D, 'position' | 'target'>): void;
+  /** While edges are being chosen: a press on an edge of the piece, at a point in the coordinates of its shape. */
+  edge?(point: Vec3): void;
 }
 
 /** The interactive view of a scene: turning around it, choosing pieces and moving them. */
@@ -155,8 +163,98 @@ export class Viewport {
     const press = this.press;
     this.press = undefined;
     if (!press || this.dragging || this.handles.axis || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) return;
+    // Choosing edges takes the presses: one on an edge of the piece chooses it, others do nothing.
+    if (this.options?.edgePick) { const point = this.edgeAt(event.clientX, event.clientY); if (point) this.events.edge?.(point); return; }
     this.events.pick(this.at(event.clientX, event.clientY), press.add);
   };
+  // ---- Edges: drawn for parts, chosen for fillets and chamfers (SC-0175) ----------------------------
+  private readonly edgeInk = new THREE.LineBasicMaterial({ color: '#1b2330' });
+  /** Chosen edges are thick, which plain lines of WebGL cannot be. */
+  private readonly pickedInk = new LineMaterial({ color: 0x5b92ff, linewidth: 4, depthTest: false, transparent: true });
+  /** The edges of a piece as segments in the coordinates of its shape: those the kernel drew for a part, or the sharp ones of any other shape. */
+  private edgeSegments(id: string): Float32Array | null {
+    const object = this.stage.object(id), node = nodeOf(this.scene!, id);
+    if (!(object instanceof THREE.Mesh) || !node?.shape) return null;
+    const cached = object.userData['segments'] as { key: unknown; values: Float32Array } | undefined, shape = node.shape;
+    const key = shape.type === 'part' ? shape.mesh : object.geometry;
+    if (cached && cached.key === key) return cached.values;
+    let values: Float32Array;
+    if (shape.type === 'part') {
+      const lines = this.scene!.meshes.find((mesh) => mesh.id === shape.mesh)?.lines;
+      if (!lines) return null;
+      values = Float32Array.from(unpackFloats(lines));
+    } else {
+      const edges = new THREE.EdgesGeometry(object.geometry, 30);
+      values = Float32Array.from(edges.getAttribute('position').array as ArrayLike<number>);
+      edges.dispose();
+      // The geometry stands about the insertion point; the shape does not.
+      for (let i = 0; i < values.length; i += 3) for (let axis = 0; axis < 3; axis++) values[i + axis] += node.pivot[axis];
+    }
+    object.userData['segments'] = { key, values };
+    return values;
+  }
+  /** Lines of the shape placed on a piece, which stands about its insertion point. */
+  private lineObject(id: string, values: Float32Array, ink: THREE.LineBasicMaterial, layer: number): THREE.LineSegments {
+    const node = nodeOf(this.scene!, id)!, geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(values, 3));
+    geometry.translate(-node.pivot[0], -node.pivot[1], -node.pivot[2]);
+    const lines = new THREE.LineSegments(geometry, ink);
+    lines.layers.set(layer);
+    lines.raycast = () => undefined;
+    return lines;
+  }
+  /** The edges a CAD program draws over its parts, kept on their own layer and made again when a part changes. */
+  private partEdges(): void {
+    for (const node of this.scene!.nodes) {
+      if (node.shape?.type !== 'part') continue;
+      const object = this.stage.object(node.id), values = this.edgeSegments(node.id);
+      if (!(object instanceof THREE.Mesh) || !values) continue;
+      const drawn = object.userData['partEdges'] as THREE.LineSegments | undefined;
+      if (drawn?.userData['of'] === values) continue;
+      if (drawn) { drawn.geometry.dispose(); object.remove(drawn); }
+      const lines = this.lineObject(node.id, values, this.edgeInk, 2);
+      lines.userData['of'] = values;
+      object.add(lines);
+      object.userData['partEdges'] = lines;
+    }
+  }
+  /** The chosen edges in the accent colour: each picked point lights the chain of segments it lies on. */
+  private pickedEdges(): void {
+    const pick = this.options?.edgePick, key = pick ? pick.id + ':' + pick.points.join(',') : '';
+    if (this.picked?.userData['key'] === key) return;
+    if (this.picked) { this.picked.geometry.dispose(); this.picked.removeFromParent(); this.picked = undefined; }
+    const values = pick && this.edgeSegments(pick.id), object = pick && this.stage.object(pick.id), node = pick && nodeOf(this.scene!, pick.id);
+    if (!pick || !values || !object || !node) return;
+    const chosen: number[] = [];
+    for (let at = 0; at + 2 < pick.points.length; at += 3) for (const segment of edgeChain(values, nearestSegment(values, pick.points.slice(at, at + 3) as Vec3))) chosen.push(...values.subarray(segment * 6, segment * 6 + 6));
+    if (!chosen.length) { this.picked = undefined; return; }
+    for (let i = 0; i < chosen.length; i++) chosen[i] -= node.pivot[i % 3];
+    this.picked = new LineSegments2(new LineSegmentsGeometry().setPositions(chosen), this.pickedInk);
+    this.picked.raycast = () => undefined;
+    this.picked.renderOrder = 6;
+    this.picked.userData['key'] = key;
+    object.add(this.picked);
+  }
+  private picked?: LineSegments2;
+  /** Whether two points of a piece lie on the same edge, so that a second press on it takes it back. */
+  sameEdge(id: string, a: Vec3, b: Vec3): boolean {
+    const values = this.edgeSegments(id);
+    return !!values && edgeChain(values, nearestSegment(values, a)).includes(nearestSegment(values, b));
+  }
+  /** The point of an edge of the piece being worked on under the screen, in the coordinates of its shape. */
+  private edgeAt(clientX: number, clientY: number): Vec3 | null {
+    const id = this.options?.edgePick?.id, object = id ? this.stage.object(id) : undefined, values = id ? this.edgeSegments(id) : null;
+    if (!id || !(object instanceof THREE.Mesh) || !values) return null;
+    const probe = this.lineObject(id, values, this.edgeInk, 0);
+    object.add(probe);
+    probe.raycast = THREE.LineSegments.prototype.raycast;
+    this.stage.scene.updateMatrixWorld();
+    const hit = this.cast(clientX, clientY, [probe])[0];
+    probe.removeFromParent();
+    probe.geometry.dispose();
+    if (!hit) return null;
+    const node = nodeOf(this.scene!, id)!, local = object.worldToLocal(hit.point.clone());
+    return [local.x + node.pivot[0], local.y + node.pivot[1], local.z + node.pivot[2]];
+  }
   /** The piece under a point of the screen; a light or a camera is taken by its mark. */
   at(clientX: number, clientY: number): string | null {
     const hits = this.cast(clientX, clientY, [this.aids, this.stage.root]);
@@ -333,7 +431,8 @@ export class Viewport {
     this.outlinePass.renderCamera = this.camera;
     this.outlinePass.visibleEdgeColor.set(options.accent);
     this.outlinePass.hiddenEdgeColor.set(options.accent).multiplyScalar(0.35);
-    this.outlinePass.selectedObjects = this.chosen.flatMap((id) => this.stage.object(id) ?? []).filter((object) => !(object instanceof THREE.Light || object instanceof THREE.Camera));
+    // While edges are chosen the outline would hide them.
+    this.outlinePass.selectedObjects = options.edgePick ? [] : this.chosen.flatMap((id) => this.stage.object(id) ?? []).filter((object) => !(object instanceof THREE.Light || object instanceof THREE.Camera));
   }
   private paint(): void {
     if (!this.scene || !this.options || !this.host.clientWidth) return;
@@ -346,6 +445,10 @@ export class Viewport {
     const world = this.stage.scene, full = options.shading === 'rendered';
     this.follow();
     this.sizeBadges();
+    this.pickedInk.resolution.set(this.host.clientWidth, this.host.clientHeight);
+    this.partEdges();
+    this.pickedEdges();
+    const edges = options.shading === 'solid' || options.shading === 'material';
     const plain = options.shading === 'wire' && options.plainWires;
     if (plain) this.outline();
     world.overrideMaterial = options.shading === 'solid' ? this.flat : options.shading === 'wire' && !plain ? this.wires : null;
@@ -372,12 +475,23 @@ export class Viewport {
       for (const item of helpers) item.visible = true;
       world.overrideMaterial = null;
       world.background = null;
+      if (edges) {
+        // The edges of parts go over the faces, without the plain material of the solid view.
+        this.renderer.autoClear = false;
+        this.camera.layers.set(2);
+        this.renderer.render(world, this.camera);
+        this.camera.layers.set(0);
+      }
       this.stage.root.visible = false;
       this.renderer.autoClear = false;
       this.renderer.render(world, this.camera);
       this.renderer.autoClear = true;
       this.stage.root.visible = true;
-    } else this.renderer.render(world, this.camera);
+    } else {
+      if (edges) this.camera.layers.enable(2);
+      this.renderer.render(world, this.camera);
+      this.camera.layers.disable(2);
+    }
     for (const item of lit) (item as THREE.Light).intensity *= 1e9;
   }
   dispose(): void {
@@ -391,6 +505,8 @@ export class Viewport {
     for (const group of [this.aids, this.marks, this.grid]) if (group) clear(group);
     this.flat.dispose();
     this.wires.dispose();
+    this.edgeInk.dispose();
+    this.pickedInk.dispose();
     this.edgeLines.dispose();
     this.stage.root.traverse((item) => { const lines = item.userData['edges'] as THREE.LineSegments | undefined; lines?.geometry.dispose(); });
     this.stage.dispose();
@@ -493,4 +609,36 @@ class DrawPass extends Pass {
     renderer.clear();
     this.draw();
   }
+}
+
+/** The segment of a list of x, y, z pairs nearest to a point. */
+export function nearestSegment(values: ArrayLike<number>, point: Vec3): number {
+  let best = 0, distance = Infinity;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), p = new THREE.Vector3(...point), line = new THREE.Line3(), closest = new THREE.Vector3();
+  for (let segment = 0; segment * 6 + 5 < values.length; segment++) {
+    const at = segment * 6;
+    line.set(a.set(values[at], values[at + 1], values[at + 2]), b.set(values[at + 3], values[at + 4], values[at + 5]));
+    const gap = line.closestPointToPoint(p, true, closest).distanceTo(p);
+    if (gap < distance) { distance = gap; best = segment; }
+  }
+  return best;
+}
+/**
+ * The segments of the edge a segment belongs to: drawn edges come as chains of short segments,
+ * and the chain runs on through each end that meets exactly one other segment.
+ */
+export function edgeChain(values: ArrayLike<number>, start: number): number[] {
+  const count = Math.floor(values.length / 6), key = (at: number) => `${Math.round(values[at] * 1e6)},${Math.round(values[at + 1] * 1e6)},${Math.round(values[at + 2] * 1e6)}`;
+  const ends = new Map<string, number[]>();
+  for (let segment = 0; segment < count; segment++) for (const at of [segment * 6, segment * 6 + 3]) { const name = key(at); ends.set(name, [...(ends.get(name) ?? []), segment]); }
+  const chain = new Set([start]), queue = [start];
+  while (queue.length) {
+    const segment = queue.pop()!;
+    for (const at of [segment * 6, segment * 6 + 3]) {
+      const meeting = ends.get(key(at)) ?? [];
+      if (meeting.length !== 2) continue;
+      for (const other of meeting) if (!chain.has(other)) { chain.add(other); queue.push(other); }
+    }
+  }
+  return [...chain];
 }
