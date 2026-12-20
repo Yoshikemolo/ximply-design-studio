@@ -38,6 +38,7 @@ None.
 - Each view of the 3D workspace has the navigation gizmo fixed in its top right corner.
 - A double press on a 3D object of the page that is not locked opens it in the 3D workspace, with the selection or direct selection tool, chosen or not.
 - Edit > Settings > 3D sets the unit of length, the detail of the picture on the page, the floor grid, steps when moving, and shows which graphics card draws.
+- Generate 3D object from selection: the selected illustration goes, as one picture, to the provider connected in AI Tools, together with instructions on how to build a 3D object, and what the model answers becomes a new group of 3D pieces with their materials, links and insertion points, as one step of History. Textures are cut from the selected picture itself. The command is offered only while a provider token is saved (SC-0174). Its place in the 3D tools of the rail is added separately.
 
 ## Improvements
 
@@ -49,8 +50,8 @@ None.
 
 ## Security
 
-None.
+- The 3D object a model answers with is untrusted data: the API service and the editor both check it against a closed format with bounded numbers, totals and links; nothing in it is run or fetched, its names are plain text, and only one picture of the selection and the user's words are sent, on the user's action (SEC-0012, SC-0174).
 
 ## Engineering
 
-None.
+- New route `POST /api/ai/generate-3d` with the same session, licence, token, provider and rate checks as `/api/ai/generate`, and a versioned skill file, `services/api/src/skills/scene3d-from-drawing.v1.md`, that the model receives. The streamed answer of both routes now shares one implementation, in the API and in the session service of the editor.

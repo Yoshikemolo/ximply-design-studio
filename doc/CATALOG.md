@@ -356,6 +356,7 @@ Generated titles and paths only; authoritative content remains in each linked do
 - [SC-0167 — SC-0167 — Collapsing a group into an object or an image](sc/SC-0167.md)
 - [SC-0168 — SC-0168 — Quality of the pictures of the agent tools](sc/SC-0168.md)
 - [SC-0170 — SC-0170 — The licence badge shows what is included](sc/SC-0170.md)
+- [SC-0174 — SC-0174 — Generate 3D object from selection](sc/SC-0174.md)
 - [SEC-0001 — SEC-0001 — Identity and project isolation](sec/SEC-0001.md)
 - [SEC-0002 — SEC-0002 — Revocation and session lifetime](sec/SEC-0002.md)
 - [SEC-0003 — SEC-0003 — Plugin least privilege](sec/SEC-0003.md)

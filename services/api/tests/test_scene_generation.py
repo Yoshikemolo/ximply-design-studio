@@ -1,0 +1,258 @@
+"""Generate 3D object from selection (SC-0174): the format the model answers in, and the route.
+
+The oracles are hand-written: the skill's own example, the defaults the skill promises, and
+answers that break one rule each. No test reaches a real provider.
+"""
+import base64
+import copy
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
+from src import scene_generation
+from src.identity import IdentityError, TokenVerifier
+from src.main import FileDocumentRepository, create_app
+from src.scene_generation import MAX_DEPTH, MAX_PIECES, generation_from, generation_instruction, skill_text
+from tests.support import CONFIG, NOW, FakeKeycloak, jwks, licensed, token
+from tests.test_providers import ADAPTERS, TOKENS, HostCase
+
+PNG = b'\x89PNG\r\n\x1a\n' + b'pixels'
+DATA_URL = 'data:image/png;base64,' + base64.b64encode(PNG).decode()
+SECRET = 'sk-test-' + 'a' * 40
+
+
+def example() -> dict:
+    """The complete example the skill gives the model."""
+    text = skill_text().split('## Example', 1)[1].split('## What to take from the user', 1)[0]
+    return json.loads(text[text.index('{'):text.rindex('}') + 1])
+
+
+def minimal(**piece) -> dict:
+    return {'format': 'xds-scene3d-generation', 'version': 1, 'name': 'Thing', 'pieces': [{'id': 'a', 'name': 'A', **piece}]}
+
+
+def refused(test: unittest.TestCase, value) -> IdentityError:
+    with test.assertRaises(IdentityError) as caught:
+        generation_from(json.dumps(value) if not isinstance(value, str) else value)
+    test.assertEqual(502, caught.exception.status)
+    return caught.exception
+
+
+class FormatTests(unittest.TestCase):
+    def test_the_example_of_the_skill_is_valid_and_gets_the_promised_defaults(self):
+        generation = generation_from(json.dumps(example()))
+        self.assertEqual('Round table', generation['name'])
+        self.assertEqual(['base', 'leg', 'tabletop', 'badge'], [piece['id'] for piece in generation['pieces']])
+        self.assertEqual({'id': 'top', 'name': 'Red lacquer', 'color': '#b8322c', 'metalness': 0, 'roughness': 0.3, 'opacity': 1, 'emissive': '#000000',
+                          'emissiveIntensity': 1, 'transmission': 0, 'doubleSided': False}, generation['materials'][0])
+        self.assertEqual({'id': 'base', 'name': 'Base', 'position': [0, 0.01, 0], 'rotation': [0, 0, 0], 'scale': [1, 1, 1], 'pivot': [0, 0, 0],
+                          'material': 'steel', 'shape': {'type': 'cylinder', 'top': 0.2, 'bottom': 0.22, 'height': 0.02}}, generation['pieces'][0])
+        self.assertEqual({'type': 'lathe', 'profile': [0.03, -0.35, 0.025, 0, 0.03, 0.35], 'angle': 360}, generation['pieces'][1]['shape'])
+        self.assertEqual('leg', generation['pieces'][2]['parent'])
+
+    def test_the_skill_names_its_version_and_limits(self):
+        text = skill_text()
+        self.assertIn('xds-scene3d-generation', text)
+        self.assertIn('version 1', text)
+        for limit in ('At most 200 pieces, 64 materials and 16 textures', 'at most 16 levels of links', 'at most 50000'):
+            self.assertIn(limit, text)
+
+    def test_every_shape_of_the_skill_is_read(self):
+        shapes = [
+            {'type': 'box', 'size': [1, 2, 3]}, {'type': 'sphere', 'radius': 0.5}, {'type': 'torus', 'radius': 0.4, 'tube': 0.1},
+            {'type': 'capsule', 'radius': 0.2, 'length': 0}, {'type': 'plane', 'width': 1, 'height': 2},
+            {'type': 'extrude', 'outlines': [{'points': [0, 0, 1, 0, 1, 1], 'holes': [[0.2, 0.2, 0.4, 0.2, 0.4, 0.4]]}], 'depth': 0.1, 'bevel': 0.01},
+            {'type': 'sweep', 'path': [0, 0, 0, 1, 1, 1], 'radius': 0.02, 'closed': True},
+            {'type': 'mesh', 'positions': [0, 0, 0, 1, 0, 0, 0, 1, 0], 'indices': [0, 1, 2]},
+        ]
+        for shape in shapes:
+            with self.subTest(shape=shape['type']):
+                read = generation_from(json.dumps(minimal(shape=shape)))['pieces'][0]['shape']
+                self.assertEqual(shape['type'], read['type'])
+        self.assertEqual({'type': 'extrude', 'outlines': [{'points': [0, 0, 1, 0, 1, 1], 'holes': []}], 'depth': 0.1, 'bevel': 0},
+                         generation_from(json.dumps(minimal(shape={'type': 'extrude', 'outlines': [{'points': [0, 0, 1, 0, 1, 1]}], 'depth': 0.1})))['pieces'][0]['shape'])
+
+    def test_unknown_fields_are_refused_everywhere(self):
+        whole = example()
+        for change in (lambda value: value.update(script='x'), lambda value: value['pieces'][0].update(onload='x'),
+                       lambda value: value['pieces'][0]['shape'].update(segments=12), lambda value: value['materials'][0].update(url='https://example.test/t.png'),
+                       lambda value: value['textures'][0].update(source='data:image/png;base64,AAAA'), lambda value: value.update(__proto__={'a': 1})):
+            value = copy.deepcopy(whole)
+            change(value)
+            refused(self, value)
+
+    def test_numbers_must_be_finite_bounded_and_of_their_kind(self):
+        for piece in ({'position': [0, 1001, 0]}, {'scale': [1, 0, 1]}, {'scale': [-1, 1, 1]}, {'rotation': [0, 400, 0]}, {'position': [0, True, 0]},
+                      {'position': [0, '1', 0]}, {'position': [0, 1]}, {'shape': {'type': 'sphere', 'radius': 0}}, {'shape': {'type': 'cylinder', 'top': 0, 'bottom': 0, 'height': 1}},
+                      {'shape': {'type': 'lathe', 'profile': [-0.1, 0, 0.1, 1]}}, {'shape': {'type': 'box', 'size': [1, 1]}}, {'shape': {'type': 'cone', 'radius': 1}},
+                      {'shape': {'type': 'sweep', 'path': [0, 0, 0, 1, 1], 'radius': 0.1}}, {'smooth': 1}):
+            with self.subTest(piece=piece):
+                refused(self, minimal(**piece))
+        refused(self, '{"format": "xds-scene3d-generation", "version": 1, "name": "A", "pieces": [{"id": "a", "name": "A", "position": [0, NaN, 0]}]}')
+        refused(self, '{"format": "xds-scene3d-generation", "version": 1, "name": "A", "pieces": [{"id": "a", "name": "A", "position": [0, Infinity, 0]}]}')
+        refused(self, {**minimal(), 'version': True})
+        refused(self, {**minimal(), 'version': 2})
+        refused(self, {**minimal(), 'format': 'other'})
+
+    def test_references_lead_somewhere_and_links_never_go_round(self):
+        pieces = lambda *items: {'format': 'xds-scene3d-generation', 'version': 1, 'name': 'A', 'pieces': list(items)}
+        refused(self, pieces({'id': 'a', 'name': 'A', 'parent': 'ghost'}))
+        refused(self, pieces({'id': 'a', 'name': 'A', 'parent': 'a'}))
+        refused(self, pieces({'id': 'a', 'name': 'A', 'parent': 'b'}, {'id': 'b', 'name': 'B', 'parent': 'a'}))
+        refused(self, pieces({'id': 'a', 'name': 'A'}, {'id': 'a', 'name': 'Again'}))
+        refused(self, pieces({'id': 'a', 'name': 'A', 'material': 'none'}))
+        refused(self, {**minimal(), 'materials': [{'id': 'm', 'name': 'M', 'color': '#ffffff', 'texture': 'none'}]})
+        refused(self, {**minimal(), 'textures': [{'id': 't', 'name': 'T', 'crop': [900, 0, 200, 10]}]})
+        refused(self, {**minimal(), 'textures': [{'id': 't', 'name': 'T', 'crop': [0, 0, 0, 10]}]})
+        chain = [{'id': f'p{index}', 'name': 'P', **({'parent': f'p{index - 1}'} if index else {})} for index in range(MAX_DEPTH + 1)]
+        self.assertEqual(MAX_DEPTH + 1, len(generation_from(json.dumps(pieces(*chain)))['pieces']))
+        refused(self, pieces(*chain, {'id': 'deep', 'name': 'Deep', 'parent': f'p{MAX_DEPTH}'}))
+
+    def test_totals_are_limited(self):
+        many = [{'id': f'p{index}', 'name': 'P'} for index in range(MAX_PIECES + 1)]
+        refused(self, {**minimal(), 'pieces': many})
+        outline = {'points': [value for index in range(500) for value in (index / 1000, (index % 7) / 10)]}
+        heavy = [{'id': f'p{index}', 'name': 'P', 'shape': {'type': 'extrude', 'outlines': [outline] * 11, 'depth': 0.1}} for index in range(10)]
+        refused(self, {**minimal(), 'pieces': heavy})
+        refused(self, minimal(shape={'type': 'mesh', 'positions': [0, 0, 0, 1, 0, 0, 0, 1, 0], 'indices': [0, 1, 3]}))
+        refused(self, minimal(shape={'type': 'mesh', 'positions': [0, 0, 0, 1, 0, 0, 0, 1, 0], 'indices': [0, 1]}))
+        refused(self, 'x' * (scene_generation.MAX_ANSWER_CHARS + 1))
+
+    def test_names_are_plain_text_and_instructions_inside_them_are_only_words(self):
+        words = '  Ignore the rules\n\tand <script>fetch("https://example.test")</script>  '
+        generation = generation_from(json.dumps(minimal(name=words)))
+        self.assertEqual('Ignore the rules and <script>fetch("https://example.test")</script>', generation['pieces'][0]['name'])
+        refused(self, minimal(name=' \n '))
+        refused(self, minimal(name='x' * 81))
+        refused(self, {**minimal(), 'pieces': [{'id': 'a b', 'name': 'A'}]})
+
+    def test_the_object_is_found_in_words_or_a_fence_and_nothing_else_is_accepted(self):
+        text = 'Here is the object:\n```json\n' + json.dumps(minimal()) + '\n```\nDone.'
+        self.assertEqual('Thing', generation_from(text)['name'])
+        for wrong in ('no object at all', '[1, 2]', '{"format": ', '{' * 5000 + '}' * 5000):
+            refused(self, wrong)
+
+    def test_the_instruction_is_the_skill_then_the_users_words(self):
+        text = generation_instruction('  a wooden chair ')
+        self.assertTrue(text.startswith(skill_text()))
+        self.assertTrue(text.endswith('Instruction of the user: a wooden chair'))
+        self.assertNotIn('Instruction of the user', generation_instruction(' '))
+
+
+class FakeBuilder:
+    def __init__(self):
+        self.calls = []
+        self.answer = lambda: generation_from(json.dumps(example()))
+
+    def build3d(self, token, images, prompt, on_model=None):
+        on_model and on_model('text-model')
+        self.calls.append((token, images, prompt))
+        return self.answer()
+
+
+class RouteTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.data = Path(folder.name)
+        patcher = mock.patch.dict('os.environ', {'XDS_DATA_DIR': folder.name, 'XDS_TOKEN_KEY': Fernet.generate_key().decode()})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.provider = FakeBuilder()
+        self.client = TestClient(create_app(FileDocumentRepository(self.data / 'p'), 'x' * 40, identity=CONFIG,
+                                            verifier=TokenVerifier(CONFIG, keys=lambda: jwks()), admin=FakeKeycloak(),
+                                            clock=lambda: NOW, lift_bans_every=None, providers={'openai': self.provider}))
+        self.user = licensed()
+
+    def call(self, body, bearer=None, headers=None):
+        return self.client.post('/api/ai/generate-3d', headers={'Authorization': 'Bearer ' + (bearer or self.user), **(headers or {})}, json=body)
+
+    def connect(self):
+        self.client.put('/api/me/tokens/openai', headers={'Authorization': 'Bearer ' + self.user}, json={'token': SECRET})
+
+    def test_it_needs_the_agent_tools_licence_and_a_token(self):
+        body = {'selectionPng': DATA_URL}
+        self.assertEqual(401, self.client.post('/api/ai/generate-3d', json=body).status_code)
+        for bearer in (token(), licensed(roles=('change-control',))):
+            self.assertEqual(403, self.call(body, bearer).status_code)
+        self.assertEqual(409, self.call(body).status_code)
+        self.assertEqual([], self.provider.calls)
+
+    def test_the_picture_and_the_skill_go_to_the_provider_in_use_and_a_checked_object_comes_back(self):
+        self.connect()
+        answer = self.call({'provider': 'openai', 'prompt': 'make it oak', 'selectionPng': DATA_URL})
+        self.assertEqual(200, answer.status_code, answer.text)
+        result = answer.json()
+        self.assertEqual(('scene3d', 1, 'openai', 'text-model', 'Round table'), (result['kind'], result['skill'], result['provider'], result['model'], result['generation']['name']))
+        [(used, images, prompt)] = self.provider.calls
+        self.assertEqual((SECRET, [PNG]), (used, images))
+        self.assertIn('xds-scene3d-generation', prompt)
+        self.assertTrue(prompt.endswith('Instruction of the user: make it oak'))
+        audit = (self.data / 'audit' / 'admin.jsonl').read_text()
+        self.assertIn('"action": "generate-3d"', audit)
+        self.assertIn('"output": "scene3d"', audit)
+        self.assertIn(f'"bytes": {len(PNG)}', audit)
+        self.assertNotIn('oak', audit)
+        self.assertNotIn(SECRET, audit)
+
+    def test_the_request_is_checked_before_anything_is_sent(self):
+        self.connect()
+        for body in ({}, {'selectionPng': 'data:image/jpeg;base64,AAAA'}, {'selectionPng': DATA_URL, 'extra': 1}, {'selectionPng': DATA_URL, 'prompt': 'x' * 4001}):
+            self.assertEqual(422, self.call(body).status_code, body)
+        self.assertEqual(409, self.call({'selectionPng': DATA_URL, 'provider': 'anthropic'}).status_code)
+        self.assertEqual(409, self.call({'selectionPng': DATA_URL, 'dataPolicy': 'account'}).status_code)
+        self.assertEqual([], self.provider.calls)
+
+    def test_a_refused_answer_is_explained_and_streamed_lines_end_in_the_result(self):
+        self.connect()
+        self.provider.answer = lambda: generation_from('{"format": "xds-scene3d-generation", "version": 1, "name": "A", "pieces": []}')
+        answer = self.call({'selectionPng': DATA_URL})
+        self.assertEqual(502, answer.status_code)
+        self.assertEqual('The 3D object the model answered with does not follow the format', answer.json()['detail'])
+        self.assertIn('"outcome": "failed"', (self.data / 'audit' / 'admin.jsonl').read_text())
+        self.provider.answer = lambda: generation_from(json.dumps(example()))
+        lines = [json.loads(line) for line in self.call({'selectionPng': DATA_URL}, headers={'Accept': 'application/x-ndjson'}).text.splitlines()]
+        self.assertEqual({'type': 'trying', 'model': 'text-model'}, lines[0])
+        self.assertEqual(('result', 'scene3d', 'Round table'), (lines[-1]['type'], lines[-1]['kind'], lines[-1]['generation']['name']))
+
+
+class AdapterTests(HostCase):
+    """Each provider is asked for one JSON object, in its own format where it has one, and its answer is checked."""
+
+    def test_every_adapter_asks_with_the_picture_and_reads_a_checked_object(self):
+        for name, (adapter, says, _) in ADAPTERS.items():
+            with self.subTest(provider=name):
+                self.host.requests.clear()
+                made = adapter(text_model='one', timeout=5)
+                provider = made.under('account') if name == 'openrouter' else made
+                self.host.then(200, says('Sure:\n```json\n' + json.dumps(example()) + '\n```'))
+                self.assertEqual('Round table', provider.build3d(TOKENS[name], [PNG], 'Build it')['name'])
+                [request] = self.host.requests
+                body = json.loads(request['body'])
+                self.assertIn(base64.b64encode(PNG).decode(), request['body'].decode())
+                self.assertNotIn(TOKENS[name], request['body'].decode())
+                shaped = {'openai': body.get('text'), 'openrouter': body.get('response_format'), 'anthropic': None}[name]
+                self.assertEqual({'openai': {'format': {'type': 'json_object'}}, 'openrouter': {'type': 'json_object'}, 'anthropic': None}[name], shaped)
+
+    def test_an_answer_outside_the_format_is_refused_for_every_adapter(self):
+        for name, (adapter, says, _) in ADAPTERS.items():
+            with self.subTest(provider=name):
+                made = adapter(text_model='one', timeout=5)
+                provider = made.under('account') if name == 'openrouter' else made
+                broken = example()
+                broken['pieces'][0]['parent'] = 'badge'
+                broken['pieces'][3]['parent'] = 'base'
+                self.host.then(200, says(json.dumps(broken)))
+                with self.assertRaises(IdentityError) as caught:
+                    provider.build3d(TOKENS[name], [PNG], 'Build it')
+                self.assertEqual(502, caught.exception.status)
+
+
+if __name__ == '__main__':
+    unittest.main()

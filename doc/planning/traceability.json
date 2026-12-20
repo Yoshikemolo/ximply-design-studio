@@ -1034,7 +1034,8 @@
         "SC-0159",
         "SC-0162",
         "SC-0163",
-        "SC-0168"
+        "SC-0168",
+        "SC-0174"
       ],
       "implementation": [
         "services/api/src/external_tokens.py",
@@ -1051,7 +1052,10 @@
         "packages/domain/src/agent-surfaces.ts",
         "packages/domain/src/sprites.ts",
         "apps/web/src/app/agent-painter.ts",
-        "apps/web/src/app/agent-pixels.ts"
+        "apps/web/src/app/agent-pixels.ts",
+        "services/api/src/scene_generation.py",
+        "packages/domain/src/scene3d-generation.ts",
+        "apps/web/src/app/generate3d.service.ts"
       ],
       "tests": [
         "services/api/tests/test_external_tokens.py",
@@ -1065,7 +1069,10 @@
         "packages/domain/tests/agent-surfaces.test.ts",
         "packages/domain/tests/sprites.test.ts",
         "apps/web/tests/agent-parts.test.ts",
-        "apps/web/tests/agent-quality.test.ts"
+        "apps/web/tests/agent-quality.test.ts",
+        "services/api/tests/test_scene_generation.py",
+        "packages/domain/tests/scene3d-generation.test.ts",
+        "apps/web/tests/generate3d.test.ts"
       ],
       "evidence": [
         "doc/changelog/0.11.0.md",

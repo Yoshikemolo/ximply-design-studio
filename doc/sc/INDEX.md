@@ -173,3 +173,4 @@
 | [SC-0167 — Collapsing a group into an object or an image](SC-0167.md) |
 | [SC-0168 — Quality of the pictures of the agent tools](SC-0168.md) |
 | [SC-0170 — The licence badge shows what is included](SC-0170.md) |
+| [SC-0174 — Generate 3D object from selection](SC-0174.md) |
