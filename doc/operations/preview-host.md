@@ -71,6 +71,11 @@ if nginx accepts it. Everything lives in `/opt/xds-api`; the data is in the volu
 - Each account keeps up to 50 documents and 250 MB, and 30 projects. Nothing is stored when
   the disk has less than 10 GB free, which protects the other sites.
 - There is no automatic backup of this volume yet.
+- The site file turns the content inspection of CrowdSec off in `/api/projects` alone. On 2026-12-19
+  saving a project of 2.6 MB was followed by CrowdSec taking 3.3 GB and the whole host stopping for
+  seven hours. Its blocking of addresses still applies there.
+- CrowdSec may use up to 1 GB, set in `/etc/systemd/system/crowdsec.service.d/memory.conf`. Past it,
+  it restarts by itself in a minute, and meanwhile the sites answer without its protection.
 
 ## Returning to the release before it
 

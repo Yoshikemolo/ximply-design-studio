@@ -293,6 +293,13 @@ class FormatTests(HostCase):
             provider.vectorize(TOKENS['anthropic'], PNG + b'0' * 8_000_000, 'Draw', 0.5)
         self.assertEqual((422, sent), (caught.exception.status, len(self.host.requests)))
 
+    def test_a_model_has_ten_minutes_unless_the_server_says_otherwise(self):
+        for value, seconds in ((None, 600), ('', 600), ('900', 900), ('30', 30), ('1800', 1800), ('29', 600), ('1801', 600), ('soon', 600)):
+            with mock.patch.dict(os.environ, {} if value is None else {'XDS_MODEL_TIMEOUT_SECONDS': value}):
+                if value is None:
+                    os.environ.pop('XDS_MODEL_TIMEOUT_SECONDS', None)
+                self.assertEqual({seconds}, {provider.timeout for provider in providers.default_providers().values()}, value)
+
     def test_a_claude_stream_that_never_ends_meets_its_deadline(self):
         class Dripping:
             def readline(self, _):

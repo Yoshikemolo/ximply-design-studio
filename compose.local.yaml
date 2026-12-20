@@ -13,6 +13,7 @@ services:
       XDS_ADMIN_CLIENT_ID: xds-admin-service
       XDS_ADMIN_CLIENT_SECRET: ${XDS_ADMIN_CLIENT_SECRET:-}
       XDS_TOKEN_KEY: ${XDS_TOKEN_KEY:-}
+      XDS_MODEL_TIMEOUT_SECONDS: ${XDS_MODEL_TIMEOUT_SECONDS:-}
       # A trusted local team works on every project; a public server leaves this out (FEAT-0031).
       XDS_PROJECTS_SHARED: "true"
     volumes:
