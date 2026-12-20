@@ -20,6 +20,14 @@ export type AgentPart =
 /** The objects the model found in a request; boxes are fractions of the picture they refer to. */
 export interface AgentPlan { mode: "single" | "create" | "split"; style: string; objects: { name: string; description: string; box: [number, number, number, number] }[] }
 
+/** How much time and cost a picture may take: the service picks the model and what it asks of it (SC-0168). */
+export type AgentQuality = "fast" | "balanced" | "best";
+export const AGENT_QUALITIES: readonly { quality: AgentQuality; title: string; note: string }[] = [
+  { quality: "fast", title: "Fast", note: "Sooner and cheaper, for drafts and tests." },
+  { quality: "balanced", title: "Balanced", note: "Precise edits at a moderate cost." },
+  { quality: "best", title: "Best", note: "The most detail. It takes longer and costs more." },
+];
+
 export interface AgentRequest {
   /** The provider the panel named as the receiver (SC-0159). */
   provider?: "openai" | "anthropic" | "openrouter";
@@ -34,6 +42,7 @@ export interface AgentRequest {
   selectionData?: string;
   output?: AgentOutput | "plan";
   size?: SurfaceSize;
+  quality?: AgentQuality;
   part?: AgentPart;
   /** The same region before the change, for a piece of a large picture. */
   originalPng?: string;

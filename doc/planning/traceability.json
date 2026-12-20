@@ -1033,7 +1033,8 @@
         "SC-0157",
         "SC-0159",
         "SC-0162",
-        "SC-0163"
+        "SC-0163",
+        "SC-0168"
       ],
       "implementation": [
         "services/api/src/external_tokens.py",
@@ -1063,7 +1064,8 @@
         "apps/web/tests/agent-tools.test.ts",
         "packages/domain/tests/agent-surfaces.test.ts",
         "packages/domain/tests/sprites.test.ts",
-        "apps/web/tests/agent-parts.test.ts"
+        "apps/web/tests/agent-parts.test.ts",
+        "apps/web/tests/agent-quality.test.ts"
       ],
       "evidence": [
         "doc/changelog/0.11.0.md",

@@ -16,7 +16,7 @@ import { AgentToolsService } from "./agent-tools.service";
 import { AgentProvidersService } from "./agent-providers.service";
 import { DATA_POLICIES, PROVIDER_TOKENS, ProviderId, providerTitle, receiverText } from "../../../../packages/domain/src/agent-providers";
 import { ChangeControlService, HistoryRow } from "./change-control.service";
-import { AGENT_OFFER, AgentAction, LibraryPrompt, AgentSeparation } from "../../../../packages/domain/src/agent-prompts";
+import { AGENT_OFFER, AgentAction, AgentQuality, LibraryPrompt, AgentSeparation } from "../../../../packages/domain/src/agent-prompts";
 import type { AgentDetail } from "../../../../packages/domain/src/agent-surfaces";
 import { DEFAULT_SIMPLIFY, FreehandToolOptions, PAINTBRUSH_DEFAULTS, PENCIL_DEFAULTS, SMOOTH_DEFAULTS, SimplifyOptions, validFreehandTool } from "../../../../packages/domain/src/path-fit";
 import { BrushStroke, DEFAULT_BRUSH_STROKE } from "../../../../packages/domain/src/brush-stroke";
@@ -1446,6 +1446,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     { value: "auto", title: "Automatic" }, { value: "one", title: "One picture for all" }, { value: "each", title: "One picture each" },
   ];
   separation(event: Event): AgentSeparation { return (event.target as HTMLSelectElement).value as AgentSeparation; }
+  agentQuality(event: Event): AgentQuality { return (event.target as HTMLSelectElement).value as AgentQuality; }
   agentDetail(event: Event): AgentDetail {
     const value = (event.target as HTMLSelectElement).value;
     return value === "auto" || value === "model" ? value : (Number(value) as AgentDetail);

@@ -27,13 +27,15 @@ class FakeProvider:
         self.calls = []
         self.models = ['text-model']
         self.sizes = []
+        self.qualities = []
 
     def plan(self, token, images, prompt, on_model=None):
         self.calls.append(('plan', token, images, prompt))
         return {'mode': 'create', 'style': 'ink', 'objects': [{'name': 'Sun', 'description': 'round', 'box': [0, 0, 0.5, 0.5]}]}
 
-    def edit_image(self, token, images, prompt, transparent, on_model=None, size=None):
+    def edit_image(self, token, images, prompt, transparent, on_model=None, size=None, quality=None):
         self.sizes.append(size)
+        self.qualities.append(quality)
         if on_model:
             on_model('image-model')
         self.calls.append(('edit', token, images, prompt, transparent))
@@ -210,6 +212,14 @@ class AgentApiTests(unittest.TestCase):
         self.call('POST', '/api/ai/generate', {'action': 'enhance', 'size': '1024x1536', 'part': {'kind': 'whole'}, 'selectionPng': DATA_URL})
         self.assertIn('exactly where it is in Image 1', self.provider.calls[0][3])
 
+    def test_the_quality_reaches_the_provider_and_the_audit(self):
+        body = {'prompt': 'Blue', 'action': 'style', 'selectionPng': DATA_URL}
+        for extra in ({}, {'quality': 'fast'}, {'quality': 'best'}):
+            self.assertEqual(200, self.call('POST', '/api/ai/generate', {**body, **extra}).status_code)
+        self.assertEqual(['balanced', 'fast', 'best'], self.provider.qualities)
+        self.assertIn('"quality": "fast"', self.audit())
+        self.assertEqual(422, self.call('POST', '/api/ai/generate', {**body, 'quality': 'max'}).status_code)
+
     def test_sizes_and_parts_outside_the_list_are_refused(self):
         tile = {'kind': 'tile', 'column': 1, 'row': 1, 'columns': 1, 'rows': 1, 'guided': True, 'transparent': True}
         for wrong in ({'size': '4096x4096'}, {'part': {'kind': 'other'}}, {'part': {**tile, 'columns': 65}}, {'part': {**tile, 'extra': 1}},
@@ -323,9 +333,10 @@ class OpenAiProviderTests(unittest.TestCase):
         with mock.patch.dict('os.environ', {}, clear=False):
             import os
             os.environ.pop('XDS_OPENAI_IMAGE_MODEL', None)
-            self.assertEqual('gpt-image-2.5-flare', OpenAiProvider().image_model)
+            self.assertEqual('gpt-image-2.6-sunburst', OpenAiProvider().image_model)
         with mock.patch.dict('os.environ', {'XDS_OPENAI_IMAGE_MODEL': 'gpt-image-2.5-sunburst'}):
-            self.assertEqual('gpt-image-2.5-sunburst', OpenAiProvider().image_model)
+            provider = OpenAiProvider()
+            self.assertEqual((('gpt-image-2.5-sunburst',),) * 2, (provider.image_models, provider.fast_image_models))
 
     def refusal(self, code, message):
         return urllib.error.HTTPError('u', code, 'x', {}, io.BytesIO(json.dumps({'error': {'message': message}}).encode()))
@@ -371,9 +382,11 @@ class OpenAiProviderTests(unittest.TestCase):
     def test_the_default_pools_start_with_the_current_models(self):
         with mock.patch.dict('os.environ', {'XDS_OPENAI_IMAGE_MODEL': '', 'XDS_OPENAI_TEXT_MODEL': ''}):
             provider = OpenAiProvider()
-        self.assertEqual(('gpt-image-2.5-flare', 'gpt-6-sol'), (provider.image_models[0], provider.text_models[0]))
+        self.assertEqual(('gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-6-sol'), (provider.image_models[0], provider.fast_image_models[0], provider.text_models[0]))
+        self.assertEqual(set(provider.image_models), set(provider.fast_image_models))
         self.assertIn('gpt-6-luna', provider.text_models)
-        self.assertIn('gpt-image-1', provider.image_models)
+        # OpenAI has shut these down, so trying them would only take time.
+        self.assertFalse({'gpt-image-1', 'gpt-image-1.5'} & set(provider.image_models))
 
     def test_a_model_without_temperature_is_asked_again_without_it(self):
         provider = OpenAiProvider(image_model='m', text_model='reasoning')

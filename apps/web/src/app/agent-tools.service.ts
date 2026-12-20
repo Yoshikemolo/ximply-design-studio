@@ -11,7 +11,7 @@ import {
 import { cutSprites, removeSheet, sheetColour, trimPicture } from "../../../../packages/domain/src/sprites";
 import type { Layer } from "../../../../packages/domain/src/document";
 import { PAGE_PPI } from "../../../../packages/domain/src/rasterize";
-import {
+import { AGENT_QUALITIES, AgentQuality,
   AGENT_ACTIONS, AgentAction, AgentOutput, AgentPlan, AgentRequest, AgentResult, AgentScope, AgentSeparation, LibraryPrompt, SavedPrompt,
   filterPrompts, hiddenDefaults, promptLibrary, removePrompt, requestProblem, restoreDefaults, savePrompt, toggleFavourite,
 } from "../../../../packages/domain/src/agent-prompts";
@@ -49,6 +49,12 @@ interface Job {
  * the request cycle — capture the context, send it through the API, and insert the result as a
  * new object. The provider token never reaches the browser; the API holds it.
  */
+const QUALITY_KEY = "xds-agent-quality";
+function storedQuality(): AgentQuality {
+  let stored: string | null = null;
+  try { stored = localStorage.getItem(QUALITY_KEY); } catch { /* The usual one is used. */ }
+  return AGENT_QUALITIES.find((item) => item.quality === stored)?.quality ?? "balanced";
+}
 @Injectable({ providedIn: "root" })
 export class AgentToolsService {
   readonly scope = signal<AgentScope>("selection");
@@ -61,6 +67,14 @@ export class AgentToolsService {
   readonly detail = signal<AgentDetail>("auto");
   readonly separate = signal<AgentSeparation>("auto");
   readonly details = AGENT_DETAILS;
+  /** The quality of a picture, kept in this browser since it decides what the person pays. */
+  readonly quality = signal<AgentQuality>(storedQuality());
+  readonly qualities = AGENT_QUALITIES;
+  readonly qualityNote = computed(() => AGENT_QUALITIES.find((item) => item.quality === this.quality())!.note);
+  setQuality(quality: AgentQuality) {
+    this.quality.set(quality);
+    try { localStorage.setItem(QUALITY_KEY, quality); } catch { /* It lasts until the page closes. */ }
+  }
   /** The requests of the work in progress, or of the one that stopped halfway. */
   readonly progress = signal<{ done: number; total: number } | null>(null);
   readonly phase = signal<AgentPhase>("idle");
@@ -194,6 +208,7 @@ export class AgentToolsService {
     if (!context) { this.phase.set("idle"); this.outcome.set({ ok: false, text: this.editor.status() || "The context could not be captured." }); return false; }
     const provider = this.providers.active()!, dataPolicy = this.providers.current()?.dataPolicy;
     const request: AgentRequest = { provider, ...(dataPolicy ? { dataPolicy } : {}), prompt: this.prompt().trim(), action: this.action(), scope: this.scope(), creativity: this.creativity(), output: this.result(),
+      ...(vector ? {} : { quality: this.quality() }),
       ...(vector && this.pictures() ? { pictures: true } : {}), ...context };
     delete (request as Partial<typeof context>).frame;
     delete (request as Partial<typeof context>).count;
@@ -266,7 +281,7 @@ export class AgentToolsService {
   /** The request as it is now: what the person changes later does not alter it. */
   private job(): Job {
     const provider = this.providers.active()!, dataPolicy = this.providers.current()?.dataPolicy, page = this.editor.document();
-    const base: AgentRequest = { provider, ...(dataPolicy ? { dataPolicy } : {}), prompt: this.prompt().trim(), action: this.action(), scope: this.scope(), creativity: this.creativity(), output: "bitmap" };
+    const base: AgentRequest = { provider, ...(dataPolicy ? { dataPolicy } : {}), prompt: this.prompt().trim(), action: this.action(), scope: this.scope(), creativity: this.creativity(), output: "bitmap", quality: this.quality() };
     const title = this.actions.find((item) => item.action === base.action)?.title ?? "Generated";
     return { base, separate: this.canSeparate() ? this.separate() : "one", detail: this.detail(), layers: this.editor.agentLayers(this.scope()), page: { width: page.width, height: page.height, background: page.background },
       tab: this.editor.activeTabId(), name: base.prompt ? `${title}: ${base.prompt.slice(0, 60)}` : title, memo: new Map(), answers: new Map(), inserted: new Map() };
@@ -544,7 +559,7 @@ export function describe(request: AgentRequest): ContextItem[] {
   if (request.originalPng) items.push({ id: "original", label: "Original region as PNG", detail: kilobytes(request.originalPng.length * 0.75) });
   if (request.documentPng) items.push({ id: "document", label: request.part?.kind === "tile" ? "Whole picture as PNG" : "Whole document as PNG", detail: kilobytes(request.documentPng.length * 0.75) });
   if (request.selectionSvg) items.push({ id: "svg", label: "Drawing as SVG", detail: kilobytes(request.selectionSvg.length) });
-  items.push({ id: "modifiers", label: "Modifiers", detail: `${request.action}, ${request.output ?? "bitmap"}, ${Math.round(request.creativity * 100)}%` });
+  items.push({ id: "modifiers", label: "Modifiers", detail: `${request.action}, ${request.output ?? "bitmap"}, ${request.quality && request.output !== "plan" ? request.quality + ", " : ""}${Math.round(request.creativity * 100)}%` });
   return items;
 }
 function kilobytes(bytes: number): string { return `${Math.max(1, Math.round(bytes / 1024))} KB`; }

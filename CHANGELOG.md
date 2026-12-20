@@ -5,6 +5,7 @@ Application data and bundled Markdown are generated; do not edit them.
 
 [Unreleased](doc/changelog/Unreleased.md)
 
+- [0.21.0 — AI Tools use a more precise image model and let you choose the quality of a picture](doc/changelog/0.21.0.md)
 - [0.20.0 — Groups open and close in the Layers panel, have their own name and transparency, and collapse into one object or an image](doc/changelog/0.20.0.md)
 - [0.19.3 — The badge beside the logo shows what your licence includes](doc/changelog/0.19.3.md)
 - [0.19.2 — The delete buttons show their icon in the same red as their text](doc/changelog/0.19.2.md)
