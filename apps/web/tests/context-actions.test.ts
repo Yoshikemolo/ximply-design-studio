@@ -50,9 +50,11 @@ describe("object context actions", () => {
   it("hides a group, shows hidden members from Layers, and deletes it in one undo", () => {
     const e = setup();
     action(e, "a", "hide", true);
-    expect(e.document().layers.slice(1, 5).every(item => !item.visible)).toBe(true);
-    action(e, "a", "show", true);
+    // The group is what is hidden: its objects are not shown and keep their own marks.
+    expect(e.document().layers.map(item => e.isShown(item))).toEqual([true, false, false, false, false, true].slice(0, e.document().layers.length));
     expect(e.document().layers.every(item => item.visible)).toBe(true);
+    action(e, "a", "show", true);
+    expect(e.document().layers.every(item => e.isShown(item))).toBe(true);
     const before = structuredClone(e.document());
     action(e, "a", "delete", true); expect(ids(e)).toEqual(["outsideBack", "outsideFront"]);
     e.undo(); expect(e.document()).toEqual(before);

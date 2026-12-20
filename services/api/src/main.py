@@ -25,7 +25,7 @@ from .providers import Provider, default_providers
 from .vcs import ProjectStore, VcsError, vcs_router
 from .identity import (PERMISSIONS, AuditLog, IdentityConfig, IdentityError, KeycloakAdmin, KeycloakAdminClient,
                        TokenVerifier, require_free_space, require_permission, session_from_claims)
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 MAX_DOCUMENT = 35_000_000
 MAX_STORAGE = 512_000_000
@@ -427,7 +427,7 @@ class Envelope(BaseModel):
         if (self.origin == 'warp') != (self.warp is not None) or (self.editing == 'envelope') != bool(self.contents):
             raise ValueError('Invalid envelope')
         if any(layer.kind not in ('rectangle', 'ellipse', 'path') or layer.symbolId is not None or layer.guide is not None or layer.dimension is not None
-               or layer.procedural is not None or layer.envelope is not None or layer.groupPath is not None or layer.regroupPath is not None
+               or layer.procedural is not None or layer.envelope is not None or layer.collapsed is not None or layer.groupPath is not None or layer.regroupPath is not None
                for layer in self.contents):
             raise ValueError('Invalid envelope contents')
         return self
@@ -443,6 +443,47 @@ class GradientMesh(BaseModel):
     def one_colour_per_point(self):
         if len(self.colors) != len(self.mesh.nodes) or 'none' in self.colors:
             raise ValueError('A gradient mesh has one colour per mesh point')
+        return self
+
+
+class LayerGroup(BaseModel):
+    """What a group of layers has of its own, mirrored from the editor (ADR-0042)."""
+    model_config = ConfigDict(extra='forbid')
+    id: Annotated[str, Field(min_length=1, max_length=100)]
+    name: Annotated[str, Field(max_length=150)]
+    opacity: Annotated[Number, Field(ge=0, le=1)]
+    blend: Literal['source-over', 'multiply', 'screen', 'overlay', 'darken', 'lighten']
+    visible: Annotated[bool, Field(strict=True)]
+    locked: Annotated[bool, Field(strict=True)]
+
+
+def unique_groups(groups: list[LayerGroup]) -> list[LayerGroup]:
+    if len({group.id for group in groups}) != len(groups):
+        raise ValueError('Group identities must be unique')
+    return groups
+
+
+LayerGroups = Annotated[list[LayerGroup], Field(max_length=16000), AfterValidator(unique_groups)]
+
+
+class CollapsedSource(Point):
+    width: Annotated[Number, Field(ge=0.01, le=16384)]
+    height: Annotated[Number, Field(ge=0.01, le=16384)]
+
+
+class CollapsedGroup(BaseModel):
+    """A group kept whole inside one layer, mirrored from the editor (ADR-0042)."""
+    model_config = ConfigDict(extra='forbid')
+    layers: Annotated[list['Layer'], Field(min_length=1, max_length=1000)]
+    groups: LayerGroups
+    source: CollapsedSource
+
+    @model_validator(mode='after')
+    def plain_contents(self):
+        if any(layer.collapsed is not None or layer.symbolId is not None or layer.traceSourceId is not None or layer.guide is not None
+               or layer.dimension is not None or layer.procedural is not None or layer.regroupPath is not None
+               or (layer.envelope is not None and layer.envelope.editing == 'contents') for layer in self.layers):
+            raise ValueError('Invalid collapsed group contents')
         return self
 
 
@@ -472,6 +513,7 @@ class Layer(Point):
     fillPaint: FillPaint | None = None
     envelope: Envelope | None = None
     gradientMesh: GradientMesh | None = None
+    collapsed: CollapsedGroup | None = None
     dimension: Dimension | None = None
     procedural: Procedural | None = None
     regroupPath: Annotated[list[Annotated[str, Field(min_length=1, max_length=100)]], Field(max_length=16)] | None = None
@@ -489,7 +531,7 @@ class Layer(Point):
     @model_validator(mode='before')
     @classmethod
     def non_nullable_extensions(cls, value):
-        if isinstance(value, dict) and any(key in value and value[key] is None for key in ('curves', 'symbolId', 'traceSourceId', 'groupPath', 'flipX', 'flipY', 'skewX', 'guide', 'textLayout', 'typography', 'strokeStyle', 'lineEnds', 'brushStroke', 'fillPaint', 'envelope', 'gradientMesh', 'dimension', 'regroupPath', 'procedural', 'paintLayer')):
+        if isinstance(value, dict) and any(key in value and value[key] is None for key in ('curves', 'symbolId', 'traceSourceId', 'groupPath', 'flipX', 'flipY', 'skewX', 'guide', 'textLayout', 'typography', 'strokeStyle', 'lineEnds', 'brushStroke', 'fillPaint', 'envelope', 'gradientMesh', 'collapsed', 'dimension', 'regroupPath', 'procedural', 'paintLayer')):
             raise ValueError('Drawing extensions cannot be null')
         if isinstance(value, dict) and 'paintLayer' in value and (value['paintLayer'] is not True or value.get('kind') != 'image'):
             raise ValueError('Paint marker requires an image and true')
@@ -521,6 +563,9 @@ class Layer(Point):
         if self.gradientMesh is not None and (self.kind != 'path' or self.curves is not None or self.points or any(
                 value is not None for value in (self.envelope, self.brushStroke, self.dimension, self.procedural, self.guide, self.symbolId, self.fillPaint, self.lineEnds))):
             raise ValueError('A gradient mesh is a path layer whose mesh is its outline')
+        if self.collapsed is not None and (self.kind != 'path' or self.curves is not None or self.points or any(
+                value is not None for value in (self.envelope, self.gradientMesh, self.brushStroke, self.dimension, self.procedural, self.guide, self.symbolId, self.fillPaint, self.lineEnds))):
+            raise ValueError('A collapsed group is a path layer without an outline of its own')
         return self
 
     @field_validator('source')
@@ -531,6 +576,7 @@ class Layer(Point):
         return value
 
 
+CollapsedGroup.model_rebuild()
 Envelope.model_rebuild()
 
 
@@ -583,6 +629,7 @@ class Document(BaseModel):
     background: Paint
     layers: Annotated[list[Layer], Field(max_length=1000)]
     blends: Annotated[list[ObjectBlend], Field(max_length=150)] | None = None
+    groups: LayerGroups | None = None
     symbols: Annotated[list[SymbolDefinition], Field(max_length=100)] | None = None
     patterns: Annotated[list[PatternDefinition], Field(max_length=50)] | None = None
     swatches: Annotated[list[Swatch], Field(max_length=500)] | None = None
@@ -596,7 +643,8 @@ class Document(BaseModel):
         swatches = self.swatches or []
         if len({swatch.id for swatch in swatches}) != len(swatches):
             raise ValueError('Swatch identities must be unique')
-        painted = self.layers + [content for layer in self.layers if layer.envelope for content in layer.envelope.contents]
+        painted = self.layers + [content for layer in self.layers if layer.collapsed for content in layer.collapsed.layers]
+        painted += [content for layer in painted if layer.envelope for content in layer.envelope.contents]
         referenced = [layer.fillPaint.patternId for layer in painted if isinstance(layer.fillPaint, PatternPaint)]
         referenced += [swatch.patternId for swatch in swatches if isinstance(swatch, PatternSwatch)]
         if any(pattern_id not in pattern_ids for pattern_id in referenced):
@@ -609,6 +657,12 @@ class Document(BaseModel):
                 continue
             if self.version == 1:
                 raise ValueError('Envelopes require native format 2')
+        if self.version == 1 and ('groups' in self.model_fields_set or any(layer.collapsed is not None for layer in self.layers)):
+            raise ValueError('Group properties and collapsed groups require native format 2')
+        library = [symbol.layer for symbol in self.symbols or []] + [layer for pattern in patterns for layer in pattern.layers]
+        library += [content for layer in painted + library if layer.envelope for content in layer.envelope.contents]
+        if any(layer.collapsed is not None for layer in library):
+            raise ValueError('Only a layer of the document may hold a collapsed group')
         if self.version == 1 and any(layer.gradientMesh is not None for layer in self.layers):
             raise ValueError('Gradient meshes require native format 2')
         for layer in self.layers:
@@ -623,7 +677,7 @@ class Document(BaseModel):
     @model_validator(mode='before')
     @classmethod
     def non_nullable_symbols(cls, value):
-        if isinstance(value, dict) and any(key in value and value[key] is None for key in ('symbols', 'blends', 'patterns', 'swatches')):
+        if isinstance(value, dict) and any(key in value and value[key] is None for key in ('symbols', 'blends', 'groups', 'patterns', 'swatches')):
             raise ValueError('Document extensions cannot be null')
         return value
 

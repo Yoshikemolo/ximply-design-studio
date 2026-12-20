@@ -1361,12 +1361,13 @@
             @if (panel === "properties") {
               <div class="properties-content">
               @if (editor.selected(); as layer) {
+                @let grouped = editor.selectedGroup()?.group;
                 <div class="selected-kind">
-                  <span class="kind-dot"></span>{{ layer.name
+                  <span class="kind-dot"></span>{{ grouped ? groupLabel(grouped, editor.selectedLayers()) : layer.name
                   }}<span class="header-spacer"></span
-                  ><small>{{ layer.kind }}</small>
+                  ><small>{{ grouped ? t("Object group") : layer.collapsed ? t("Single object") : layer.kind }}</small>
                 </div>
-                <fieldset [disabled]="layer.locked">
+                <fieldset [disabled]="editor.isEffectivelyLocked(layer)">
                   <div class="section-label">{{ t("Transform") }} · {{ preferences.distanceUnit() }}</div>
                   <div class="property-grid">
                     <label
@@ -1407,7 +1408,7 @@
                         min="0"
                         max="1"
                         step=".05"
-                        [value]="layer.opacity"
+                        [value]="(grouped ?? layer).opacity"
                         (change)="patchNumber('opacity', $event)"
                     /></label>
                   </div>
@@ -1426,7 +1427,7 @@
                   <label class="wide-label"
                     >{{ t("Blend mode")
                     }}<select
-                      [value]="layer.blend"
+                      [value]="(grouped ?? layer).blend"
                       (change)="
                         editor.updateLayer({ blend: $any(text($event)) })
                       "
@@ -1599,63 +1600,118 @@
                   +
                 </button>
               </div>
-              <div class="layer-list">
-                @for (
-                  layer of editor.document().layers.slice().reverse();
-                  track layer.id
-                ) {
+              <div class="layer-list" (keydown)="pressRow($event)" (dragend)="dropMark.set(null)" (dragleave)="dropMark.set(null)">
+                @for (row of layerRows(); track row.key) {
+                  @let mark = dropMark()?.key === row.key ? dropMark()!.place : null;
+                  @let taken = rowSelection(row);
+                  @if (row.kind === "group") {
+                    @let name = groupLabel(row.group, row.members);
+                    <div
+                      class="layer-row group-row"
+                      [style.--depth]="row.depth"
+                      [class.selected]="taken === 'whole'"
+                      [class.holds-selection]="taken === 'part'"
+                      [class.drop-above]="mark === 'above'" [class.drop-below]="mark === 'below'" [class.drop-inside]="mark === 'inside'"
+                      [draggable]="renaming() !== row.key && !editor.isEffectivelyLocked(row.members[0])"
+                      (contextmenu)="openGroupContext($event, row)"
+                      (dragstart)="dragLayer($event, row.path)"
+                      (dragover)="overLayer($event, row)"
+                      (drop)="dropLayer($event, row.path)"
+                    >
+                      <button
+                        class="visibility"
+                        [title]="t(row.group.visible ? 'Hide group' : 'Show group')"
+                        [attr.aria-label]="t(row.group.visible ? 'Hide group' : 'Show group') + ': ' + name"
+                        [class.muted]="!row.group.visible"
+                        (click)="editor.setGroup(row.path, { visible: !row.group.visible })"
+                      ><span class="row-icon eye" aria-hidden="true"></span></button>
+                      <button
+                        class="group-toggle"
+                        [attr.aria-expanded]="row.expanded"
+                        [attr.aria-label]="t('Contents') + ': ' + name"
+                        [title]="t(row.expanded ? 'Hide the contents of the group' : 'Show the contents of the group')"
+                        (click)="toggleGroupRow(row.path)"
+                      ></button>
+                      @if (renaming() === row.key) {
+                        <ng-container *ngTemplateOutlet="layerName; context: { row, name }"></ng-container>
+                      } @else {
+                        <button class="layer-select" [attr.aria-pressed]="taken === 'whole'" (click)="editor.selectGroup(row.path, $event.shiftKey)" (dblclick)="startRename(row.key)">
+                          <span class="layer-thumb group-thumb"><span class="row-icon group" aria-hidden="true"></span></span>
+                          <span [class.dimmed]="!editor.isShown(row.members[0]) && row.group.visible">{{ name }}</span>
+                          <small class="group-count" [attr.aria-label]="row.members.length + ' ' + t('objects')">{{ row.members.length }}</small>
+                        </button>
+                      }
+                      <button
+                        class="lock"
+                        [title]="t(row.group.locked ? 'Unlock group' : 'Lock group')"
+                        [attr.aria-label]="t(row.group.locked ? 'Unlock group' : 'Lock group') + ': ' + name"
+                        [class.muted]="!row.group.locked"
+                        (click)="editor.setGroup(row.path, { locked: !row.group.locked })"
+                      ><span class="row-icon" [class.closed]="row.group.locked" [class.open]="!row.group.locked" aria-hidden="true"></span></button>
+                    </div>
+                  } @else {
+                  @let layer = row.layer;
                   <div
                     class="layer-row"
+                    [class.nested]="row.depth > 0"
+                    [style.--depth]="row.depth"
                     (contextmenu)="openLayerContext($event, layer.id)"
-                    [draggable]="!layer.locked && !isGeneratedBlendLayer(layer.id)"
+                    [draggable]="renaming() !== row.key && !editor.isEffectivelyLocked(layer) && !isGeneratedBlendLayer(layer.id)"
                     (dragstart)="dragLayer($event, layer.id)"
-                    (dragover)="$event.preventDefault()"
+                    (dragover)="overLayer($event, row)"
                     (drop)="dropLayer($event, layer.id)"
-                    [class.selected]="editor.selectedLayers().includes(layer)"
+                    [class.selected]="!!taken"
+                    [class.drop-above]="mark === 'above'" [class.drop-below]="mark === 'below'"
                   >
                     <button
                       class="visibility"
                       [title]="t(layer.visible ? 'Hide layer' : 'Show layer')"
                       (click)="editor.toggle(layer.id, 'visible')"
                       [attr.aria-label]="
-                        t(layer.visible ? 'Hide layer' : 'Show layer')
+                        t(layer.visible ? 'Hide layer' : 'Show layer') + ': ' + layer.name
                       "
                       [class.muted]="!layer.visible"
                     >
-                      <img src="/assets/icons/eye.svg" alt="" /></button
-                    ><button
+                      <span class="row-icon eye" aria-hidden="true"></span></button
+                    >
+                    @if (renaming() === row.key) {
+                      <ng-container *ngTemplateOutlet="layerName; context: { row, name: layer.name }"></ng-container>
+                    } @else {
+                    <button
                       class="layer-select"
-                      (click)="editor.selectLayer(layer.id, $event.shiftKey)"
+                      [attr.aria-pressed]="!!taken"
+                      [title]="isGeneratedBlendLayer(layer.id) ? t('Expand the blend to edit intermediate objects.') : layer.name"
+                      (click)="selectLayerRow(layer, $event.shiftKey)"
+                      (dblclick)="startRename(row.key)"
                     >
                       <span
                         class="layer-thumb"
                         [style.background]="
-                          layer.kind === 'image' ? '#394156' : layer.fill
+                          layer.kind === 'image' || layer.collapsed ? '#394156' : layer.fill
                         "
-                        ><img
+                        >@if (layer.collapsed) {<span class="row-icon collapsed-group" aria-hidden="true"></span>} @else {<img
                           [src]="
                             '/assets/icons/' +
                             (layer.kind === 'path' ? 'pencil' : layer.kind) +
                             '.svg'
                           "
-                          alt="" /></span
-                      ><span
-                        >{{ layer.groupPath?.length ? "▸ " : ""
-                        }}{{ layer.name }}</span
-                      ></button
-                    ><button class="layer-exact-select" [disabled]="layer.locked || !layer.visible || isGeneratedBlendLayer(layer.id)" [title]="t(isGeneratedBlendLayer(layer.id) ? 'Expand the blend to edit intermediate objects.' : 'Edit object individually')" [attr.aria-label]="t('Edit object individually') + ': ' + layer.name" (click)="editor.selectLayerExact(layer.id, $event.shiftKey)"><img src="/assets/icons/direct.svg" alt="" /></button
-                    ><button
+                          alt="" />}</span
+                      ><span [class.dimmed]="layer.visible && !editor.isShown(layer)">{{ layer.name }}</span></button
+                    >
+                    }
+                    <button
                       class="lock"
                       [title]="t(layer.locked ? 'Unlock layer' : 'Lock layer')"
                       (click)="editor.toggle(layer.id, 'locked')"
                       [attr.aria-label]="
-                        t(layer.locked ? 'Unlock layer' : 'Lock layer')
+                        t(layer.locked ? 'Unlock layer' : 'Lock layer') + ': ' + layer.name
                       "
                       [class.muted]="!layer.locked"
                     >
-                      <img [src]="'/assets/icons/' + (layer.locked ? 'lock' : 'unlock') + '.svg'" alt="" />
+                      <span class="row-icon" [class.closed]="layer.locked" [class.open]="!layer.locked" aria-hidden="true"></span>
                     </button>
                   </div>
+                  }
                 } @empty {
                   <div class="empty-layers">
                     {{ t("Create freely. Keep every layer.") }}
@@ -1688,6 +1744,9 @@
 @if (mobile()) {
   <div class="autosave-float"><ng-container *ngTemplateOutlet="autosaveNotice"></ng-container></div>
 }
+<ng-template #layerName let-row="row" let-name="name">
+  <input #nameField class="layer-name-input" type="text" maxlength="150" [value]="name" [attr.aria-label]="t('Rename') + ': ' + name" (keydown)="renameKey($event, row)" (blur)="endRename(row, nameField.value)" />
+</ng-template>
 <ng-template #autosaveNotice>
   @if (autosave.notice(); as notice) {
     <span class="autosave-notice" [class.problem]="notice.kind !== 'saved'" aria-hidden="true" [title]="autosave.text(notice, locale())"><img [src]="'/assets/icons/' + (notice.kind === 'saved' ? 'autosave' : 'info') + '.svg'" alt="" /><span>{{ autosave.text(notice, locale()) }}</span></span>

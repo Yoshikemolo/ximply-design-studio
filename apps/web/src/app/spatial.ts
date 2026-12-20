@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Layer, StudioDocument } from '../../../../packages/domain/src/document';
 import { CanvasRenderer } from '../../../../packages/renderer/src/canvas-renderer';
+import { resolveGroups } from '../../../../packages/domain/src/groups';
 
 /** A spatial preview the shell can drive after it is built. */
 export interface SpatialPreview {
@@ -68,12 +69,13 @@ export async function createSpatialPreview(
   scene.add(background);
   geometries.push(background.geometry);
   materials.push(background.material);
-  const planes = spatialPlanes(document.layers.filter((layer) => layer.visible && !layer.guide));
+  const planes = spatialPlanes(resolveGroups(document).layers.filter((layer) => layer.visible && !layer.guide));
   let index = 0;
   for (const plane of planes) {
     const single = {
       ...document,
       background: '#ffffff',
+      groups: document.groups?.map((group) => ({ ...group, blend: 'source-over' as const })),
       layers: plane.map((layer) => ({ ...layer, blend: 'source-over' as const })),
     };
     const canvas = await canvasRenderer.export(single, true);

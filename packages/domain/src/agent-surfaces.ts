@@ -1,4 +1,5 @@
 import { type Layer } from "./document";
+import { heldLayers } from "./collapsed-group";
 import { worldPoint } from "./curves";
 import { MAX_RASTER_PIXELS, MAX_RASTER_SIDE, PAGE_PPI, paintArea, type Box } from "./rasterize";
 
@@ -196,7 +197,7 @@ export function largestPpi(layers: readonly Layer[]): number {
 export function detailPpi(detail: AgentDetail, layers: readonly Layer[], rescale: boolean): number | null {
   if (detail === "model" || !layers.length) return null;
   if (typeof detail === "number") return detail;
-  const densities = layers.filter((layer) => layer.kind === "image").map((layer) => (pictureSize(layer.source)?.width ?? 0) / layer.width);
+  const densities = heldLayers(layers).filter((layer) => layer.kind === "image").map((layer) => (pictureSize(layer.source)?.width ?? 0) / layer.width);
   const density = Math.max(0, ...densities) * (rescale ? 2 : 1);
   return density > 0 ? Math.max(1, Math.min(density * PAGE_PPI, largestPpi(layers))) : null;
 }

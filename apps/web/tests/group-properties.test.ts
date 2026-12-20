@@ -33,13 +33,14 @@ describe('properties of a group', () => {
     expect([layer(e, 'a').fill, layer(e, 'b').fill]).toEqual(['#111111', '#111111']);
   });
 
-  it('shares the stroke, its width and the transparency of the selection', () => {
+  it('shares the stroke and its width, and gives the transparency to the group as a whole', () => {
     const e = grouped();
     e.updateLayer({ strokeWidth: 8 });
     expect([layer(e, 'a').strokeWidth, layer(e, 'b').strokeWidth]).toEqual([8, 8]);
     e.updateLayer({ stroke: '#00ff00', opacity: 0.5 });
     expect([layer(e, 'a').stroke, layer(e, 'b').stroke]).toEqual(['#00ff00', '#00ff00']);
-    expect([layer(e, 'a').opacity, layer(e, 'b').opacity]).toEqual([0.5, 0.5]);
+    expect(e.selectedGroup()?.group.opacity).toBe(0.5);
+    expect([layer(e, 'a').opacity, layer(e, 'b').opacity]).toEqual([1, 1]);
     expect(layer(e, 'outside').strokeWidth).toBe(2);
   });
 

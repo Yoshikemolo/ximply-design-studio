@@ -1,4 +1,4 @@
-import { materializeProcedural, projectionCurves, projectionDash } from "../../domain/src/procedural";
+import { projectionCurves, projectionDash } from "../../domain/src/procedural";
 import { dimensionGeometry, dimensionLabelLayout } from "../../domain/src/dimensions";
 import { lineEndGeometry, pathLineEnds, LineEnd } from "../../domain/src/line-endings";
 import { brushOutline } from "../../domain/src/brush-stroke";
@@ -10,7 +10,8 @@ import { worldPoint } from "../../domain/src/curves";
 import { CurvePath } from "../../domain/src/curves";
 import { Layer, StudioDocument } from "../../domain/src/document";
 import { gradientGeometry, PatternDefinition, renderedStops } from "../../domain/src/paint";
-import { materializeEnvelopes } from "../../domain/src/envelope";
+import { drawnDocument, heldLayers, materializeCollapsed } from "../../domain/src/collapsed-group";
+import { isPaintedGroup, paintedTree, Painted, resolveGroups } from "../../domain/src/groups";
 import { meshFacets } from "../../domain/src/gradient-mesh";
 /** Makes the off-screen canvas a pattern tile is drawn on. */
 export type CanvasFactory = (width: number, height: number) => HTMLCanvasElement;
@@ -49,7 +50,7 @@ export class CanvasRenderer {
   }
   prune(layers: Layer[]) {
     const active = new Set(
-      layers.filter((l) => l.kind === "image").map((l) => l.source),
+      heldLayers(layers).filter((l) => l.kind === "image").map((l) => l.source),
     );
     for (const key of this.images.keys())
       if (!active.has(key)) this.images.delete(key);
@@ -117,15 +118,11 @@ export class CanvasRenderer {
     }
     const hairline = 1 / Math.max(0.1, interaction.zoom || 1);
     this.usePatterns(document, ctx);
-    for (const layer of materializeEnvelopes(materializeProcedural(document)).layers)
-      if (layer.visible && !layer.guide)
-        this.layer(
-          ctx,
-          interaction.outline ? this.asOutline(layer, hairline, interaction.outlineInk ?? "#20262f") : layer,
-          ready,
-          interaction.outline ? undefined : painting?.id === layer.id ? painting.canvas : undefined,
-        );
-    const selected = document.layers.filter(
+    const drawn = drawnDocument(document), shown = drawn.layers.filter((layer) => layer.visible && !layer.guide);
+    // The outline view shows no transparency, of groups either.
+    if (interaction.outline) for (const layer of shown) this.layer(ctx, this.asOutline(layer, hairline, interaction.outlineInk ?? "#20262f"), ready);
+    else this.painted(ctx, paintedTree(shown, drawn.groups), view ? [view.scale, 0, 0, view.scale, -view.x * view.scale, -view.y * view.scale] : [1, 0, 0, 1, 0, 0], ready, painting);
+    const selected = resolveGroups(document).layers.filter(
       (l) =>
         (Array.isArray(selection)
           ? selection.includes(l.id)
@@ -210,6 +207,29 @@ export class CanvasRenderer {
       this.transform(ctx, other);
       this.anchors(ctx, other, { ...interaction.anchors!, selected: info.selected, handles: info.handles, hover: null }, true, unit, size);
       ctx.restore();
+    }
+  }
+  /**
+   * Paints artwork in order. The members of a group with an opacity or a blend mode of its own
+   * are painted together on a transparent surface, and the group has its opacity and its blend
+   * mode when that surface meets what is below, so its members never show through each other.
+   */
+  private painted(ctx: CanvasRenderingContext2D, items: Painted[], page: [number, number, number, number, number, number], ready: () => void, painting?: { id: string; canvas: HTMLCanvasElement }) {
+    for (const item of items) {
+      if (!isPaintedGroup(item)) { this.layer(ctx, item, ready, painting?.id === item.id ? painting.canvas : undefined); continue; }
+      if (item.group.opacity === 0) continue;
+      const surface = this.createCanvas(ctx.canvas.width, ctx.canvas.height), inner = surface.getContext("2d");
+      if (!inner) continue;
+      inner.setTransform(...page);
+      this.painted(inner, item.items, page, ready, painting);
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = item.group.opacity;
+      ctx.globalCompositeOperation = item.group.blend;
+      ctx.drawImage(surface, 0, 0);
+      ctx.restore();
+      // The memory goes back at once; a page may be drawn many times a second.
+      surface.width = surface.height = 0;
     }
   }
   /** Anchors and handles of one path, solid where chosen and hollow elsewhere. */
@@ -628,7 +648,7 @@ export class CanvasRenderer {
   }
   private async decodeImages(document: StudioDocument) {
     await Promise.all(
-      document.layers
+      resolveGroups(materializeCollapsed(document)).layers
         .filter((l) => l.kind === "image" && l.source && l.visible)
         .map(async (l) => {
           let image = this.images.get(l.source);

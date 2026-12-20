@@ -30,7 +30,8 @@ const ES: Record<GuidePage, ReadingDocument> = {
           ["Copiar un color", "Cuentagotas", "I"],
         ],
       }, "También hay herramientas para planos (muros, puertas, ventanas y cotas), degradados, símbolos y retoque.",
-        "Para recortar una imagen, abre las opciones de las Tijeras y elige Recortar imagen: arrastra el área que quieras conservar y pulsa Intro. Las Tijeras y la Cuchilla también dividen imágenes."] },
+        "Para recortar una imagen, abre las opciones de las Tijeras y elige Recortar imagen: arrastra el área que quieras conservar y pulsa Intro. Las Tijeras y la Cuchilla también dividen imágenes.",
+        "Para manejar varios objetos como uno, selecciónalos y pulsa Ctrl+G. En Capas, el grupo se abre y se cierra con su flecha, un doble clic cambia su nombre, y su opacidad y su modo de mezcla están en Propiedades. Su menú, con el botón derecho, lo colapsa en un solo objeto, que puede volver a ser un grupo, o en una imagen con fondo transparente."] },
       { title: "3. Muévete y corrige", blocks: [[
         "Desplazar la vista: mantén pulsada la barra espaciadora y arrastra.",
         "Ajustar el dibujo a la ventana: Ctrl+0 (en Mac, Cmd en lugar de Ctrl).",
@@ -134,7 +135,8 @@ const EN: Record<GuidePage, ReadingDocument> = {
           ["Copy a colour", "Eyedropper", "I"],
         ],
       }, "There are also tools for floor plans (walls, doors, windows and dimensions), gradients, symbols and retouching.",
-        "To crop a picture, open the options of the Scissors and choose Crop picture: drag the area to keep and press Enter. The Scissors and the Knife also divide pictures."] },
+        "To crop a picture, open the options of the Scissors and choose Crop picture: drag the area to keep and press Enter. The Scissors and the Knife also divide pictures.",
+        "To handle several objects as one, select them and press Ctrl+G. In Layers, the group opens and closes with its arrow, a double click changes its name, and its opacity and blend mode are in Properties. Its menu, with the right button, collapses it into a single object, which can turn back into a group, or into an image with a transparent background."] },
       { title: "3. Move around and correct", blocks: [[
         "Move the view: hold the space bar and drag.",
         "Fit the drawing in the window: Ctrl+0 (on a Mac, Cmd instead of Ctrl).",

@@ -1,6 +1,8 @@
 /** Convert to pixel image (FEAT-0030): what is drawn, where the picture goes and its pixel box. */
 import { Layer, StudioDocument, strokeBounds } from "./document";
 import { worldPoint } from "./curves";
+import { materializeCollapsed } from "./collapsed-group";
+import { resolveGroups } from "./groups";
 
 /** Resolutions offered for Convert to pixel image; the page is 72 units per inch. */
 export const RASTER_RESOLUTIONS = [72, 150, 300] as const;
@@ -43,6 +45,7 @@ export function validRasterOptions(options: RasterOptions): boolean {
  * as in PNG export. Returns null when nothing would be drawn.
  */
 export function rasterTarget(document: StudioDocument, selectedIds: readonly string[]): RasterTarget | null {
+  document = resolveGroups(document);
   const chosen = new Set(selectedIds);
   const whole = chosen.size === 0;
   const indices: number[] = [];
@@ -67,7 +70,7 @@ export function rasterTarget(document: StudioDocument, selectedIds: readonly str
  * so this box only needs to be large enough, not exact.
  */
 export function paintArea(layers: readonly Layer[]): Box {
-  const points = layers.flatMap((layer) => {
+  const points = materializeCollapsed({ layers } as StudioDocument).layers.flatMap((layer) => {
     const local = strokeBounds(layer);
     const pad = 32 + Math.max(layer.fontSize || 0, 0) + Math.max(layer.adjustments?.blur ?? 0, 0) * 3;
     const x0 = local.x - pad, y0 = local.y - pad, x1 = local.x + local.width + pad, y1 = local.y + local.height + pad;

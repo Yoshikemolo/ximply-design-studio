@@ -1457,6 +1457,35 @@ fieldset .property-row {
   padding: 3px 9px;
   border-left: 2px solid transparent;
 }
+/* Each group that holds the row moves its name in, up to where it would not fit; an object lines up with the names of the groups beside it. */
+.layer-row > .visibility { flex-shrink: 0; margin-right: calc(min(var(--depth, 0), 5) * 12px); }
+.layer-row.nested:not(.group-row) > .visibility { margin-right: calc(min(var(--depth, 0), 5) * 12px + 23px); }
+.layer-row.holds-selection { border-left-color: var(--accent); }
+.layer-row.drop-above { box-shadow: inset 0 2px var(--accent); }
+.layer-row.drop-below { box-shadow: inset 0 -2px var(--accent); }
+.layer-row.drop-inside { box-shadow: inset 0 0 0 2px var(--accent); }
+.group-toggle {
+  width: 20px;
+  height: 24px;
+  flex-shrink: 0;
+  padding: 0;
+}
+.group-toggle::before {
+  content: "";
+  display: block;
+  width: 11px;
+  height: 11px;
+  margin: auto;
+  background-color: var(--muted);
+  mask: url("/assets/icons/panel-chevron.svg") no-repeat center / contain;
+  -webkit-mask: url("/assets/icons/panel-chevron.svg") no-repeat center / contain;
+  transition: transform 0.12s ease;
+}
+.group-toggle[aria-expanded="false"]::before { transform: rotate(-90deg); }
+.group-thumb { background: #394156; }
+.layer-select > .group-count { margin-left: auto; flex-shrink: 0; color: var(--muted); font-size: 9px; }
+.layer-select > .dimmed { opacity: 0.5; }
+.layer-name-input { flex: 1; min-width: 0; height: 25px; font-size: 10px; }
 .layer-row.selected {
   background: var(--selected);
   border-left-color: var(--accent);
@@ -1469,7 +1498,7 @@ fieldset .property-row {
   font-size: 10px;
   padding: 4px;
 }
-.layer-select > span:last-child {
+.layer-select > span:not(.layer-thumb) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1494,10 +1523,22 @@ fieldset .property-row {
   width: 22px;
   padding: 2px;
 }
-.visibility img,
-.lock img {
+/* The icons of a row take the colour of its text, as a mask over it. */
+.row-icon {
+  display: block;
   width: 13px;
+  height: 13px;
+  margin: auto;
+  background: currentColor;
+  mask: no-repeat center / contain;
+  -webkit-mask: no-repeat center / contain;
 }
+.row-icon.eye { mask-image: url("/assets/icons/eye.svg"); -webkit-mask-image: url("/assets/icons/eye.svg"); }
+.row-icon.closed { mask-image: url("/assets/icons/lock.svg"); -webkit-mask-image: url("/assets/icons/lock.svg"); }
+.row-icon.open { mask-image: url("/assets/icons/unlock.svg"); -webkit-mask-image: url("/assets/icons/unlock.svg"); }
+.row-icon.group { mask-image: url("/assets/icons/group.svg"); -webkit-mask-image: url("/assets/icons/group.svg"); }
+.row-icon.collapsed-group { mask-image: url("/assets/icons/collapsed-group.svg"); -webkit-mask-image: url("/assets/icons/collapsed-group.svg"); }
+.layer-thumb > .row-icon { color: #ffffffcc; }
 .muted {
   opacity: 0.3;
 }
@@ -2325,8 +2366,6 @@ textarea,
   filter: var(--icon);
 }
 .blend-hint { color: var(--muted); font-size: 10px; line-height: 1.5; }
-.layer-exact-select { width: 24px; flex-shrink: 0; padding: 4px; }
-.layer-exact-select img { width: 15px; height: 15px; }
 
 /* Cursor projections stay in the same displayed coordinate space as ruler ticks. */
 .ruler-cursor-marker { position: absolute; z-index: 1; background: #258bff; pointer-events: none; }

@@ -1,10 +1,12 @@
-import { Procedural, materializeProcedural, projectionCurves, projectionDash, syncProcedurals, validProcedural, validateProcedurals, resizeProcedural } from "./procedural";
+import { Procedural, projectionCurves, projectionDash, syncProcedurals, validProcedural, validateProcedurals, resizeProcedural } from "./procedural";
 import { Dimension, dimensionGeometry, dimensionLabelLayout, validDimension } from "./dimensions";
 import { LineEnds, lineEndGeometry, pathLineEnds, validLineEnds } from "./line-endings";
 import { BrushStroke, brushOutline, brushOutlineSvg, validBrushStroke } from "./brush-stroke";
 import { FillPaint, MAX_PATTERNS, MAX_PATTERN_LAYERS, MAX_SWATCHES, PatternDefinition, Swatch, gradientGeometry, renderedStops, validFillPaint, validSwatch } from "./paint";
 import { ObjectBlend, syncBlends, validateBlends } from "./object-blend";
-import { Envelope, envelopeShell, mapMesh, materializeEnvelopes } from "./envelope";
+import { Envelope, envelopeShell, mapMesh } from "./envelope";
+import { LayerGroup, Painted, isPaintedGroup, paintedTree, pruneGroups, validGroups } from "./groups";
+import { CollapsedGroup, collapsedShell, drawnDocument, hitsCollapsed } from "./collapsed-group";
 import { GradientMesh, meshFacets, validGradientMesh } from "./gradient-mesh";
 import { FONT_FAMILIES, layoutText, TextLayoutOptions, TextTypography, TextMeasurement } from "./text-layout";
 import {
@@ -68,6 +70,8 @@ export interface Layer {
   envelope?: Envelope;
   /** Colours that blend across a mesh, as the Mesh tool makes them; the mesh is the outline. */
   gradientMesh?: GradientMesh;
+  /** A group collapsed into this one object; the layer has no outline of its own. */
+  collapsed?: CollapsedGroup;
   dimension?: Dimension;
   procedural?: Procedural;
   points: Point[];
@@ -93,6 +97,8 @@ export interface StudioDocument {
   version: 1 | 2;
   symbols?: SymbolDefinition[];
   blends?: ObjectBlend[];
+  /** What groups have of their own; a group without a record has the default values. */
+  groups?: LayerGroup[];
   /** Pattern tiles the fills of the document may repeat. */
   patterns?: PatternDefinition[];
   /** The swatches of the document, as its Swatches panel lists them. */
@@ -222,6 +228,7 @@ export function hitTest(layer: Layer, point: Point): boolean {
     if(d.arc){const a=d.arc,delta=a.endAngle-a.startAngle,theta=Math.atan2(point.y-a.center.y,point.x-a.center.x);const progress=((theta-a.startAngle)*Math.sign(delta)+Math.PI*2)%(Math.PI*2);return Math.abs(Math.hypot(point.x-a.center.x,point.y-a.center.y)-a.radius)<=pad && progress<=Math.abs(delta);}
     return false;
   }
+  if (layer.collapsed) return hitsCollapsed(layer, point);
   const p = localPoint(layer, point),
     pad = Math.max(5, layer.strokeWidth * (layer.strokeStyle?.alignment === "outside" ? 1 : 0.5));
   // An envelope is picked anywhere inside its box, as the objects it holds fill it.
@@ -489,10 +496,25 @@ export function parseDocument(text: string): StudioDocument {
       swatchIds.add(swatch.id);
     }
   }
+  if (value["groups"] !== undefined && (value["version"] !== 2 || !validGroups(value["groups"]))) throw new Error("Invalid group properties.");
+  // Collapsed groups: the objects they hold are checked with the other layers.
+  const collapsedLayers: unknown[] = [];
+  for (const layer of value["layers"] as Record<string, unknown>[]) {
+    if (!record(layer) || layer["collapsed"] === undefined) continue;
+    const held = collapsedShell(layer["collapsed"]);
+    if (value["version"] !== 2 || !held || layer["kind"] !== "path" || layer["curves"] !== undefined ||
+      !Array.isArray(layer["points"]) || layer["points"].length > 0 ||
+      ["envelope", "gradientMesh", "brushStroke", "dimension", "procedural", "guide", "symbolId", "fillPaint", "lineEnds"].some((key) => layer[key] !== undefined))
+      throw new Error("Invalid collapsed group.");
+    collapsedLayers.push(...held);
+  }
+  // Nothing but a layer of the document may hold a collapsed group.
+  if ([...definitions.map((s) => s.layer), ...patternLayers].some((layer) => (layer as Record<string, unknown>)["collapsed"] !== undefined))
+    throw new Error("Invalid collapsed group.");
   // Envelopes: their contents are checked with the other layers, and contents being edited
   // must be in the document under the envelope's group.
   const envelopeLayers: unknown[] = [];
-  for (const layer of value["layers"] as Record<string, unknown>[]) {
+  for (const layer of [...value["layers"], ...collapsedLayers] as Record<string, unknown>[]) {
     if (!record(layer) || layer["envelope"] === undefined) continue;
     const contents = envelopeShell(layer["envelope"]);
     if (value["version"] !== 2 || !contents || layer["kind"] !== "path" || layer["curves"] !== undefined ||
@@ -505,7 +527,7 @@ export function parseDocument(text: string): StudioDocument {
       throw new Error("Invalid envelope.");
     envelopeLayers.push(...contents);
   }
-  for (const layer of value["layers"] as Record<string, unknown>[]) {
+  for (const layer of [...value["layers"], ...collapsedLayers] as Record<string, unknown>[]) {
     if (!record(layer) || layer["gradientMesh"] === undefined) continue;
     if (value["version"] !== 2 || !validGradientMesh(layer["gradientMesh"]) || layer["kind"] !== "path" || layer["curves"] !== undefined ||
       !Array.isArray(layer["points"]) || layer["points"].length > 0 ||
@@ -518,6 +540,7 @@ export function parseDocument(text: string): StudioDocument {
     ...definitions.map((s) => s.layer),
     ...patternLayers,
     ...envelopeLayers,
+    ...collapsedLayers,
   ]) {
     if (
       !record(layer) ||
@@ -718,7 +741,7 @@ export function parseDocument(text: string): StudioDocument {
   }
   validateBlends(value as unknown as StudioDocument);
   validateProcedurals(value as unknown as StudioDocument);
-  const normalized = syncProcedurals(syncBlends({ ...value, version: 2 } as unknown as StudioDocument));
+  const normalized = pruneGroups(syncProcedurals(syncBlends({ ...value, version: 2 } as unknown as StudioDocument)));
   for (const layer of normalized.layers.filter(l => l.procedural)) {
     if (![layer.x, layer.y, layer.rotation].every(n => finite(n, -100000, 100000)) || ![layer.width, layer.height].every(n => finite(n, MIN_LAYER_SIZE, 16384))) throw new Error("Generated procedural geometry exceeds document bounds.");
   }
@@ -792,10 +815,13 @@ function svgFill(l: Layer, index: number | string, patterns: Map<string, Pattern
 
 export function svgExport(doc: StudioDocument, measure?: TextMeasurement): string {
   const patterns = new Map((doc.patterns ?? []).map((pattern) => [pattern.id, pattern]));
-  const shapes = materializeEnvelopes(materializeProcedural(doc)).layers
-    .filter((l) => l.visible && !l.guide)
-    .map((l, layerIndex) => svgLayer(l, layerIndex, patterns, measure))
-    .join("\n");
+  const drawn = drawnDocument(doc);
+  let layerIndex = 0;
+  // A group with an opacity or a blend mode is painted as a whole, which is what an isolated SVG group does.
+  const paintAll = (items: Painted[]): string => items.map((item) => isPaintedGroup(item)
+    ? `<g opacity="${item.group.opacity}" style="isolation:isolate;mix-blend-mode:${item.group.blend === "source-over" ? "normal" : item.group.blend}">${paintAll(item.items)}</g>`
+    : svgLayer(item, layerIndex++, patterns, measure)).join("\n");
+  const shapes = paintAll(paintedTree(drawn.layers.filter((l) => l.visible && !l.guide), drawn.groups));
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${doc.width}" height="${doc.height}" viewBox="0 0 ${doc.width} ${doc.height}"><rect width="100%" height="100%" fill="${doc.background}"/>${shapes}</svg>`;
 }
 

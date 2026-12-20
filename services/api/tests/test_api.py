@@ -747,6 +747,70 @@ class NativeDrawingTests(unittest.TestCase):
         self.document['swatches'] = [{'id': 'p', 'name': 'P', 'kind': 'pattern', 'patternId': 'missing'}]
         self.assert_invalid(self.document)
 
+    def group(self, identifier='G', **extra):
+        return {'id': identifier, 'name': 'Sunset', 'opacity': 0.5, 'blend': 'multiply', 'visible': False, 'locked': True, **extra}
+
+    def test_group_properties_round_trip_and_contract(self):
+        self.layer['groupPath'] = ['G']
+        self.document['groups'] = [self.group()]
+        self.assert_round_trip(self.document)
+        self.document['groups'] = []
+        self.assert_round_trip(self.document)
+        missing = self.group()
+        del missing['visible']
+        invalid = [None, {}, [None], [missing], [self.group(), self.group()], [self.group(opacity=1.1)], [self.group(opacity='1')], [self.group(opacity=None)], [self.group(blend='hue')],
+                   [self.group(visible=1)], [self.group(name='x' * 151)], [self.group('')], [self.group(extra=1)], [self.group(f'g{index}') for index in range(16001)]]
+        for path in Path(self.folder.name).glob('*.json'):
+            path.unlink()
+        for groups in invalid:
+            with self.subTest(groups=str(groups)[:80]):
+                self.document['groups'] = groups
+                self.assert_invalid(self.document)
+
+    def test_group_properties_need_native_format_2(self):
+        self.assert_invalid({**DOCUMENT, 'version': 1, 'groups': []})
+
+    def collapsed_layer(self, change=None, **extra):
+        held = {**copy.deepcopy(self.layer), 'id': 'held', 'groupPath': ['1']}
+        collapsed = {'layers': [held], 'groups': [self.group('1')], 'source': {'x': 25, 'y': 40, 'width': 100, 'height': 50}, **extra}
+        holder = {**copy.deepcopy(self.layer), 'id': 'one', 'collapsed': collapsed}
+        del holder['curves']
+        if change:
+            change(holder)
+        return holder
+
+    def test_collapsed_group_round_trip(self):
+        self.document['layers'] = [self.collapsed_layer()]
+        self.assert_round_trip(self.document)
+
+    def test_collapsed_group_contract(self):
+        def held(key, value):
+            return lambda holder: holder['collapsed']['layers'][0].__setitem__(key, value)
+        invalid = {
+            'null': self.collapsed_layer(lambda holder: holder.__setitem__('collapsed', None)),
+            'empty': self.collapsed_layer(layers=[]),
+            'unknown field': self.collapsed_layer(extra=1),
+            'no source': self.collapsed_layer(source=None),
+            'no size': self.collapsed_layer(source={'x': 0, 'y': 0, 'width': 0, 'height': 1}),
+            'repeated group': self.collapsed_layer(groups=[self.group('1'), self.group('1')]),
+            'nested': self.collapsed_layer(held('collapsed', self.collapsed_layer()['collapsed'])),
+            'guide': self.collapsed_layer(held('guide', 'vertical')),
+            'trace': self.collapsed_layer(held('traceSourceId', 'x')),
+            'regroup': self.collapsed_layer(held('regroupPath', ['x'])),
+            'remote picture': self.collapsed_layer(held('source', 'https://example.com/a.png')),
+            'unknown pattern': self.collapsed_layer(held('fillPaint', {'kind': 'pattern', 'patternId': 'missing'})),
+            'outline of its own': self.collapsed_layer(lambda holder: holder.__setitem__('curves', copy.deepcopy(self.layer['curves']))),
+            'another kind': self.collapsed_layer(lambda holder: holder.__setitem__('kind', 'rectangle')),
+        }
+        for name, layer in invalid.items():
+            with self.subTest(name):
+                self.document['layers'] = [layer]
+                self.assert_invalid(self.document)
+        holder = self.collapsed_layer()
+        self.document['layers'] = [self.layer]
+        self.document['symbols'] = [{'id': 's', 'name': 's', 'layer': holder}]
+        self.assert_invalid(self.document)
+
     def envelope_layer(self, **extra):
         content = {**self.layer, 'id': 'inside', 'kind': 'rectangle', 'width': 100, 'height': 50}
         content.pop('curves', None)

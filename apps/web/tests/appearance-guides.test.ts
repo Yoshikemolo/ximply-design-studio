@@ -108,7 +108,7 @@ describe("layer ordering and snapping", () => {
     const e = editor();
     e.document.update((doc) => ({ ...doc, layers: [shape("a"), shape("b"), shape("c"), shape("d")].map((layer, index) => ({ ...layer, groupPath: [index < 2 ? "first" : "second"] })) }));
     e.selectLayer("a");
-    e.reorderLayer("a", "c", "after");
+    e.moveEntry({ group: ["first"] }, { group: ["second"] }, "above");
     expect(e.document().layers.map((layer) => layer.id)).toEqual(["c", "d", "a", "b"]);
     expect(e.selectedLayers().map((layer) => layer.id)).toEqual(["a", "b"]);
     e.undo(); expect(e.document().layers.map((layer) => layer.id)).toEqual(["a", "b", "c", "d"]);

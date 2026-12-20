@@ -2,9 +2,10 @@ import { Layer, StudioDocument, defaultStrokeStyle } from './document';
 import { CurvePath, worldPoint } from './curves';
 import { brushOutline } from './brush-stroke';
 import { ellipsePath, polyline } from './shapes';
-import { materializeProcedural, projectionCurves, projectionDash } from './procedural';
+import { projectionCurves, projectionDash } from './procedural';
 import { GradientPaint, PatternDefinition, gradientGeometry, renderedStops } from './paint';
-import { materializeEnvelopes } from './envelope';
+import { drawnDocument } from './collapsed-group';
+import { Painted, isPaintedGroup, paintedTree } from './groups';
 import { meshPatches } from './gradient-mesh';
 
 /**
@@ -167,6 +168,8 @@ interface PageContent {
   content: string;
   images: { name: string; image: PdfImage }[];
   alphas: number[];
+  /** Groups painted as a whole, named /Fm in order; each one may only use those before it. */
+  groups: { content: string; state: string }[];
   /** Gradient shadings and pattern tiles the page paints with, named /Sh and /P in order. */
   shadings: string[];
   patterns: { id: string; body: string; stream: string }[];
@@ -174,13 +177,14 @@ interface PageContent {
 }
 /** Draws one document into a content stream, with the alpha states and images it needs. */
 function pageContent(source: PdfPageSource): PageContent {
-  const document = materializeEnvelopes(materializeProcedural(source.document));
+  const document = drawnDocument(source.document);
   const images: { name: string; image: PdfImage }[] = [];
   const alphas: number[] = [];
   const shadings: string[] = [];
   const patterns: { id: string; body: string; stream: string }[] = [];
   const skipped = new Set<string>();
-  const parts: string[] = [];
+  const groups: { content: string; state: string }[] = [];
+  let parts: string[] = [];
   const alphaName = (fill: number, stroke: number) => {
     const key = Math.round(fill * 1000) * 1000 + Math.round(stroke * 1000);
     if (!alphas.includes(key)) alphas.push(key);
@@ -190,14 +194,14 @@ function pageContent(source: PdfPageSource): PageContent {
   if (background && background.alpha > 0) {
     parts.push(`q ${colourOperator(background, false)} 0 0 ${round(document.width)} ${round(document.height)} re f Q`);
   }
-  for (const layer of document.layers) {
-    if (!layer.visible || layer.guide || layer.opacity === 0) continue;
+  const paintLayer = (layer: Layer) => {
+    if (layer.opacity === 0) return;
     if (layer.blend && layer.blend !== 'source-over') skipped.add('blend modes');
     const fill = readPaint(layer.fill), stroke = readPaint(layer.stroke);
     const style = layer.strokeStyle ?? defaultStrokeStyle;
     if (layer.kind === 'image') {
       const image = source.images?.[layer.id];
-      if (!image) { skipped.add('images'); continue; }
+      if (!image) { skipped.add('images'); return; }
       const name = `/Im${images.length}`;
       images.push({ name, image });
       // The image space is the unit square, mapped onto the box of the layer.
@@ -206,20 +210,20 @@ function pageContent(source: PdfPageSource): PageContent {
       const matrix = [layer.width * cos, layer.width * sin, layer.height * sin, -layer.height * cos,
         centre.x - (layer.width * cos + layer.height * sin) / 2, centre.y - (layer.width * sin - layer.height * cos) / 2];
       parts.push(`q ${alphaName(layer.opacity, layer.opacity)} ${matrix.map(round).join(' ')} cm ${name} Do Q`);
-      continue;
+      return;
     }
     if (layer.kind === 'text') {
-      if (!fill) { skipped.add('text without a solid colour'); continue; }
+      if (!fill) { skipped.add('text without a solid colour'); return; }
       const { text, dropped } = pdfText(layer.text ?? '');
       if (dropped) skipped.add('characters outside the Latin range');
-      if (!text) continue;
+      if (!text) return;
       const size = layer.fontSize || 16;
       const origin = worldPoint(layer, { x: 0, y: size });
       parts.push(`q ${alphaName(layer.opacity * fill.alpha, layer.opacity)} ${colourOperator(fill, false)} BT /F1 ${round(size)} Tf`
         // The page is flipped, so the text matrix flips back and the glyphs stand upright.
         + ` 1 0 0 -1 ${round(origin.x)} ${round(origin.y)} Tm (${text}) Tj ET Q`);
       skipped.add('text is drawn with the standard font');
-      continue;
+      return;
     }
     if (layer.gradientMesh) {
       // A gradient mesh is a Coons patch mesh shading, which PDF draws itself, exactly.
@@ -227,10 +231,10 @@ function pageContent(source: PdfPageSource): PageContent {
       if (transparent) skipped.add('transparent gradient mesh colours');
       shadings.push(shading);
       parts.push(`q ${alphaName(layer.opacity, layer.opacity)} /Sh${shadings.length - 1} sh Q`);
-      continue;
+      return;
     }
     const curves = layerCurves(layer);
-    if (!curves.length) continue;
+    if (!curves.length) return;
     const projection = projectionCurves(layer);
     const drawn = curves.filter((_, index) => !projection[index]);
     const closed = drawn.filter((path) => path.closed), open = drawn.filter((path) => !path.closed);
@@ -279,10 +283,26 @@ function pageContent(source: PdfPageSource): PageContent {
       parts.push(`q ${alphaName(layer.opacity, layer.opacity * stroke.alpha)} ${colourOperator(stroke, true)} ${round(width)} w`
         + ` [${projectionDash(layer.strokeWidth).map(round).join(' ')}] 0 d\n${pathOperators(projected)}\nS Q`);
     }
-  }
+  };
   // The page is written in document coordinates and flipped once into PDF space.
   const flip = `${round(POINTS_PER_PIXEL)} 0 0 ${round(-POINTS_PER_PIXEL)} 0 ${round(document.height * POINTS_PER_PIXEL)} cm`;
-  return { content: `q ${flip}\n${parts.join('\n')}\nQ`, images, alphas, shadings, patterns, skipped };
+  const paint = (items: Painted[]) => {
+    for (const item of items) {
+      if (!isPaintedGroup(item)) { paintLayer(item); continue; }
+      if (item.group.opacity === 0) continue;
+      // A transparency group of the format: its content is painted by itself, and the group
+      // has its opacity and its blend mode when it meets the page.
+      const outer = parts;
+      parts = [];
+      paint(item.items);
+      const mode = item.group.blend === 'source-over' ? 'Normal' : item.group.blend[0].toUpperCase() + item.group.blend.slice(1);
+      groups.push({ content: `q ${flip}\n${parts.join('\n')}\nQ`, state: `/ca ${round(item.group.opacity)} /CA ${round(item.group.opacity)} /BM /${mode}` });
+      parts = outer;
+      parts.push(`q /GF${groups.length - 1} gs /Fm${groups.length - 1} Do Q`);
+    }
+  };
+  paint(paintedTree(document.layers.filter((layer) => layer.visible && !layer.guide), document.groups));
+  return { content: `q ${flip}\n${parts.join('\n')}\nQ`, images, alphas, groups, shadings, patterns, skipped };
 }
 /**
  * Writes the documents as one PDF file, one page each, with the page size the document
@@ -312,15 +332,24 @@ export function pdfDocument(sources: PdfPageSource[]): PdfResult {
     }));
     const shadingIds = page.shadings.map((body) => add(body));
     const patternIds = page.patterns.map((pattern) => add(`<< ${pattern.body} /Length ${pattern.stream.length} >>\nstream\n${pattern.stream}\nendstream`));
-    const resources = `<< /Font << /F1 ${fontId} 0 R >>`
+    const formIds: number[] = [], stateIds: number[] = [];
+    const resources = () => `<< /Font << /F1 ${fontId} 0 R >>`
       + (shadingIds.length ? ` /Shading << ${shadingIds.map((id, index) => `/Sh${index} ${id} 0 R`).join(' ')} >>` : '')
       + (patternIds.length ? ` /Pattern << ${patternIds.map((id, index) => `/P${index} ${id} 0 R`).join(' ')} >>` : '')
-      + (imageIds.length ? ` /XObject << ${imageIds.map((entry) => `${entry.name} ${entry.id} 0 R`).join(' ')} >>` : '')
-      + (alphaIds.length ? ` /ExtGState << ${alphaIds.map((entry, index) => `/GS${index} ${entry.id} 0 R`).join(' ')} >>` : '')
+      + (imageIds.length + formIds.length ? ` /XObject << ${[...imageIds.map((entry) => `${entry.name} ${entry.id} 0 R`), ...formIds.map((id, index) => `/Fm${index} ${id} 0 R`)].join(' ')} >>` : '')
+      + (alphaIds.length + stateIds.length ? ` /ExtGState << ${[...alphaIds.map((entry, index) => `/GS${index} ${entry.id} 0 R`), ...stateIds.map((id, index) => `/GF${index} ${id} 0 R`)].join(' ')} >>` : '')
       + ' >>';
     const width = source.document.width * POINTS_PER_PIXEL, height = source.document.height * POINTS_PER_PIXEL;
+    for (const { content, state } of page.groups) {
+      // The matrix undoes the flip of the page, so a group is written as the page is and its patterns stay in place.
+      const body = `/Type /XObject /Subtype /Form /BBox [0 0 ${round(width)} ${round(height)}] /Matrix [${[1 / POINTS_PER_PIXEL, 0, 0, -1 / POINTS_PER_PIXEL, 0, source.document.height].map((n) => n.toFixed(6)).join(' ')}]`
+        + ` /Group << /S /Transparency /I true /CS /DeviceRGB >> /Resources ${resources()} /Length ${content.length}`;
+      const form = add(`<< ${body} >>\nstream\n${content}\nendstream`), graphics = add(`<< /Type /ExtGState ${state} >>`);
+      formIds.push(form);
+      stateIds.push(graphics);
+    }
     pageIds.push(add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${round(width)} ${round(height)}]`
-      + ` /Resources ${resources} /Contents ${contentId} 0 R >>`));
+      + ` /Resources ${resources()} /Contents ${contentId} 0 R >>`));
   }
   objects[0] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`;
   const catalogId = add(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`);
