@@ -29,6 +29,7 @@ None.
 - Drawings of the page start 3D pieces: give depth to closed shapes with their holes, turn a profile about an axis, or run a tube along a path. Artwork of the page can also become a texture.
 - Import GLB, glTF, OBJ, STL, PLY, FBX, 3MF, Collada and USDZ files; export GLB, glTF, STL, OBJ in a ZIP, PLY and USDZ. File offers Import a 3D file and Export in 3D too.
 - On the page, a chosen 3D object has a navigation gizmo beside its top right corner: drag it to turn the point of view, click an axis to look along it, or use the arrow keys. The object is painted live while it turns, and the turn is one step of History.
+- Lights show in the 3D view as round badges that face the eye and keep their size on the screen; the direction of a sun, the cone of a spotlight and the frame of an area light stay as 3D outlines. Framing takes in lights and cameras too.
 - Edit > Settings > 3D sets the unit of length, the detail of the picture on the page, the floor grid, steps when moving, and shows which graphics card draws.
 
 ## Improvements

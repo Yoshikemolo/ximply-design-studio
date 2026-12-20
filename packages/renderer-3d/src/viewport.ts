@@ -224,7 +224,11 @@ export class Viewport {
   framing(ids: readonly string[], from?: Vec3): Pick<View3D, 'position' | 'target'> | null {
     this.stage.scene.updateMatrixWorld(true);
     const box = new THREE.Box3();
-    for (const id of ids.length ? ids : this.scene!.nodes.filter((node) => node.shape && node.visible).map((node) => node.id)) { const object = this.stage.object(id); if (object) box.expandByObject(object); }
+    for (const id of ids.length ? ids : this.scene!.nodes.filter((node) => node.shape && node.visible).map((node) => node.id)) {
+      const object = this.stage.object(id);
+      // A light or a camera has no surface: where it stands is what has to be seen.
+      if (object) box.expandByObject(object).expandByPoint(object.getWorldPosition(new THREE.Vector3()));
+    }
     if (box.isEmpty()) return null;
     const ball = box.getBoundingSphere(new THREE.Sphere()), direction = from ? new THREE.Vector3(...from) : this.camera.position.clone().sub(this.orbit.target);
     const narrow = Math.min(1, this.aspect()), distance = Math.max(0.05, ball.radius) / Math.sin(Math.atan(Math.tan((this.scene!.view.fov * Math.PI) / 360) * narrow)) * 1.15;
@@ -303,15 +307,37 @@ function clear(group: THREE.Group): void {
   group.traverse((item) => {
     const drawn = item as THREE.Mesh;
     if (drawn === (group as unknown) || !drawn.geometry) return;
-    drawn.geometry.dispose();
-    for (const material of [drawn.material].flat()) material.dispose();
+    if (!(drawn instanceof THREE.Sprite)) drawn.geometry.dispose();
+    for (const material of [drawn.material].flat()) { (material as THREE.SpriteMaterial).map?.dispose(); material.dispose(); }
   });
   group.clear();
 }
 const lines = (points: number[], color: string) => new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(points, 3)), new THREE.LineBasicMaterial({ color }));
+/**
+ * A light as a round badge that always faces the eye and keeps its size on the screen: a ring
+ * round a soft dot, drawn once on a small canvas. It shows through pieces, as a light is no solid.
+ */
+function badge(color: string): THREE.Sprite {
+  const canvas = document.createElement('canvas'), size = 64, context = canvas.getContext('2d')!, middle = size / 2;
+  canvas.width = canvas.height = size;
+  context.fillStyle = '#1b1f28aa';
+  context.beginPath(); context.arc(middle, middle, 29, 0, Math.PI * 2); context.fill();
+  context.strokeStyle = color; context.lineWidth = 4;
+  context.beginPath(); context.arc(middle, middle, 26, 0, Math.PI * 2); context.stroke();
+  const glow = context.createRadialGradient(middle, middle, 0, middle, middle, 15);
+  glow.addColorStop(0, '#ffffff'); glow.addColorStop(0.45, color); glow.addColorStop(1, color + '00');
+  context.fillStyle = glow;
+  context.beginPath(); context.arc(middle, middle, 15, 0, Math.PI * 2); context.fill();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, sizeAttenuation: false, depthTest: false, transparent: true }));
+  sprite.scale.setScalar(0.045);
+  sprite.renderOrder = 10;
+  return sprite;
+}
 function bulb(color: string, sun: boolean): THREE.Object3D {
-  const mark = new THREE.Group(), ball = new THREE.Mesh(new THREE.OctahedronGeometry(0.07, 1), new THREE.MeshBasicMaterial({ color, wireframe: true }));
-  mark.add(ball);
+  const mark = new THREE.Group();
+  mark.add(badge(color));
   if (sun) mark.add(lines([0, 0, 0, 0, 0, -0.6, 0.05, 0, -0.5, 0, 0, -0.6, -0.05, 0, -0.5, 0, 0, -0.6], color));
   return mark;
 }
