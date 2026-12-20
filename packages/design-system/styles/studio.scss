@@ -4452,6 +4452,16 @@ option.destructive-option {
   button.active { color: var(--accent); }
 }
 .view-gizmo.pane-gizmo { top: 8px; right: 8px; }
+.pane-shading {
+  display: inline-flex;
+  gap: 1px;
+  margin-left: 4px;
+  padding: 1px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--panel) 80%, transparent);
+  button.active { color: var(--accent); background: var(--selected); }
+  .tool-mask.small { width: 13px; height: 13px; }
+}
 .section-break { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--border); }
 .viewport-3d { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; }
 .viewport-3d-canvas { position: absolute; inset: 0; display: block; touch-action: none; outline: 0; }

@@ -50,7 +50,7 @@
     <button type="button" class="bar-toggle" [title]="t('Frame what is chosen') + ' (F)'" [attr.aria-label]="t('Frame what is chosen')" (click)="frame()"><span class="tool-mask" style="--icon-file: url(/assets/icons/fit-view.svg)"></span></button>
     <div class="aid-pair" role="group" [attr.aria-label]="t('Shading')">
       @for (item of shadings; track item.id) {
-        <button type="button" [class.active]="modeling.settings().shading === item.id" [attr.aria-pressed]="modeling.settings().shading === item.id" [title]="t(item.label)" [attr.aria-label]="t(item.label)" (click)="modeling.set({ shading: item.id })"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>
+        <button type="button" [class.active]="modeling.paneShading(activePane()) === item.id" [attr.aria-pressed]="modeling.paneShading(activePane()) === item.id" [title]="t(item.label)" [attr.aria-label]="t(item.label)" (click)="modeling.setShading(activePane(), item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>
       }
     </div>
   </div>
@@ -65,6 +65,9 @@
         @if (layout.panes.length > 1) {
           <div class="pane-label">
             <span>{{ paneName(index) }}</span>
+            <span class="pane-shading" role="group" [attr.aria-label]="t('Shading') + ': ' + paneName(index)">
+              @for (item of shadings; track item.id) {<button type="button" [class.active]="modeling.paneShading(index) === item.id" [attr.aria-pressed]="modeling.paneShading(index) === item.id" [title]="t(item.label)" [attr.aria-label]="t(item.label) + ': ' + paneName(index)" (click)="activePane.set(index); modeling.setShading(index, item.id)"><span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>}
+            </span>
             <button type="button" class="pane-main" [class.active]="index === layout.main" [attr.aria-pressed]="index === layout.main" [title]="t(index === layout.main ? 'Main view: the page shows it' : 'Make it the main view, shown on the page')" [attr.aria-label]="t('Main view') + ': ' + paneName(index)" (click)="modeling.setMain(index)"><span class="tool-mask small" style="--icon-file: url(/assets/icons/star.svg)"></span></button>
           </div>
         }
@@ -123,7 +126,7 @@
           <label class="slider-row">{{ t("Exposure") }}<input type="range" min="0.1" max="3" step="0.05" [value]="world.exposure" (change)="setWorld('exposure', $event, 0.01, 20)" /><small>{{ world.exposure }}</small></label>
           <label class="wide-label toggle-row">{{ t("See-through background") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="!world.background" (change)="modeling.patchWorld({ background: checked($event) ? null : '#e8ecf2' })" /></label>
           @if (world.background) {<div class="property-grid"><label>{{ t("Background") }}<input type="color" [value]="world.background" (change)="modeling.patchWorld({ background: text($event) })" /></label></div>}
-          @if (modeling.settings().shading !== "rendered") {<p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Choose Rendered above to see it as on the page.") }}</span></p>}
+          @if (modeling.paneShading(activePane()) !== "rendered") {<p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Choose Rendered above to see it as on the page.") }}</span></p>}
         </fieldset>
       @if (modeling.layer(); as layer) {
         <div class="section-label">{{ t("On the page") }}</div>
@@ -167,7 +170,7 @@
                 @if (light.type === "area") {<label>{{ t("Width") }}<input type="number" min="0.01" step="any" [value]="light.width" (change)="setLight('width', $event, 0.01)" /></label><label>{{ t("Height") }}<input type="number" min="0.01" step="any" [value]="light.height" (change)="setLight('height', $event, 0.01)" /></label>}
               </div>
               @if (light.type !== "area") {<label class="wide-label toggle-row">{{ t("Casts shadows") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="light.shadow" (change)="modeling.patchLight(node.id, { shadow: checked($event) })" /></label>}
-              @if (modeling.settings().shading !== "rendered") {<p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Choose Rendered above to see the lights of the scene.") }}</span></p>}
+              @if (modeling.paneShading(activePane()) !== "rendered") {<p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Choose Rendered above to see the lights of the scene.") }}</span></p>}
             }
             @if (node.camera; as camera) {
               <div class="section-label">{{ t("Camera") }}</div>

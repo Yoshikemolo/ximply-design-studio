@@ -110,7 +110,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
           snap: settings.snap ? { move: settings.snapMove, turn: settings.snapTurn, size: settings.snapSize } : { move: 0, turn: 0, size: 0 },
         };
         // The main view shows what the page shows, a camera of the scene included.
-        this.views.forEach((view, index) => view.show(index === layout.main ? scene : { ...scene, view: layout.panes[index]?.view ?? scene.view }, chosen, options));
+        this.views.forEach((view, index) => view.show(index === layout.main ? scene : { ...scene, view: layout.panes[index]?.view ?? scene.view }, chosen, { ...options, shading: layout.split === "single" ? settings.shading : layout.panes[index]?.shading ?? settings.shading }));
         this.measure();
       });
     });
@@ -183,8 +183,8 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     }
   }
   private nextShading() {
-    const now = this.shadings.findIndex((item) => item.id === this.modeling.settings().shading);
-    this.modeling.set({ shading: this.shadings[(now + 1) % this.shadings.length].id });
+    const pane = this.activePane(), now = this.shadings.findIndex((item) => item.id === this.modeling.paneShading(pane));
+    this.modeling.setShading(pane, this.shadings[(now + 1) % this.shadings.length].id);
   }
 
   // ---- Views ------------------------------------------------------------------------------------

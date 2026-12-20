@@ -231,6 +231,16 @@ export class ModelingService {
     this.editor.refreshScene(layer.id, { ...scene, view, ...(layout ? { layout: { ...layout, panes: layout.panes.map((pane, index) => (index === layout.main ? { ...pane, view: { ...pane.view, camera } } : pane)) } } : {}) });
     this.renderSoon();
   }
+  /** How a view draws: its own way when the screen is divided, the one of the workspace otherwise. */
+  paneShading(index: number): Shading {
+    const layout = this.layout();
+    return (layout.split !== "single" && layout.panes[index]?.shading) || this.settings().shading;
+  }
+  setShading(index: number, shading: Shading): void {
+    const layout = this.layout();
+    if (layout.split === "single" || !this.layer()) { this.set({ shading }); return; }
+    this.keepLayout({ ...layout, panes: layout.panes.map((pane, at) => (at === index ? { ...pane, shading } : pane)) });
+  }
   setMain(index: number): void { const now = this.layout(); if (now.panes[index] && index !== now.main) this.keepLayout({ ...now, main: index }); }
   /**
    * What the page shows of a 3D object: one of its views, or one of its cameras. It changes the
