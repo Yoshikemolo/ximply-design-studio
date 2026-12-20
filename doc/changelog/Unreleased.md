@@ -37,6 +37,8 @@ None.
 - Each view of the 3D workspace has the navigation gizmo fixed in its top right corner.
 - A double press on a 3D object of the page that is not locked opens it in the 3D workspace, with the selection or direct selection tool, chosen or not.
 - Edit > Settings > 3D sets the unit of length, the detail of the picture on the page, the floor grid, steps when moving, and shows which graphics card draws.
+- Engineering groundwork for modelling parts: a solid kernel, OpenCascade through replicad, builds the features of a part in a worker (extrude and revolve to add, cut or intersect, with draft, back and symmetric depth; rounds and chamfers on all edges, the edges a feature made or picked ones; shells; bodies placed by a matrix, closed meshes as solids; mirror; linear and circular patterns) and writes STEP in millimetres. A failing feature is reported and left out while the rest go on. The workspace does not offer these tools yet. OpenCascade (LGPL-2.1) is a separate module under /assets/cad-kernel, downloaded only when a part is built, with its licence and how to replace it (ADR-0044, proposed). Its loader needs `'wasm-unsafe-eval'` and `'unsafe-eval'` in the policy of the worker; the host configuration is not changed yet, so on hosts whose policy reaches the worker, building a part fails until it is.
+- The API checks parametric parts, the edge lines of meshes, the divided layout of the 3D workspace with the shading of each view, and ico spheres as strictly as the editor.
 
 ## Improvements
 
