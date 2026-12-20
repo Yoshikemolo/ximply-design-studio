@@ -728,10 +728,12 @@
               <fieldset class="agent-block">
                 <legend>{{ t("Result") }}</legend>
                 <div class="segmented agent-scope" role="radiogroup" [attr.aria-label]="t('Result')">
-                  <button type="button" role="radio" [attr.aria-checked]="agent.result() === 'bitmap'" [class.active]="agent.result() === 'bitmap'" [disabled]="agent.busy() || agent.action() === 'vectorize' || !!ai.current()?.noBitmap" [title]="t(ai.current()?.noBitmap ?? '')" (click)="agent.output.set('bitmap')">{{ t("Bitmap") }}</button>
-                  <button type="button" role="radio" [attr.aria-checked]="agent.result() === 'vector'" [class.active]="agent.result() === 'vector'" [disabled]="agent.busy() || agent.action() === 'split'" (click)="agent.output.set('vector')">{{ t("Vector") }}</button>
+                  <button type="button" role="radio" [attr.aria-checked]="!agent3d() && agent.result() === 'bitmap'" [class.active]="!agent3d() && agent.result() === 'bitmap'" [disabled]="agent.busy() || agent.action() === 'vectorize' || !!ai.current()?.noBitmap" [title]="t(ai.current()?.noBitmap ?? '')" (click)="agent3d.set(false); agent.output.set('bitmap')">{{ t("Bitmap") }}</button>
+                  <button type="button" role="radio" [attr.aria-checked]="!agent3d() && agent.result() === 'vector'" [class.active]="!agent3d() && agent.result() === 'vector'" [disabled]="agent.busy() || agent.action() === 'split'" (click)="agent3d.set(false); agent.output.set('vector')">{{ t("Vector") }}</button>
+                  @if (generate3d.available()) {<button type="button" role="radio" [attr.aria-checked]="agent3d()" [class.active]="agent3d()" [disabled]="agent.busy() || generate3d.busy()" (click)="agent3d.set(true)">{{ t("3D") }}</button>}
                 </div>
-                <p class="hint">{{ t(agent.result() === 'vector' ? (agent.pictures() ? 'The model traces the pictures into editable paths and groups with flat colours.' : 'The model draws editable paths and groups from the drawing itself, sent as SVG.') : agent.action() === 'split' ? 'Each illustration is cut out with its own pixels and a transparent background.' : 'The model paints a picture, inserted as an image.') }}</p>
+                @if (agent3d()) {<p class="hint">{{ t("The model builds the selected illustration as 3D pieces with their materials, links and insertion points, added to the page as a new 3D object.") }}</p>} @else {
+                <p class="hint">{{ t(agent.result() === 'vector' ? (agent.pictures() ? 'The model traces the pictures into editable paths and groups with flat colours.' : 'The model draws editable paths and groups from the drawing itself, sent as SVG.') : agent.action() === 'split' ? 'Each illustration is cut out with its own pixels and a transparent background.' : 'The model paints a picture, inserted as an image.') }}</p>}
                 @if (agent.canSeparate()) {
                   <div class="agent-choice">
                     <label for="agent-separate">{{ t("Objects") }}</label>
@@ -835,7 +837,7 @@
                 } @else {
                   <button type="button" class="secondary" [disabled]="!agent.canRepeat()" (click)="agent.repeat()" [title]="t('Send the last request again')"><img src="/assets/icons/repeat.svg" alt="" />{{ t("Repeat") }}</button>
                 }
-                <button type="button" class="primary generate" [disabled]="agent.busy() || !!agent.problem()" (click)="agent.generate()" [title]="t('Generate') + ' (Ctrl+Enter)'"><img src="/assets/icons/ai-tools.svg" alt="" />{{ t("Generate") }}</button>
+                <button type="button" class="primary generate" [disabled]="agent3d() ? !generate3d.enabled() : agent.busy() || !!agent.problem()" (click)="agentGenerate()" [title]="t('Generate') + ' (Ctrl+Enter)'"><img src="/assets/icons/ai-tools.svg" alt="" />{{ t("Generate") }}</button>
               </div>
             </div>
           </section>

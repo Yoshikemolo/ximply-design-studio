@@ -453,6 +453,13 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     } else if (this.editor.selected()?.scene3d) this.modeling.open(this.editor.selectedId());
     this.chooseWorkspace("3D Modeling");
   }
+  /** AI Tools may answer with a 3D object instead of a picture or vectors, while a provider has a token (SC-0174). */
+  readonly agent3d = signal(false);
+  agentGenerate() {
+    if (!this.agent3d() || !this.generate3d.available()) { void this.agent.generate(); return; }
+    this.editor.status.set(this.t("Building the 3D object…"));
+    void this.generate3d.generate({ prompt: this.agent.prompt().trim() }).then((id) => { const note = this.generate3d.message(); if (note) this.editor.status.set(this.t(note.text)); if (id) this.editor.selectLayer(id); });
+  }
   /** File > Import a 3D file: into the chosen 3D object, or a new one, shown in the 3D workspace. */
   async modelInput(event: Event) {
     const input = event.target as HTMLInputElement, file = input.files?.[0];
@@ -1567,7 +1574,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   }
   agentKey(event: KeyboardEvent) {
     // Ctrl+Enter or Cmd+Enter in the prompt generates, as in chat inputs.
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void this.agent.generate(); }
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); this.agentGenerate(); }
   }
 
   /** The token form, shown in Settings > External tokens and in the panel while no provider is connected. */
