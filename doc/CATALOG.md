@@ -92,6 +92,7 @@ Generated titles and paths only; authoritative content remains in each linked do
 - [REL-0060 — A lighter download of the solid kernel](changelog/0.22.1.md)
 - [REL-0061 — A lighter header on phones](changelog/0.22.2.md)
 - [REL-0062 — Workspace in the phone header, account in its menu](changelog/0.22.3.md)
+- [REL-0063 — Page artwork in 3D, measured sketches and an outline view](changelog/0.23.0.md)
 - [REL-0006 — Drawing workbench preview](changelog/0.3.0-alpha.1.md)
 - [REL-0007 — Preview identification and menu focus fix](changelog/0.3.1-alpha.1.md)
 - [REL-0016 — Editable object blends](changelog/0.3.10-alpha.1.md)

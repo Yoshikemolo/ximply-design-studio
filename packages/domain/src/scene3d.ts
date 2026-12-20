@@ -101,7 +101,7 @@ export interface Texture3D { id: string; name: string; source: string }
 /** Stored geometry; lines are the drawn edges of a part, as pairs of x, y, z ends. */
 export interface Mesh3D { id: string; positions: string; indices: string; normals?: string; uvs?: string; colors?: string; lines?: string }
 /** How a view draws the scene: edges only, plain solids, materials, or as the page renders it. */
-export type Shading3D = "wire" | "solid" | "material" | "rendered";
+export type Shading3D = "wire" | "outline" | "solid" | "material" | "rendered";
 /** A view of the 3D workspace when the screen is divided, with its own way of drawing. */
 export interface Pane3D { name: string; view: View3D; shading?: Shading3D }
 /**
@@ -365,7 +365,7 @@ const mesh = record({ id: identity, positions: packed, indices: packed, normals:
 const view = record({ position: tuple(coordinate, 3), target: tuple(coordinate, 3), fov: number(1, 170), orthographic: flag, camera: orNull(identity) });
 const world = record({ environment: oneOf(...ENVIRONMENTS), intensity: number(0, 20), background: orNull(color), exposure: number(0.01, 20) });
 const PANES: Record<Layout3D["split"], number> = { single: 1, columns: 2, rows: 2, quad: 4 };
-const layout: Field = (value) => record({ split: oneOf(...Object.keys(PANES)), panes: list(record({ name: text(60, 1), view, shading: maybe(oneOf("wire", "solid", "material", "rendered")) }), 1, 4), main: whole(0, 3) })(value)
+const layout: Field = (value) => record({ split: oneOf(...Object.keys(PANES)), panes: list(record({ name: text(60, 1), view, shading: maybe(oneOf("wire", "outline", "solid", "material", "rendered")) }), 1, 4), main: whole(0, 3) })(value)
   && (value as Layout3D).panes.length === PANES[(value as Layout3D).split] && (value as Layout3D).main < (value as Layout3D).panes.length;
 const sceneFields = record({
   version: oneOf(1), nodes: list(node, 0, MAX_NODES), materials: list(material, 0, MAX_MATERIALS), textures: list(texture, 0, MAX_TEXTURES), meshes: list(mesh, 0, MAX_MESHES), view, world, layout: maybe(layout),

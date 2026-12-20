@@ -99,7 +99,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     { id: "select", label: "Select", icon: "select", key: "Q" }, { id: "move", label: "Move", icon: "move-3d", key: "G" }, { id: "turn", label: "Rotate", icon: "rotate-3d", key: "R" }, { id: "size", label: "Scale", icon: "scale", key: "S" },
   ];
   readonly shadings: readonly { id: Shading; label: string; icon: string }[] = [
-    { id: "wire", label: "Wireframe", icon: "shade-wire" }, { id: "solid", label: "Solid", icon: "shade-solid" }, { id: "material", label: "Material preview", icon: "shade-material" }, { id: "rendered", label: "Rendered, as on the page", icon: "shade-rendered" },
+    { id: "wire", label: "Wireframe", icon: "shade-wire" }, { id: "outline", label: "Outlines: edges and silhouettes, hidden lines left out", icon: "shade-outline" }, { id: "solid", label: "Solid", icon: "shade-solid" }, { id: "material", label: "Material preview", icon: "shade-material" }, { id: "rendered", label: "Rendered, as on the page", icon: "shade-rendered" },
   ];
   readonly sides = Object.entries(SIDES).map(([id, { label }]) => ({ id, label }));
   readonly axes: readonly { id: TurnAxis; label: string }[] = [{ id: "left", label: "Left edge" }, { id: "middle", label: "Middle" }, { id: "right", label: "Right edge" }];

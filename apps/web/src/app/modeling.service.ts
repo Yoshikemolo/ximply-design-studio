@@ -39,7 +39,7 @@ export function validSettings3D(value: unknown): Settings3D {
   const step = (key: "snapMove" | "snapTurn" | "snapSize", most: number) => (typeof given[key] === "number" && (given[key] as number) > 0 && (given[key] as number) <= most ? (given[key] as number) : base[key]);
   const one = <T>(key: keyof Settings3D, options: readonly T[]) => (options.includes(given[key] as T) ? (given[key] as T) : (base[key] as T));
   return {
-    shading: one("shading", ["rendered", "material", "solid", "wire"] as const), grid: flag("grid"), helpers: flag("helpers"), plainWires: flag("plainWires"), frame: flag("frame"), snap: flag("snap"),
+    shading: one("shading", ["rendered", "material", "solid", "outline", "wire"] as const), grid: flag("grid"), helpers: flag("helpers"), plainWires: flag("plainWires"), frame: flag("frame"), snap: flag("snap"),
     snapMove: step("snapMove", 1000), snapTurn: step("snapTurn", 180), snapSize: step("snapSize", 10), detail: one("detail", [1, 2, 3] as const), unit: one("unit", ["m", "cm", "mm"] as const),
   };
 }

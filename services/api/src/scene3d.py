@@ -500,7 +500,7 @@ PANES = {'single': 1, 'columns': 2, 'rows': 2, 'quad': 4}
 class Pane(Strict):
     name: Annotated[str, Field(min_length=1, max_length=60)]
     view: View
-    shading: Literal['wire', 'solid', 'material', 'rendered'] | None = None
+    shading: Literal['wire', 'outline', 'solid', 'material', 'rendered'] | None = None
 
 
 class Layout(Strict):

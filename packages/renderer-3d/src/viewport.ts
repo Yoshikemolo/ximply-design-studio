@@ -16,7 +16,7 @@ import { SHIFT_TURN, constrainMove, constrainScale } from '../../domain/src/cons
 import type { Matrix4 } from '../../domain/src/space3d';
 import { Stage, cameraOf, makeRenderer, shaped } from './stage';
 
-export type Shading = 'rendered' | 'material' | 'solid' | 'wire';
+export type Shading = 'rendered' | 'material' | 'solid' | 'outline' | 'wire';
 export type Gizmo = 'select' | 'move' | 'turn' | 'size';
 export interface ViewportOptions {
   shading: Shading;
@@ -101,6 +101,9 @@ export class Viewport {
   private readonly flat = new THREE.MeshMatcapMaterial({ color: '#c8ced8', matcap: matcap() });
   private readonly wires = new THREE.MeshBasicMaterial({ color: '#8fa3c4', wireframe: true });
   private readonly edgeLines = new THREE.LineBasicMaterial({ color: '#8fa3c4' });
+  /** Outlines: faces in the colour of the background, pushed back so the lines on them win, hiding what is behind. */
+  private readonly blank = new THREE.MeshBasicMaterial({ color: '#1b1f28', polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  private readonly outlineInk = new THREE.LineBasicMaterial({ color: '#dfe6f2' });
   private readonly ray = new THREE.Raycaster();
   private readonly watch: ResizeObserver;
   private readonly composer: EffectComposer;
@@ -236,6 +239,45 @@ export class Viewport {
       this.hold.position.copy(this.startPosition).add(kept);
     } else if (this.handles.mode === 'scale') this.hold.scale.fromArray(constrainScale(this.hold.scale.toArray() as Vec3, axis));
     this.hold.updateMatrixWorld();
+  }
+  /**
+   * The lines of the outline view, kept on their own layer for each piece: its edges (those the
+   * kernel drew for a part, or where faces meet at more than 30 degrees) and its silhouette as
+   * seen from the eye now, where a face turned towards the eye meets one turned away.
+   */
+  private drawOutlines(options: ViewportOptions): void {
+    const dark = new THREE.Color(options.background).getHSL({ h: 0, s: 0, l: 0 }).l < 0.5;
+    this.blank.color.set(options.background);
+    this.outlineInk.color.set(dark ? '#dfe6f2' : '#1b2330');
+    const eye = this.camera.position, ortho = this.camera instanceof THREE.OrthographicCamera, ahead = this.camera.getWorldDirection(new THREE.Vector3());
+    for (const node of this.scene!.nodes) {
+      const object = this.stage.object(node.id);
+      if (!(object instanceof THREE.Mesh) || !node.shape) continue;
+      let lines = object.userData['outlines'] as THREE.LineSegments | undefined;
+      if (!lines || lines.userData['of'] !== object.geometry) {
+        if (lines) { lines.geometry.dispose(); object.remove(lines); }
+        const values = this.edgeSegments(node.id);
+        const shifted = values ? Array.from(values, (value, i) => value - node.pivot[i % 3]) : [];
+        lines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(shifted, 3)), this.outlineInk);
+        lines.layers.set(3);
+        lines.raycast = () => undefined;
+        lines.userData['of'] = object.geometry;
+        lines.userData['sharp'] = shifted.length;
+        lines.userData['faces'] = faceGraph(object.geometry);
+        object.add(lines);
+        object.userData['outlines'] = lines;
+      }
+      // The silhouette depends on where the eye is: worked out again in the coordinates of the piece.
+      object.updateWorldMatrix(true, false);
+      const back = object.matrixWorld.clone().invert(), localEye = eye.clone().applyMatrix4(back), localAhead = ahead.clone().transformDirection(back);
+      const graph = lines.userData['faces'] as FaceGraph, sharp = lines.userData['sharp'] as number, out = (lines.geometry.getAttribute('position') as THREE.BufferAttribute).array as Float32Array;
+      const silhouette = graph.silhouette(ortho ? null : localEye, localAhead);
+      const all = new Float32Array(sharp + silhouette.length);
+      all.set(out.subarray(0, sharp));
+      all.set(silhouette, sharp);
+      lines.geometry.setAttribute('position', new THREE.Float32BufferAttribute(all, 3));
+      lines.geometry.computeBoundingSphere();
+    }
   }
   private moved(): Matrix4 {
     this.hold.updateMatrixWorld();
@@ -769,9 +811,10 @@ export class Viewport {
     this.partEdges();
     this.pickedEdges();
     const edges = options.shading === 'solid' || options.shading === 'material';
-    const plain = options.shading === 'wire' && options.plainWires;
+    const plain = options.shading === 'wire' && options.plainWires, outlines = options.shading === 'outline';
     if (plain) this.outline();
-    world.overrideMaterial = options.shading === 'solid' ? this.flat : options.shading === 'wire' && !plain ? this.wires : null;
+    if (outlines) this.drawOutlines(options);
+    world.overrideMaterial = options.shading === 'solid' ? this.flat : options.shading === 'wire' && !plain ? this.wires : outlines ? this.blank : null;
     this.stage.surround(this.renderer, options.shading === 'material' ? 'studio' : scene.world.environment);
     world.environmentIntensity = full ? scene.world.intensity : 1;
     // The colour behind the view is painted by the page, under a transparent picture, so that
@@ -779,11 +822,13 @@ export class Viewport {
     world.background = full && scene.world.background ? new THREE.Color(scene.world.background) : null;
     this.renderer.domElement.style.background = options.background;
     this.renderer.toneMappingExposure = full ? scene.world.exposure : 1;
+    // Lines and plain faces keep their very colours: tone belongs to the views that show light.
+    this.renderer.toneMapping = full || options.shading === 'material' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
     this.renderer.shadowMap.enabled = full;
     const lit: THREE.Object3D[] = [];
     // The lights of the scene only count when it is seen as it will be rendered.
     if (!full) this.stage.root.traverse((item) => { if (item instanceof THREE.Light && item.visible) { lit.push(item); item.intensity *= 1e-9; } });
-    if (options.shading === 'solid' || options.shading === 'wire') {
+    if (options.shading === 'solid' || options.shading === 'wire' || outlines) {
       // What helps keeps its own colours over an override.
       const helpers = [this.aids, this.marks, this.overlays, this.grid, this.handles.getHelper()].filter((item): item is THREE.Group => !!item?.visible);
       for (const item of helpers) item.visible = false;
@@ -795,6 +840,13 @@ export class Viewport {
       for (const item of helpers) item.visible = true;
       world.overrideMaterial = null;
       world.background = null;
+      if (outlines) {
+        // The edges and silhouettes, tested against the hidden faces drawn just before.
+        this.renderer.autoClear = false;
+        this.camera.layers.set(3);
+        this.renderer.render(world, this.camera);
+        this.camera.layers.set(0);
+      }
       if (edges) {
         // The edges of parts go over the faces, without the plain material of the solid view.
         this.renderer.autoClear = false;
@@ -827,6 +879,8 @@ export class Viewport {
     this.flat.dispose();
     this.wires.dispose();
     this.edgeInk.dispose();
+    this.blank.dispose();
+    this.outlineInk.dispose();
     this.sketchInk.dispose();
     this.hoverInk.dispose();
     this.pickedInk.dispose();
@@ -1018,4 +1072,48 @@ function textBadge(text: string): THREE.Sprite {
   sprite.renderOrder = 9;
   sprite.userData['aspect'] = width / height;
   return sprite;
+}
+
+/**
+ * The faces of a geometry and which share each edge, with corners welded by position, so that
+ * the silhouette is found quickly each frame: edges between a face that looks at the eye and
+ * one that looks away, or edges that only one face has.
+ */
+export interface FaceGraph { silhouette(eye: THREE.Vector3 | null, ahead: THREE.Vector3): number[] }
+export function faceGraph(geometry: THREE.BufferGeometry): FaceGraph {
+  const position = geometry.getAttribute('position'), index = geometry.index, count = index ? index.count : position.count;
+  const key = (i: number) => `${Math.round(position.getX(i) * 1e5)},${Math.round(position.getY(i) * 1e5)},${Math.round(position.getZ(i) * 1e5)}`;
+  const weld = new Map<string, number>(), corner: number[] = [], points: number[] = [];
+  for (let i = 0; i < position.count; i++) {
+    const name = key(i);
+    if (!weld.has(name)) { weld.set(name, points.length / 3); points.push(position.getX(i), position.getY(i), position.getZ(i)); }
+    corner.push(weld.get(name)!);
+  }
+  const faces = Math.floor(count / 3), normals = new Float32Array(faces * 3), middles = new Float32Array(faces * 3), edges = new Map<string, number[]>();
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  for (let f = 0; f < faces; f++) {
+    const ids = [0, 1, 2].map((k) => corner[index ? index.getX(f * 3 + k) : f * 3 + k]);
+    a.fromArray(points, ids[0] * 3); b.fromArray(points, ids[1] * 3); c.fromArray(points, ids[2] * 3);
+    const n = b.clone().sub(a).cross(c.clone().sub(a)).normalize();
+    normals.set([n.x, n.y, n.z], f * 3);
+    middles.set([(a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3], f * 3);
+    for (const [p, q] of [[ids[0], ids[1]], [ids[1], ids[2]], [ids[2], ids[0]]]) { if (p === q) continue; const name = p < q ? `${p}:${q}` : `${q}:${p}`; edges.set(name, [...(edges.get(name) ?? []), f]); }
+  }
+  const list = [...edges.entries()].map(([name, owners]) => { const [p, q] = name.split(':').map(Number); return { p, q, owners }; });
+  return {
+    silhouette(eye, ahead) {
+      const facing = (f: number) => {
+        const nx = normals[f * 3], ny = normals[f * 3 + 1], nz = normals[f * 3 + 2];
+        // Seen from a point, a face looks at it when its normal points to the eye; without perspective, against the view.
+        return eye ? nx * (eye.x - middles[f * 3]) + ny * (eye.y - middles[f * 3 + 1]) + nz * (eye.z - middles[f * 3 + 2]) > 0 : nx * -ahead.x + ny * -ahead.y + nz * -ahead.z > 0;
+      };
+      const out: number[] = [];
+      for (const { p, q, owners } of list) {
+        if (owners.length === 2 && facing(owners[0]) === facing(owners[1])) continue;
+        if (owners.length > 2) continue;
+        out.push(points[p * 3], points[p * 3 + 1], points[p * 3 + 2], points[q * 3], points[q * 3 + 1], points[q * 3 + 2]);
+      }
+      return out;
+    },
+  };
 }

@@ -1,11 +1,34 @@
 {
-  "currentVersion": "0.22.3",
+  "currentVersion": "0.23.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.23.0",
+      "date": "2026-12-21",
+      "summary": "Drawings and pictures of the page go into 3D, sketches carry measures and page drawings, and views can show outlines only",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Drawings and pictures of the page go into the 3D workspace as a picture on an upright plane, see-through where the page shows through: Place the selection in 3D in the 3D tools of Drawing, or Picture on a plane in the 3D workspace."
+        },
+        {
+          "type": "Feature",
+          "description": "Sketches take drawings of the page as shapes, centred where the sketch was opened and sized by their longest side, and every shape shows its measures in the view (width and height, or the diameter of a circle), which the panel lets you type to fix."
+        },
+        {
+          "type": "Feature",
+          "description": "An Outlines shading for each 3D view: only the edges of the pieces and their silhouettes, as a technical drawing, with the lines behind faces left out. Line views keep their plain colours."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.23.0.md",
+      "source": "doc/changelog/0.23.0.md"
+    },
     {
       "version": "0.22.3",
       "date": "2026-12-20",
