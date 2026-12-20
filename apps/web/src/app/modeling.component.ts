@@ -30,6 +30,7 @@ const SHAPE_FIELDS: Record<string, ShapeField[]> = {
   lathe: [{ key: "angle", label: "Angle", min: 1, max: 360, step: 5, plain: true }, parts("segments", "Segments", 3, 512)],
   sweep: [{ ...size("radius", "Radius"), step: 0.005 }, parts("segments", "Segments", 1, 5000), parts("sides", "Sides", 3, 256)],
 };
+const SIDE_NAMES: Readonly<Record<string, string>> = { front: "Front", back: "Back", right: "Right", left: "Left", top: "Top", bottom: "Bottom", corner: "Perspective" };
 const SIDES: Readonly<Record<string, { label: string; from: Vec3 }>> = {
   front: { label: "Front view", from: [0, 0, 1] }, back: { label: "Back view", from: [0, 0, -1] }, right: { label: "Right view", from: [1, 0, 0] }, left: { label: "Left view", from: [-1, 0, 0] },
   top: { label: "Top view", from: [0, 1, 0.0001] }, bottom: { label: "Bottom view", from: [0, -1, 0.0001] }, corner: { label: "Corner view", from: [0.76, 0.56, 1] },
@@ -182,7 +183,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
       case "f": case ".": return run(() => this.frame());
       case "z": return run(() => this.nextShading());
       case "escape": return run(() => modeling.pick(null));
-      case "f2": return run(() => this.renaming.set(modeling.active()?.id ?? null));
+      case "f2": return run(() => { const id = modeling.active()?.id; if (id) this.startRename(id); });
       default: return false;
     }
   }
@@ -192,13 +193,25 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   }
 
   // ---- Views ------------------------------------------------------------------------------------
+  /** Looks from a side, as the numbers of Blender do: from a side without perspective, from a corner with it. */
   look(side: string) {
-    const view = this.view?.framing(this.modeling.selection(), SIDES[side].from);
-    this.modeling.paneView(this.activePane(), { ...(view ?? {}), camera: null });
+    const pane = this.activePane(), view = this.view?.framing(this.modeling.selection(), SIDES[side].from);
+    if (pane === this.modeling.layout().main && this.modeling.scene().view.camera) this.modeling.lookThrough(null);
+    this.modeling.paneView(pane, { ...(view ?? {}), camera: null, orthographic: side !== "corner" });
+    this.modeling.renamePane(pane, SIDE_NAMES[side]);
+    this.menu.set(null);
+  }
+  /** Opens the quick views of a pane from its name. */
+  paneMenu(index: number, event: MouseEvent) { this.activePane.set(index); this.openMenu("views", event); }
+  /** Looks through a camera of the scene in the view in use. */
+  paneCamera(id: string) {
+    const pane = this.activePane(), camera = nodeOf(this.modeling.scene(), id);
+    if (pane === this.modeling.layout().main) this.modeling.lookThrough(id); else this.modeling.paneView(pane, { camera: id });
+    if (camera) this.modeling.renamePane(pane, camera.name);
     this.menu.set(null);
   }
   frame() { const view = this.view?.framing(this.modeling.selection()); if (view) this.modeling.paneView(this.activePane(), { ...view, camera: null }); }
-  flatten() { const pane = this.modeling.layout().panes[this.activePane()]; if (pane) this.modeling.paneView(this.activePane(), { orthographic: !pane.view.orthographic }); }
+  flatten() { const pane = this.modeling.layout().panes[this.activePane()]; if (pane) { this.modeling.paneView(this.activePane(), { orthographic: !pane.view.orthographic }); if (pane.name === "Perspective" && !pane.view.orthographic) this.modeling.renamePane(this.activePane(), "Parallel"); else if (pane.name === "Parallel") this.modeling.renamePane(this.activePane(), "Perspective"); } }
   /** The view a pane shows: the main one shows the view of the scene, which may be a camera. */
   paneView(index: number) { const layout = this.modeling.layout(); return index === layout.main ? this.modeling.scene().view : layout.panes[index].view; }
   /** The gizmo of a pane turns its view; looking through a camera, it leaves the camera first. */
@@ -275,10 +288,21 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     if (this.dragged.length && !(parent && this.dragged.includes(parent))) this.modeling.linkTo(this.dragged, parent);
     this.dragged = [];
   }
-  rename(node: Node3D, event: Event) {
-    const name = this.text(event).trim().slice(0, 150);
+  /** Renaming works as for the layers of Drawing: the name is chosen in its field, Enter or leaving keeps it, Escape does not. */
+  startRename(id: string) {
+    this.renaming.set(id);
+    requestAnimationFrame(() => { const field = document.querySelector<HTMLInputElement>(".piece-name-input"); field?.focus(); field?.select(); });
+  }
+  endRename(node: Node3D, name: string | null) {
+    if (this.renaming() !== node.id) return;
     this.renaming.set(null);
-    if (name && name !== node.name) this.modeling.patch(node.id, { name });
+    const clean = name?.trim().slice(0, 150);
+    if (clean && clean !== node.name) this.modeling.patch(node.id, { name: clean });
+  }
+  renameKey(event: KeyboardEvent, node: Node3D) {
+    event.stopPropagation();
+    if (event.key === "Enter") { event.preventDefault(); this.endRename(node, (event.target as HTMLInputElement).value); }
+    if (event.key === "Escape") { event.preventDefault(); this.endRename(node, null); }
   }
   /** What a piece may be linked to: anything that does not hang from what is chosen. */
   readonly parents = computed(() => { const scene = this.modeling.scene(), under = withDescendants(scene, this.modeling.selection()); return scene.nodes.filter((node) => !under.has(node.id)); });

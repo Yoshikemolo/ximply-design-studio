@@ -46,7 +46,6 @@
         <button type="button" [class.active]="modeling.layout().split === item.id" [attr.aria-pressed]="modeling.layout().split === item.id" [disabled]="!modeling.layer()" [title]="t(item.label)" [attr.aria-label]="t(item.label)" (click)="modeling.split(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>
       }
     </div>
-    <button type="button" class="bar-toggle" [title]="t('Views')" [attr.aria-label]="t('Views')" aria-haspopup="menu" [attr.aria-expanded]="menu() === 'views'" (click)="openMenu('views', $event)"><span class="tool-mask" style="--icon-file: url(/assets/icons/cube.svg)"></span></button>
     <button type="button" class="bar-toggle" [title]="t('Frame what is chosen') + ' (F)'" [attr.aria-label]="t('Frame what is chosen')" (click)="frame()"><span class="tool-mask" style="--icon-file: url(/assets/icons/fit-view.svg)"></span></button>
   </div>
   @let layout = modeling.layout();
@@ -58,11 +57,11 @@
         </div>
         @if (modeling.layer()) {<xds-view-gizmo class="pane-gizmo" [view]="paneView(index)" [locale]="locale()" (turn)="turnPane(index, $event.view)" />}
         <div class="pane-label">
-          @if (layout.panes.length > 1) {<span>{{ paneName(index) }}</span>}
+          <button type="button" class="pane-name" aria-haspopup="menu" [attr.aria-expanded]="menu() === 'views' && activePane() === index" [title]="t('Views')" (click)="paneMenu(index, $event)">{{ paneName(index) }}<span class="pane-caret" aria-hidden="true"></span></button>
             <span class="pane-shading" role="group" [attr.aria-label]="t('Shading') + ': ' + paneName(index)">
               @for (item of shadings; track item.id) {<button type="button" [class.active]="modeling.paneShading(index) === item.id" [attr.aria-pressed]="modeling.paneShading(index) === item.id" [title]="t(item.label)" [attr.aria-label]="t(item.label) + ': ' + paneName(index)" (click)="activePane.set(index); modeling.setShading(index, item.id)"><span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>}
             </span>
-          @if (layout.panes.length > 1) {<button type="button" class="pane-main" [class.active]="index === layout.main" [attr.aria-pressed]="index === layout.main" [title]="t(index === layout.main ? 'Main view: the page shows it' : 'Make it the main view, shown on the page')" [attr.aria-label]="t('Main view') + ': ' + paneName(index)" (click)="modeling.setMain(index)"><span class="tool-mask small" style="--icon-file: url(/assets/icons/star.svg)"></span></button>}
+          @if (layout.panes.length > 1) {<button type="button" class="pane-main" [class.active]="index === layout.main" [attr.aria-pressed]="index === layout.main" [title]="t(index === layout.main ? 'Main view: the page shows it' : 'Make it the main view, shown on the page')" [attr.aria-label]="t('Main view') + ': ' + paneName(index)" (click)="modeling.setMain(index)"><span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + (index === layout.main ? 'camera-solid' : 'camera') + '.svg)'"></span></button>}
         </div>
       </div>
     }
@@ -99,9 +98,9 @@
           @if (row.children) {<button type="button" class="group-toggle" [attr.aria-expanded]="row.open" [attr.aria-label]="t('Contents') + ': ' + row.node.name" (click)="fold(row.node.id)"></button>} @else {<span class="group-toggle-space"></span>}
           <span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + icon(row.node) + '.svg)'"></span>
           @if (renaming() === row.node.id) {
-            <input class="layer-name-input" maxlength="150" autofocus [value]="row.node.name" [attr.aria-label]="t('Rename')" (change)="rename(row.node, $event)" (blur)="renaming.set(null)" (keydown.escape)="renaming.set(null)" />
+            <input class="layer-name-input piece-name-input" maxlength="150" [value]="row.node.name" [attr.aria-label]="t('Rename') + ': ' + row.node.name" (keydown)="renameKey($event, row.node)" (blur)="endRename(row.node, text($event))" />
           } @else {
-            <button type="button" class="piece-name" [attr.aria-pressed]="chosen" (click)="sceneChosen.set(false); modeling.pick(row.node.id, $event.shiftKey || $event.ctrlKey)" (dblclick)="renaming.set(row.node.id)">{{ row.node.name }}</button>
+            <button type="button" class="piece-name" [attr.aria-pressed]="chosen" (click)="sceneChosen.set(false); modeling.pick(row.node.id, $event.shiftKey || $event.ctrlKey)" (dblclick)="startRename(row.node.id)" (contextmenu)="$event.preventDefault(); startRename(row.node.id)">{{ row.node.name }}</button>
           }
           <button type="button" class="visibility" [class.muted]="!row.node.visible" [title]="t(row.node.visible ? 'Hide' : 'Show')" [attr.aria-label]="t(row.node.visible ? 'Hide' : 'Show') + ': ' + row.node.name" (click)="modeling.patch(row.node.id, { visible: !row.node.visible })"><span class="row-icon eye" aria-hidden="true"></span></button>
           <button type="button" class="lock" [class.muted]="!row.node.locked" [title]="t(row.node.locked ? 'Unlock' : 'Lock')" [attr.aria-label]="t(row.node.locked ? 'Unlock' : 'Lock') + ': ' + row.node.name" (click)="modeling.patch(row.node.id, { locked: !row.node.locked })"><span class="row-icon" [class.closed]="row.node.locked" [class.open]="!row.node.locked" aria-hidden="true"></span></button>
@@ -249,6 +248,7 @@
       }
       @case ("views") {
         @for (side of sides; track side.id) {<button role="menuitem" (click)="look(side.id)">{{ t(side.label) }}</button>}
+        @for (camera of cameras(); track camera.id) {<button role="menuitem" (click)="paneCamera(camera.id)">{{ t("Look through") }}: {{ camera.name }}</button>}
         <button role="menuitemcheckbox" [attr.aria-checked]="modeling.settings().plainWires" (click)="modeling.set({ plainWires: !modeling.settings().plainWires }); menu.set(null)"><span aria-hidden="true">{{ modeling.settings().plainWires ? "✓" : "○" }}</span> {{ t("Hide the diagonals of four-sided faces") }}</button>
         <button role="menuitemcheckbox" [attr.aria-checked]="modeling.scene().view.orthographic" (click)="flatten(); menu.set(null)">{{ t(modeling.scene().view.orthographic ? "With perspective" : "Without perspective") }}</button>
       }

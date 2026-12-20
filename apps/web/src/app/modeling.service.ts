@@ -211,7 +211,7 @@ export class ModelingService {
     if (!layer || this.draft()) return;
     // A page that looks through a camera of the scene keeps it while the views move.
     const { layout: _old, ...scene } = layer.scene3d!, view = scene.view.camera ? scene.view : layout.panes[layout.main].view;
-    this.editor.refreshScene(layer.id, { ...scene, view, ...(layout.split === "single" ? {} : { layout }) });
+    this.editor.refreshScene(layer.id, { ...scene, view, layout });
     if (view !== scene.view) this.renderSoon();
   }
   /** Divides the screen as Blender does: four views are top, front, right and the one there was, which stays the main one. */
@@ -244,6 +244,11 @@ export class ModelingService {
     const layout = this.layout();
     if (layout.split === "single" || !this.layer()) { this.set({ shading }); return; }
     this.keepLayout({ ...layout, panes: layout.panes.map((pane, at) => (at === index ? { ...pane, shading } : pane)) });
+  }
+  /** A view gets the name of what it shows: a side, a camera, or a free perspective. */
+  renamePane(index: number, name: string): void {
+    const now = this.layout();
+    if (now.panes[index] && now.panes[index].name !== name) this.keepLayout({ ...now, panes: now.panes.map((pane, at) => (at === index ? { ...pane, name: name.slice(0, 60) } : pane)) });
   }
   setMain(index: number): void { const now = this.layout(); if (now.panes[index] && index !== now.main) this.keepLayout({ ...now, main: index }); }
   /**

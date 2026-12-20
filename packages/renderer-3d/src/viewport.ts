@@ -3,6 +3,10 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { RectAreaLightHelper } from 'three/addons/helpers/RectAreaLightHelper.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutlinePass } from 'three/addons/postprocessing/OutlinePass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { Pass } from 'three/addons/postprocessing/Pass.js';
 import { Node3D, Scene3D, Vec3, View3D, nodeOf, withDescendants, worldMatrix } from '../../domain/src/scene3d';
 import type { Matrix4 } from '../../domain/src/space3d';
 import { Stage, cameraOf, makeRenderer, shaped } from './stage';
@@ -51,6 +55,10 @@ export class Viewport {
   private readonly edgeLines = new THREE.LineBasicMaterial({ color: '#8fa3c4' });
   private readonly ray = new THREE.Raycaster();
   private readonly watch: ResizeObserver;
+  private readonly composer: EffectComposer;
+  /** The outline of what is chosen: only the edges of its silhouette, in the accent colour. */
+  private outlinePass?: OutlinePass;
+  private outlineFlat = false;
   private scene: Scene3D | null = null;
   private chosen: string[] = [];
   private options: ViewportOptions | null = null;
@@ -66,6 +74,11 @@ export class Viewport {
     host.appendChild(canvas);
     this.renderer = makeRenderer(canvas);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // The view is drawn into a picture with its own smoothing, then the outline of what is
+    // chosen goes over it, and last the tone and colours of the screen.
+    this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));
+    this.composer.addPass(new DrawPass(() => this.paintScene()));
+    this.composer.addPass(new OutputPass());
     this.orbit = new OrbitControls(this.camera, canvas);
     this.orbit.enableDamping = false;
     this.orbit.zoomToCursor = true;
@@ -209,13 +222,8 @@ export class Viewport {
     for (const id of this.chosen) {
       const object = this.stage.object(id);
       if (!object || !(object instanceof THREE.Mesh)) continue;
-      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(object.geometry, 30), new THREE.LineBasicMaterial({ color: options.accent, depthTest: false, transparent: true, opacity: 0.9 }));
-      edges.userData['follows'] = id;
-      edges.matrixAutoUpdate = false;
-      edges.renderOrder = 5;
-      edges.raycast = () => {};
-      this.marks.add(edges);
     }
+    this.outlined(options);
     if (!options.helpers) return;
     for (const node of this.scene!.nodes) if ((node.light || node.camera) && node.visible) {
       const object = this.stage.object(node.id)!, color = this.chosen.includes(node.id) ? options.accent : '#d7a642';
@@ -294,6 +302,8 @@ export class Viewport {
   private aspect(): number { return Math.max(0.1, this.host.clientWidth / Math.max(1, this.host.clientHeight)); }
   private resize(): void {
     this.renderer.setSize(this.host.clientWidth, this.host.clientHeight);
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer.setSize(this.host.clientWidth, this.host.clientHeight);
     // The same move of the hand turns every view as much, however small the view: the controls
     // measure it against their own height, and a quarter of the screen would turn twice as fast.
     this.orbit.rotateSpeed = Math.min(1.5, Math.max(0.2, this.host.clientHeight / 720));
@@ -305,9 +315,34 @@ export class Viewport {
   draw(): void {
     this.frame ||= requestAnimationFrame(() => { this.frame = 0; this.paint(); });
   }
+  /**
+   * The outline pass reads depth the way its camera does, so a view that changes between
+   * perspective and none makes a new one. What is chosen is outlined with what hangs from it.
+   */
+  private outlined(options = this.options): void {
+    if (!options) return;
+    const flat = this.camera instanceof THREE.OrthographicCamera;
+    if (!this.outlinePass || this.outlineFlat !== flat) {
+      if (this.outlinePass) { this.composer.removePass(this.outlinePass); this.outlinePass.dispose(); }
+      this.outlinePass = new OutlinePass(new THREE.Vector2(Math.max(1, this.host.clientWidth), Math.max(1, this.host.clientHeight)), this.stage.scene, this.camera);
+      this.outlineFlat = flat;
+      Object.assign(this.outlinePass, { edgeStrength: 3, edgeThickness: 1, edgeGlow: 0 });
+      // After the tone of the screen, so the outline keeps the very accent colour.
+      this.composer.addPass(this.outlinePass);
+    }
+    this.outlinePass.renderCamera = this.camera;
+    this.outlinePass.visibleEdgeColor.set(options.accent);
+    this.outlinePass.hiddenEdgeColor.set(options.accent).multiplyScalar(0.35);
+    this.outlinePass.selectedObjects = this.chosen.flatMap((id) => this.stage.object(id) ?? []).filter((object) => !(object instanceof THREE.Light || object instanceof THREE.Camera));
+  }
   private paint(): void {
+    if (!this.scene || !this.options || !this.host.clientWidth) return;
+    this.outlined();
+    this.composer.render();
+  }
+  private paintScene(): void {
     const { scene, options } = this;
-    if (!scene || !options || !this.host.clientWidth) return;
+    if (!scene || !options) return;
     const world = this.stage.scene, full = options.shading === 'rendered';
     this.follow();
     this.sizeBadges();
@@ -316,7 +351,10 @@ export class Viewport {
     world.overrideMaterial = options.shading === 'solid' ? this.flat : options.shading === 'wire' && !plain ? this.wires : null;
     this.stage.surround(this.renderer, options.shading === 'material' ? 'studio' : scene.world.environment);
     world.environmentIntensity = full ? scene.world.intensity : 1;
-    world.background = full && scene.world.background ? new THREE.Color(scene.world.background) : new THREE.Color(options.background);
+    // The colour behind the view is painted by the page, under a transparent picture, so that
+    // the tone of the screen applied at the end does not darken it.
+    world.background = full && scene.world.background ? new THREE.Color(scene.world.background) : null;
+    this.renderer.domElement.style.background = options.background;
     this.renderer.toneMappingExposure = full ? scene.world.exposure : 1;
     this.renderer.shadowMap.enabled = full;
     const lit: THREE.Object3D[] = [];
@@ -345,6 +383,8 @@ export class Viewport {
   dispose(): void {
     cancelAnimationFrame(this.frame);
     this.watch.disconnect();
+    this.outlinePass?.dispose();
+    this.composer.dispose();
     this.orbit.dispose();
     this.handles.detach();
     this.handles.dispose();
@@ -440,4 +480,17 @@ function matcap(): THREE.Texture {
   texture.magFilter = texture.minFilter = THREE.LinearFilter;
   texture.needsUpdate = true;
   return texture;
+}
+
+/**
+ * Draws the view as it always has, but into the picture of the composer: the passes after it
+ * add the outline of what is chosen and the colours of the screen.
+ */
+class DrawPass extends Pass {
+  constructor(private readonly draw: () => void) { super(); this.needsSwap = false; }
+  override render(renderer: THREE.WebGLRenderer, _write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget): void {
+    renderer.setRenderTarget(read);
+    renderer.clear();
+    this.draw();
+  }
 }

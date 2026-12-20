@@ -4429,6 +4429,14 @@ option.destructive-option {
 .viewport-pane { position: relative; display: flex; min-width: 0; min-height: 0; outline: 1px solid transparent; outline-offset: -1px; }
 /* The view the keys act on has a thin edge; the main one, which the page shows, a thick blue frame over it. */
 .viewport-pane.active { outline-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+/* The name of the view in use is in the accent colour. */
+.viewport-pane.active .pane-label .pane-name { color: var(--accent); font-weight: 600; }
+.pane-name { gap: 6px; font-size: 10px; }
+/* Every control of the head of a view has the same height. */
+.pane-label .pane-name, .pane-label .pane-main, .pane-label .pane-shading { box-sizing: border-box; height: 26px; min-height: 26px; margin-top: 0; }
+.pane-label .pane-shading { padding: 2px; }
+.pane-label .pane-shading button { height: 22px; min-height: 22px; display: inline-flex; align-items: center; }
+.pane-caret { width: 0; height: 0; border: 3.5px solid transparent; border-top-color: currentColor; margin-top: 4px; }
 .viewport-grid:not([data-split="single"]) .viewport-pane.main::after {
   content: "";
   position: absolute;
@@ -4450,10 +4458,18 @@ option.destructive-option {
   pointer-events: none;
   button { pointer-events: auto; padding: 3px; border-radius: 4px; color: var(--muted); }
   button.active { color: var(--accent); }
+  /* The camera of the view the page shows is filled and blue; the others are grey lines. */
+  .pane-main .tool-mask.small { width: 16px; height: 16px; }
+  /* The name and the camera sit on the same raised ground as the shading buttons. */
+  .pane-name, .pane-main { min-height: 24px; display: inline-flex; align-items: center; padding: 0 7px; border-radius: 5px; background: color-mix(in srgb, var(--panel) 80%, transparent); }
+  .pane-main { padding: 0 5px; margin-left: 4px; }
+  .pane-main.active { background: var(--selected); }
 }
 .view-gizmo.pane-gizmo { top: 8px; right: 8px; }
 .pane-shading {
   display: inline-flex;
+  min-height: 24px;
+  align-items: center;
   gap: 1px;
   margin-left: 4px;
   padding: 1px;

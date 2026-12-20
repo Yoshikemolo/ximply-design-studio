@@ -36,5 +36,6 @@ export const ES_3D: Record<string, string> = {
   "3D view": "Vista",
   "Ico sphere": "Icoesfera", "Subdivisions": "Subdivisiones", "UV sphere (quadrilaterals and poles)": "Esfera UV (cuadriláteros y polos)", "Ico sphere (equal triangles)": "Icoesfera (triángulos iguales)", "Quad sphere (quadrilaterals, no poles)": "Esfera de cuadros (cuadriláteros, sin polos)",
   "Hide the diagonals of four-sided faces": "Ocultar las diagonales de las caras de cuatro lados",
+  "Back": "Trasera", "Left": "Izquierda", "Bottom": "Inferior",
   "Turn the point of view": "Girar el punto de vista", "Drag, click an axis or use the arrow keys": "Arrastra, haz clic en un eje o usa las flechas", "Look along": "Mirar a lo largo de",
 };
