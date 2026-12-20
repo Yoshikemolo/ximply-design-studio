@@ -20,6 +20,13 @@
     <button class="family-primary" [disabled]="!counts().chosen" [title]="t('Duplicate') + ' (Shift+D)'" [attr.aria-label]="t('Duplicate')" (click)="modeling.duplicate()"><span class="tool-mask" style="--icon-file: url(/assets/icons/duplicate.svg)"></span></button>
     <button class="family-primary destructive" [disabled]="!counts().chosen" [title]="t('Delete') + ' (X)'" [attr.aria-label]="t('Delete')" (click)="modeling.remove()"><span class="destructive-icon alone" aria-hidden="true"></span></button>
   </div>
+  <div class="tool-section" role="group" [attr.aria-label]="t('Model')">
+    @for (item of booleans; track item.id) {
+      <button class="family-primary" [disabled]="counts().chosen < 2 || !!modeling.busy()" [title]="t(item.label) + ' · ' + t('The first piece chosen stays; the others act on it.')" [attr.aria-label]="t(item.label)" (click)="modeling.combine(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.id + '.svg)'"></span></button>
+    }
+    <button class="family-primary" [disabled]="!modeling.active()?.shape || !!modeling.busy()" [title]="t('Round the edges')" [attr.aria-label]="t('Round the edges')" (click)="openEdges('fillet')"><span class="tool-mask" style="--icon-file: url(/assets/icons/fillet.svg)"></span></button>
+    <button class="family-primary" [disabled]="!modeling.active()?.shape || !!modeling.busy()" [title]="t('Bevel the edges')" [attr.aria-label]="t('Bevel the edges')" (click)="openEdges('chamfer')"><span class="tool-mask" style="--icon-file: url(/assets/icons/chamfer.svg)"></span></button>
+  </div>
   <div class="tool-section" role="group" [attr.aria-label]="t('3D files')">
     <button class="family-primary" [title]="t('Import a 3D file')" [attr.aria-label]="t('Import a 3D file')" (click)="pickModel()"><span class="tool-mask" style="--icon-file: url(/assets/icons/import-3d.svg)"></span></button>
     <button class="family-primary" [disabled]="!counts().pieces" [title]="t('Export in 3D')" [attr.aria-label]="t('Export in 3D')" (click)="openDialog('export')"><span class="tool-mask" style="--icon-file: url(/assets/icons/export.svg)"></span></button>
@@ -150,6 +157,21 @@
                 <div class="property-grid">@for (field of shapeFields(); track field.key + field.index) {<label>{{ t(field.label) }}<input type="number" [min]="field.plain ? field.min : 0" [step]="field.whole ? 1 : 'any'" [value]="shapeValue(field)" (change)="setShape(field, $event)" /></label>}</div>
               }
               @if (shape.type === "cylinder") {<label class="wide-label toggle-row">{{ t("Open ends") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="shape.open" (change)="modeling.patchShape(node.id, { open: checked($event) })" /></label>}
+              @if (shape.type === "part") {
+                <div class="section-label">{{ t("Features") }}</div>
+                <ol class="feature-list">
+                  @for (feature of shape.features; track feature.id; let at = $index) {
+                    @let failed = featureError(node.id, feature.id);
+                    <li [class.off]="feature.suppressed || at >= shape.rollback" [class.failed]="!!failed" [title]="failed ? t(failed) : ''">
+                      <span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + featureIcon(feature) + '.svg)'"></span>
+                      <span class="feature-name">{{ feature.name }}@if (failed) {<small>{{ t(failed) }}</small>}</span>
+                      @if (featureSize(feature); as size) {<input type="number" min="0" step="any" [value]="shown(size.value, unitScale())" [attr.aria-label]="t(size.label) + ': ' + feature.name" [title]="t(size.label)" (change)="setFeatureSize(node.id, at, $event)" />}
+                      <button type="button" class="visibility" [class.muted]="feature.suppressed" [title]="t(feature.suppressed ? 'Use it again' : 'Leave it out')" [attr.aria-label]="t(feature.suppressed ? 'Use it again' : 'Leave it out') + ': ' + feature.name" [disabled]="at === 0" (click)="toggleFeature(node.id, at)"><span class="row-icon eye" aria-hidden="true"></span></button>
+                      <button type="button" class="icon-only destructive" [title]="t('Delete')" [attr.aria-label]="t('Delete') + ': ' + feature.name" [disabled]="at === 0" (click)="removeFeature(node.id, at)"><span class="destructive-icon alone" aria-hidden="true"></span></button>
+                    </li>
+                  }
+                </ol>
+              }
               <label class="wide-label toggle-row">{{ t("Smooth surface") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="node.smooth !== false" (change)="modeling.patch(node.id, { smooth: checked($event) })" /></label>
             }
             @if (node.light; as light) {
@@ -258,8 +280,11 @@
 @if (dialog(); as kind) {
   <div class="modal-backdrop">
     <form class="server-dialog modeling-dialog" role="dialog" aria-modal="true" aria-labelledby="modeling-dialog-title" (submit)="$event.preventDefault(); applyDialog()">
-      <h2 id="modeling-dialog-title">{{ t(kind === "extrude" ? "Give depth to a shape" : kind === "lathe" ? "Turn a profile around an axis" : kind === "sweep" ? "Tube along a path" : kind === "texture" ? "Texture from the page" : "Export in 3D") }}</h2>
-      @if (kind === "export") {
+      <h2 id="modeling-dialog-title">{{ t(kind === "extrude" ? "Give depth to a shape" : kind === "lathe" ? "Turn a profile around an axis" : kind === "sweep" ? "Tube along a path" : kind === "texture" ? "Texture from the page" : kind === "fillet" ? "Round the edges" : kind === "chamfer" ? "Bevel the edges" : "Export in 3D") }}</h2>
+      @if (kind === "fillet" || kind === "chamfer") {
+        <p class="typography-note">{{ t("Every edge of the piece is changed; the step is kept in its list of features, where it can be changed or left out.") }}</p>
+        <label class="wide-label">{{ t(kind === "fillet" ? "Radius" : "Distance") }} ({{ modeling.settings().unit }})<input type="number" min="0" step="any" [value]="edgeSize()" (input)="edgeSize.set(+text($event))" /></label>
+      } @else if (kind === "export") {
         <div class="format-list" role="radiogroup" [attr.aria-label]="t('Format')">
           @for (item of formats; track item.id) {<label [class.active]="exportFormat() === item.id"><input type="radio" name="format-3d" [value]="item.id" [checked]="exportFormat() === item.id" (change)="exportFormat.set(item.id)" /><span><strong>{{ t(item.label) }}</strong><small>{{ t(item.note) }}</small></span></label>}
         </div>
@@ -273,7 +298,7 @@
         @if (kind === "lathe") {<label class="wide-label">{{ t("Axis") }}<select (change)="axis.set($any(text($event)))">@for (item of axes; track item.id) {<option [value]="item.id" [selected]="item.id === axis()">{{ t(item.label) }}</option>}</select></label>}
       }
       @if (modeling.message(); as text) {<p class="token-result error" role="alert">{{ t(text) }}</p>}
-      <div class="dialog-actions"><button type="button" (click)="dialog.set(null)">{{ t("Cancel") }}</button><button type="submit" class="primary" [disabled]="kind !== 'export' && !chosenDrawings().length">{{ t(kind === "export" ? "Export" : "Create") }}</button></div>
+      <div class="dialog-actions"><button type="button" (click)="dialog.set(null)">{{ t("Cancel") }}</button><button type="submit" class="primary" [disabled]="(kind === 'fillet' || kind === 'chamfer') ? !(edgeSize() > 0) : kind !== 'export' && !chosenDrawings().length">{{ t(kind === "export" ? "Export" : kind === "fillet" || kind === "chamfer" ? "Apply" : "Create") }}</button></div>
     </form>
   </div>
 }

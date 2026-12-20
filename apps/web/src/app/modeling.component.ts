@@ -9,6 +9,8 @@ import { cameraOf } from "../../../../packages/renderer-3d/src/stage";
 import { EditorService } from "./editor.service";
 import { translate } from "./i18n";
 import { ViewGizmoComponent } from "./view-gizmo.component";
+import type { Combine } from "../../../../packages/domain/src/combine3d";
+import type { Feature3D } from "../../../../packages/domain/src/part3d";
 import { LIGHT_NAMES, MATERIAL_PRESETS, ModelingService, PRIMITIVE_NAMES } from "./modeling.service";
 
 interface Row { node: Node3D; depth: number; children: boolean; open: boolean }
@@ -29,6 +31,12 @@ const SHAPE_FIELDS: Record<string, ShapeField[]> = {
   extrude: [size("depth", "Depth"), { ...size("bevel", "Bevel"), min: 0, step: 0.005 }, parts("bevelSegments", "Bevel segments", 0, 32)],
   lathe: [{ key: "angle", label: "Angle", min: 1, max: 360, step: 5, plain: true }, parts("segments", "Segments", 3, 512)],
   sweep: [{ ...size("radius", "Radius"), step: 0.005 }, parts("segments", "Segments", 1, 5000), parts("sides", "Sides", 3, 256)],
+};
+/** What the solid kernel could not do, in words for the person (SC-0175). */
+const FEATURE_ERRORS: Readonly<Record<string, string>> = {
+  "no-edges": "No edge to change here.", "no-faces": "No face to open here.", "nothing-to-cut": "The tool does not touch the piece.", "nothing-to-change": "This step changes nothing.",
+  "open-mesh": "This piece is not closed, so it has no inside.", "mesh-too-large": "This piece has too many triangles to be used as a solid.", "invalid-result": "The result would not be a valid solid: try a smaller size.",
+  "empty-result": "Nothing would be left.", "unsupported-placement": "A piece stretched unevenly cannot be used this way.", "invalid-input": "A size of this step is not possible.", kernel: "The solid kernel could not do this step: try a smaller size, or leave it out.",
 };
 const SIDE_NAMES: Readonly<Record<string, string>> = { front: "Front", back: "Back", right: "Right", left: "Left", top: "Top", bottom: "Bottom", corner: "Perspective" };
 const SIDES: Readonly<Record<string, { label: string; from: Vec3 }>> = {
@@ -57,7 +65,10 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   private get view(): Viewport | undefined { return this.views[this.activePane()] ?? this.views[0]; }
   readonly menu = signal<string | null>(null);
   readonly menuPlace = signal({ x: 0, y: 0 });
-  readonly dialog = signal<"extrude" | "lathe" | "sweep" | "texture" | "export" | null>(null);
+  readonly dialog = signal<"extrude" | "lathe" | "sweep" | "texture" | "export" | "fillet" | "chamfer" | null>(null);
+  /** The radius of a fillet or the distance of a chamfer, in the unit of the workspace. */
+  readonly edgeSize = signal(0.05);
+  readonly booleans: readonly { id: Combine; label: string }[] = [{ id: "union", label: "Union" }, { id: "subtract", label: "Subtract" }, { id: "intersect", label: "Intersect" }];
   readonly chosenDrawings = signal<readonly string[]>([]);
   readonly axis = signal<TurnAxis>("left");
   readonly exportFormat = signal<ExportFormat>("glb");
@@ -220,6 +231,27 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     if (index === this.modeling.layout().main && this.modeling.scene().view.camera) this.modeling.lookThrough(null);
     this.modeling.paneView(index, { ...view, camera: null });
   }
+  openEdges(kind: "fillet" | "chamfer") { this.edgeSize.set(+(0.05 * this.unitScale()).toFixed(4)); this.menu.set(null); this.modeling.message.set(""); this.dialog.set(kind); }
+  // ---- The features of a part, as a CAD program lists them -----------------------------------------
+  featureIcon(feature: Feature3D) { return { body: "cube", fillet: "fillet", chamfer: "chamfer", extrude: "extrude", revolve: "rotate-3d", shell: "cube", mirror: "mirror", pattern: "duplicate" }[feature.type] ?? "cube"; }
+  featureSize(feature: Feature3D): { label: string; value: number } | null {
+    return feature.type === "fillet" ? { label: "Radius", value: feature.radius } : feature.type === "chamfer" ? { label: "Distance", value: feature.distance }
+      : feature.type === "extrude" ? { label: "Depth", value: feature.depth } : feature.type === "shell" ? { label: "Thickness", value: feature.thickness } : null;
+  }
+  featureError(id: string, feature: string): string | null {
+    const error = this.modeling.partErrors()[id]?.find((item) => item.feature === feature);
+    return error ? FEATURE_ERRORS[error.code] ?? "This step could not be built." : null;
+  }
+  private features(id: string): Feature3D[] | null { const shape = nodeOf(this.modeling.scene(), id)?.shape; return shape?.type === "part" ? [...shape.features] : null; }
+  setFeatureSize(id: string, at: number, event: Event) {
+    const features = this.features(id), value = this.typed(event, 0, 1e6);
+    if (!features || value === null || !(value > 0)) return;
+    const metres = value / this.unitScale(), feature = features[at];
+    features[at] = feature.type === "fillet" ? { ...feature, radius: metres } : feature.type === "chamfer" ? { ...feature, distance: metres } : feature.type === "extrude" ? { ...feature, depth: metres } : feature.type === "shell" ? { ...feature, thickness: metres } : feature;
+    void this.modeling.editPart(id, features);
+  }
+  toggleFeature(id: string, at: number) { const features = this.features(id); if (features && at > 0) { features[at] = { ...features[at], suppressed: !features[at].suppressed }; void this.modeling.editPart(id, features); } }
+  removeFeature(id: string, at: number) { const features = this.features(id); if (features && at > 0) { features.splice(at, 1); void this.modeling.editPart(id, features); } }
   chooseScene() { this.sceneChosen.set(true); this.modeling.pick(null); }
   /** The view or the camera the page shows: "pane:1" or "camera:<id>". */
   pageChoice(id: string, value: string) {
@@ -254,6 +286,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     const kind = this.dialog(), material = this.modeling.material();
     if (kind === "texture") { if (material) void this.modeling.setMapFromPage(material.id, this.slot, this.chosenDrawings()); }
     else if (kind === "export") void this.modeling.exportFile(this.exportFormat(), this.exportChosen());
+    else if (kind === "fillet" || kind === "chamfer") { if (!(this.edgeSize() > 0)) return; void this.modeling.edges(kind, this.edgeSize() / this.unitScale()); }
     else if (kind && !this.modeling.fromDrawing(kind, this.chosenDrawings(), this.axis())) return;
     this.dialog.set(null);
   }

@@ -4601,3 +4601,16 @@ option.destructive-option {
 @media (width <= 720px) {
   .in-3d .header-workspace { display: flex; font-size: 0; gap: 0; select { max-width: 112px; } }
 }
+
+/* The features of a part, listed in order as a CAD program does (SC-0175). */
+.feature-list {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  li { display: flex; align-items: center; gap: 6px; min-height: 32px; border-bottom: 1px solid var(--border); }
+  li.off .feature-name, li.off > .tool-mask { opacity: 0.45; }
+  li.failed .feature-name { color: var(--danger, #e5484d); }
+  .feature-name { flex: 1; min-width: 0; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; small { display: block; font-size: 9px; white-space: normal; } }
+  input { width: 64px; padding: 4px 6px; font-size: 11px; text-align: right; }
+  button { padding: 4px; }
+}

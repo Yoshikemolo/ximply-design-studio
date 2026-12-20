@@ -2,11 +2,15 @@ import { Injectable, computed, signal } from "@angular/core";
 import type { Layer, StudioDocument } from "../../../../packages/domain/src/document";
 import { DrawingScale, TurnAxis, drawingOutlines, drawingPath, drawingProfile, drawingScale } from "../../../../packages/domain/src/drawing3d";
 import {
-  Camera3D, Layout3D, Light3D, MapSlot, SphereKind, asSphere, Material3D, Node3D, PRIMITIVES, PrimitiveType, Scene3D, Shape3D, Vec3, View3D, World3D, copyNodes, emptyScene, freeName, linkNodes, moveInsertion, newCamera, newLight,
+  Camera3D, Layout3D, Light3D, MapSlot, Mesh3D, SphereKind, asSphere, Material3D, Node3D, PRIMITIVES, PrimitiveType, Scene3D, Shape3D, Vec3, View3D, World3D, copyNodes, emptyScene, freeName, linkNodes, moveInsertion, newCamera, newLight,
   newMaterial, newNode, nodeOf, patchNode, pruneScene, removeNodes, sortNodes, transformNodes, withDescendants,
 } from "../../../../packages/domain/src/scene3d";
-import { Matrix4, quatFromDegrees } from "../../../../packages/domain/src/space3d";
+import { Matrix4, packedLength, quatFromDegrees } from "../../../../packages/domain/src/space3d";
 import { DEFAULT_RASTER_OPTIONS } from "../../../../packages/domain/src/rasterize";
+import { Combine, asPart, combineProblem, combinedPart } from "../../../../packages/domain/src/combine3d";
+import type { Feature3D, Part3D } from "../../../../packages/domain/src/part3d";
+import type { CadKernel } from "../../../../packages/cad-kernel/src/client";
+import type { FeatureError } from "../../../../packages/cad-kernel/src/protocol";
 import type { SceneCamera } from "../../../../packages/renderer-3d/src/stage";
 import type { ExportFormat } from "../../../../packages/renderer-3d/src/exchange";
 import type { Gizmo, Shading } from "../../../../packages/renderer-3d/src/viewport";
@@ -304,6 +308,80 @@ export class ModelingService {
       this.quick = false;
       if (this.again && this.turning) { this.again = false; this.renderQuick(id); }
     });
+  }
+
+  // ---- Parts and booleans (SC-0175) --------------------------------------------------------------
+  private kernel?: CadKernel;
+  /** What the solid kernel could not build in each part, by piece, from its last build. */
+  readonly partErrors = signal<Readonly<Record<string, readonly FeatureError[]>>>({});
+  private async solid(): Promise<CadKernel> {
+    this.kernel ??= new (await import("../../../../packages/cad-kernel/src/client")).CadKernel();
+    return this.kernel;
+  }
+  /**
+   * Builds parts and keeps them as one step: each part is evaluated by the kernel and its result
+   * stored as the mesh of the scene, so the part draws and exports without the kernel.
+   */
+  private async buildParts(scene: Scene3D, parts: readonly { id: string; part: Part3D }[], extraMeshes: readonly Mesh3D[], pick?: readonly string[]): Promise<boolean> {
+    this.busy.set("Building the part…");
+    try {
+      const kernel = await this.solid(), meshes = [...scene.meshes, ...extraMeshes], bodies = Object.fromEntries(meshes.map((mesh) => [mesh.id, mesh]));
+      let next: Scene3D = { ...scene, meshes };
+      const errors = { ...this.partErrors() };
+      for (const { id, part } of parts) {
+        const built = await kernel.buildPart(part.features, bodies);
+        errors[id] = built.errors;
+        if (!packedLength(built.indices)) { this.partErrors.set(errors); this.message.set("The part has no volume left: change or undo the last step."); return false; }
+        const mesh: Mesh3D = { id: newId(), positions: built.positions, normals: built.normals, indices: built.indices, ...(packedLength(built.lines) ? { lines: built.lines } : {}) };
+        next = { ...next, meshes: [...next.meshes, mesh], nodes: next.nodes.map((node) => (node.id === id ? { ...node, shape: { ...part, mesh: mesh.id } } : node)) };
+      }
+      this.partErrors.set(errors);
+      return this.commit(pruneScene(next), pick);
+    } catch (error) {
+      this.message.set(error instanceof Error && /policy|wasm|WebAssembly/i.test(error.message) ? "The solid kernel cannot start in this browser or on this server." : "The solid kernel could not build the part.");
+      return false;
+    } finally { this.busy.set(""); }
+  }
+  /** Closed meshes of the pieces that are neither primitives nor stored, made by Three.js, welded so they have an inside. */
+  private async meshesFor(scene: Scene3D, ids: readonly string[]): Promise<{ meshes: Mesh3D[]; meshOf: (id: string) => string }> {
+    const { buildShape, storedMesh } = await import("../../../../packages/renderer-3d/src/geometry"), { mergeVertices } = await import("three/addons/utils/BufferGeometryUtils.js");
+    const made = new Map<string, Mesh3D>();
+    for (const id of ids) {
+      const node = nodeOf(scene, id)!;
+      if (!node.shape || ["box", "sphere", "icoSphere", "quadSphere", "cylinder", "plane", "mesh", "part"].includes(node.shape.type) || (node.shape.type === "torus" && node.shape.tube < node.shape.radius)) continue;
+      const raw = buildShape(node.shape, scene.meshes);
+      for (const name of Object.keys(raw.attributes)) if (name !== "position") raw.deleteAttribute(name);
+      made.set(id, storedMesh(newId(), mergeVertices(raw, 1e-6)));
+    }
+    return { meshes: [...made.values()], meshOf: (id) => made.get(id)!.id };
+  }
+  /** Union, subtract or intersect: the first chosen piece stays and the others act on it and are used up. */
+  async combine(how: Combine): Promise<void> {
+    const scene = this.layer()?.scene3d, ids = this.selection();
+    const problem = scene ? combineProblem(scene, ids) : "Choose two pieces or more: the first one stays and the others act on it.";
+    if (problem) { this.message.set(problem); return; }
+    const { meshes, meshOf } = await this.meshesFor(scene!, ids), part = combinedPart(scene!, ids, how, newId, meshOf, "pending");
+    if (!part) { this.message.set("A piece placed with no size cannot be combined."); return; }
+    const [target, ...tools] = ids;
+    await this.buildParts({ ...scene!, nodes: scene!.nodes.filter((node) => !tools.includes(node.id)) }, [{ id: target, part }], meshes, [target]);
+  }
+  /** Rounds or bevels every edge of the chosen piece, which becomes a part if it was not one. */
+  async edges(type: "fillet" | "chamfer", size: number): Promise<void> {
+    const scene = this.layer()?.scene3d, node = this.active();
+    if (!scene || !node?.shape) { this.message.set("Choose a solid piece first."); return; }
+    const { meshes, meshOf } = await this.meshesFor(scene, [node.id]), part = asPart(node, newId, meshOf, "pending");
+    if (!part) { this.message.set("A plane or an open cylinder has no inside: it cannot be combined."); return; }
+    const feature: Feature3D = type === "fillet"
+      ? { id: newId(), name: freeName(part.features, "Fillet"), suppressed: false, type: "fillet", edges: { kind: "all" }, radius: size }
+      : { id: newId(), name: freeName(part.features, "Chamfer"), suppressed: false, type: "chamfer", edges: { kind: "all" }, distance: size };
+    const features = [...part.features, feature];
+    await this.buildParts(scene, [{ id: node.id, part: { ...part, features, rollback: features.length } }], meshes, [node.id]);
+  }
+  /** Changes the features of a part, as its list in the properties does, and builds it again. */
+  async editPart(id: string, features: readonly Feature3D[], rollback = features.length): Promise<void> {
+    const scene = this.layer()?.scene3d, node = nodeOf(scene ?? emptyScene(), id);
+    if (!scene || node?.shape?.type !== "part" || !features.length) return;
+    await this.buildParts(scene, [{ id, part: { ...node.shape, features: [...features], rollback: Math.min(rollback, features.length) } }], []);
   }
 
   // ---- Materials and textures -----------------------------------------------------------------
