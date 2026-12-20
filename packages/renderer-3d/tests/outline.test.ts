@@ -17,3 +17,19 @@ describe('silhouettes', () => {
     for (let i = 0; i < segments.length; i += 3) expect(Math.hypot(segments[i], segments[i + 1])).toBeGreaterThan(0.95);
   });
 });
+
+describe('edges of parts', () => {
+  it('leave out the seams of faceted curves and keep the sharp edges', async () => {
+    const { smoothEdges } = await import('../src/viewport');
+    // A prism on an octagon of 64 sides: its vertical seams turn by under 6 degrees, its rims by 90.
+    const geometry = new THREE.CylinderGeometry(1, 1, 1, 64, 1, false).toNonIndexed();
+    const rim: number[] = [], seams: number[] = [];
+    for (let i = 0; i < 64; i++) {
+      const t = (i / 64) * Math.PI * 2, u = ((i + 1) / 64) * Math.PI * 2, x = Math.sin(t), z = Math.cos(t), x2 = Math.sin(u), z2 = Math.cos(u);
+      rim.push(x, 0.5, z, x2, 0.5, z2);
+      seams.push(x, -0.5, z, x, 0.5, z);
+    }
+    const kept = smoothEdges(Float32Array.from([...rim, ...seams]), geometry, [0, 0, 0]);
+    expect(kept.length).toBe(rim.length);
+  });
+});

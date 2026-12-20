@@ -31,7 +31,7 @@ None.
 
 ## Improvements
 
-None.
+- Parts no longer draw the seams of curves built from flat facets, such as the flanks of gear teeth or an ellipse from the page: only edges where faces meet at more than eight degrees are drawn and can be chosen.
 
 ## Fixes
 

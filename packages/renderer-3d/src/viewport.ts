@@ -327,7 +327,9 @@ export class Viewport {
     if (shape.type === 'part') {
       const lines = this.scene!.meshes.find((mesh) => mesh.id === shape.mesh)?.lines;
       if (!lines) return null;
-      values = Float32Array.from(unpackFloats(lines));
+      // Faceted curves (a sampled flank, an ellipse from the page) come as many edges between
+      // faces that barely turn; a CAD program draws such a curve as one smooth face.
+      values = smoothEdges(Float32Array.from(unpackFloats(lines)), object.geometry, node.pivot);
     } else {
       const edges = new THREE.EdgesGeometry(object.geometry, 30);
       values = Float32Array.from(edges.getAttribute('position').array as ArrayLike<number>);
@@ -1059,3 +1061,31 @@ function textBadge(text: string): THREE.Sprite {
   return sprite;
 }
 
+/**
+ * Edge segments without those between two faces that meet at less than a few degrees: the
+ * seams of a curve built from flat facets. Segments whose faces are not found are kept.
+ */
+export function smoothEdges(values: Float32Array, geometry: THREE.BufferGeometry, pivot: readonly number[], least = 8): Float32Array {
+  const position = geometry.getAttribute('position'), index = geometry.index, count = index ? index.count : position.count;
+  const key = (x: number, y: number, z: number) => `${Math.round(x * 1e5)},${Math.round(y * 1e5)},${Math.round(z * 1e5)}`;
+  const normals = new Map<string, THREE.Vector3[]>(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  // The geometry stands about the insertion point; the lines are in the coordinates of the shape.
+  const corner = (i: number, into: THREE.Vector3) => into.set(position.getX(i) + pivot[0], position.getY(i) + pivot[1], position.getZ(i) + pivot[2]);
+  for (let f = 0; f + 2 < count; f += 3) {
+    const ids = [0, 1, 2].map((k) => (index ? index.getX(f + k) : f + k));
+    corner(ids[0], a); corner(ids[1], b); corner(ids[2], c);
+    const n = b.clone().sub(a).cross(c.clone().sub(a));
+    if (n.lengthSq() < 1e-30) continue;
+    n.normalize();
+    const names = [key(a.x, a.y, a.z), key(b.x, b.y, b.z), key(c.x, c.y, c.z)];
+    for (const [p, q] of [[0, 1], [1, 2], [2, 0]]) { const name = names[p] < names[q] ? names[p] + '|' + names[q] : names[q] + '|' + names[p]; normals.set(name, [...(normals.get(name) ?? []), n]); }
+  }
+  const limit = Math.cos((least * Math.PI) / 180), kept: number[] = [];
+  for (let at = 0; at + 5 < values.length; at += 6) {
+    const p = key(values[at], values[at + 1], values[at + 2]), q = key(values[at + 3], values[at + 4], values[at + 5]);
+    const faces = normals.get(p < q ? p + '|' + q : q + '|' + p);
+    if (faces && faces.length === 2 && faces[0].dot(faces[1]) > limit) continue;
+    for (let k = 0; k < 6; k++) kept.push(values[at + k]);
+  }
+  return Float32Array.from(kept);
+}
