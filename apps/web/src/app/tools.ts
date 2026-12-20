@@ -66,6 +66,7 @@ export type ToolId =
   | "smooth"
   | "scissors"
   | "knife"
+  | "crop"
   | "pathEraser"
   | "spray"
   | "symbolShift"
@@ -170,6 +171,7 @@ export const TOOLS: ToolPlugin[] = [
     icon: id,
     group: "Paths" as const,
   })),
+  { id: "crop", label: "Crop picture", icon: "crop", group: "Paths" },
   { id: "groupSelect", label: "Group selection", icon: "groupSelect", group: "Select" },
   { id: "paintbrush", label: "Paintbrush", icon: "paintbrush", group: "Paint" },
   { id: "gradient", label: "Gradient", icon: "gradient", group: "Paint" },
@@ -243,7 +245,7 @@ export const TOOL_FAMILIES: ToolFamily[] = [
     tools: ["path", "smooth", "pathEraser"],
   },
   { id: "text", label: "Text", tools: ["text"] },
-  { id: "scissors", label: "Scissors", tools: ["scissors", "knife"] },
+  { id: "scissors", label: "Cutting tools", tools: ["scissors", "knife", "crop"] },
   { id: "paint", label: "Brush tools", tools: ["paintbrush", "brush", "brushFlat", "brushCalligraphy", "brushMarker", "brushAirbrush", "brushPencil"] },
   { id: "eraser", label: "Eraser", tools: ["eraser"] },
   { id: "mesh", label: "Mesh", tools: ["mesh"] },

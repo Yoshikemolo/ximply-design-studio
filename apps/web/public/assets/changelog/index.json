@@ -1,11 +1,46 @@
 {
-  "currentVersion": "0.18.1",
+  "currentVersion": "0.19.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "b6f77aae5f066cc5f5e8aa54699d8dcc84a96387007299d30cb78a4f3f7fd6ae"
   },
   "entries": [
+    {
+      "version": "0.19.0",
+      "date": "2026-12-20",
+      "summary": "The knife and the scissors cut pictures, and a new tool crops a rectangular area of one",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Crop picture, beside the scissors and the knife: drag over a picture the area to keep, adjust it with its handles and press Enter or Crop. It works on turned and mirrored pictures too."
+        },
+        {
+          "type": "Feature",
+          "description": "The knife divides a picture in two when its line goes from side to side."
+        },
+        {
+          "type": "Feature",
+          "description": "The scissors divide a picture between two points of its edge."
+        },
+        {
+          "type": "Improvement",
+          "description": "With nothing selected, the knife cuts the frontmost object its line divides. Before, it cut the one furthest back."
+        },
+        {
+          "type": "Improvement",
+          "description": "The knife can be given a keyboard shortcut in Settings."
+        },
+        {
+          "type": "Engineering",
+          "description": "Pixels are shared between the pieces without being resampled, so the pieces together are the original picture."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.19.0.md",
+      "source": "doc/changelog/0.19.0.md"
+    },
     {
       "version": "0.18.1",
       "date": "2026-12-19",

@@ -848,6 +848,19 @@ hr {
   stroke-width: 1;
   stroke-dasharray: 4 3;
 }
+.crop-actions {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  gap: 6px;
+  transform: translateX(-50%);
+
+  button {
+    &:not(.primary) { background: var(--panel-raised); }
+    box-shadow: 0 2px 8px #0b0e1455;
+    white-space: nowrap;
+  }
+}
 .zoom-area-frame {
   position: fixed;
   z-index: 60;

@@ -10,7 +10,7 @@ Paintbrush that behave as Illustrator's do, with its cursor marks, modifiers, fi
 smoothness, join, average, simplify and reshape paths, fill with gradients and patterns
 from a Swatches panel in the colour model you work in, paint with gradient meshes, lock and
 hide objects, scale, shear, distort freely, in perspective, with the liquify tools or
-through envelopes, cut them with the scissors and the knife, paint with brush tips and their
+through envelopes, cut them and pictures with the scissors and the knife, crop pictures, paint with brush tips and their
 own control bar, trace images, reuse symbols, edit text inline and turn it into shapes, copy
 and paste with stacked pastes, repeat and duplicate transformations about a movable pivot,
 zoom as Illustrator does, with Pixel Preview and a sharp redraw of a magnified page, retouch

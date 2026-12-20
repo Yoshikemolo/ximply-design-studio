@@ -168,3 +168,4 @@
 | [SC-0162 — Pictures larger than the model paints](SC-0162.md) |
 | [SC-0163 — Several objects that stay separate](SC-0163.md) |
 | [SC-0164 — Autosave in the browser](SC-0164.md) |
+| [SC-0165 — Cutting and cropping pictures](SC-0165.md) |

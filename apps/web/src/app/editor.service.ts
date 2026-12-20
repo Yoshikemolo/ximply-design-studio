@@ -72,6 +72,10 @@ import { importDxf } from "../../../../packages/domain/src/dxf-import";
 import { pdfArtwork, pdfFirstPage, pdfObjects } from "../../../../packages/domain/src/pdf-import";
 import { epsArtwork, epsPostScript } from "../../../../packages/domain/src/eps-import";
 import { knifeCut, scissorCut } from "../../../../packages/domain/src/cut";
+import { areaBetween, cropHandles, cropPiece, dividePicture, dragCropHandle, moveCropArea, nearestEdge, pictureCrossing, pieceFrame, pixelArea, type CropHandle, type PicturePiece } from "../../../../packages/domain/src/cut-picture";
+import type { Box } from "../../../../packages/domain/src/rasterize";
+import type { Pixels } from "../../../../packages/domain/src/agent-surfaces";
+import { AgentPixelsService } from "./agent-pixels";
 import { outlineStroke } from "../../../../packages/domain/src/outline-stroke";
 import { PathParameter, averagePoints, closeByJoin, closeFreehand, concatPieces, cutAtAnchors, deleteAnchor as deleteAnchorKeepingShape, dragSegment, joinPaths, nearestOnPath, placeAnchor, rangesNear, redrawPath, removeParts, removeRanges, reshapeWeights, stretch } from "../../../../packages/domain/src/path-edit";
 import { DEFAULT_SIMPLIFY, FreehandOptions, FreehandToolOptions, PAINTBRUSH_DEFAULTS, PENCIL_DEFAULTS, SMOOTH_DEFAULTS, SimplifyOptions, fitFreehand, simplifyPath } from "../../../../packages/domain/src/path-fit";
@@ -94,6 +98,7 @@ import {
   newLayer,
   normalizePath,
   parseDocument,
+  hitTest,
   pick,
   Point,
   resizeLayer,
@@ -2880,6 +2885,7 @@ export class EditorService {
     const tool = override ?? this.tool();
     if (this.beginPageGesture(point)) return;
     if (this.startPivotDrag(point)) return;
+    if (tool === "crop") { this.startCrop(point); return; }
     if (tool === "symmetricPen" && this.startAxisDrag(point)) return;
     if(["wall","door","window","pillar","stair"].includes(tool)){this.startProcedural(tool as Procedural["type"],point);return;}
     if (tool === "dimensionChain") { this.startChainDimension(point); return; }
@@ -3196,7 +3202,9 @@ export class EditorService {
   }
   move(point: Point, modifiers: { shift?: boolean; alt?: boolean; ctrl?: boolean; space?: boolean } = {}) {
     if (this.pageGesture) { this.updatePageGesture(point); return; }
-    if (this.cutPending()?.tool === "knife") this.cutPreview.set(point);
+    if (this.cropGesture) { this.moveCrop(point, !!modifiers.shift); return; }
+    const pendingCut = this.cutPending();
+    if (pendingCut?.tool === "knife" || pendingCut?.picture) this.cutPreview.set(point);
     if (this.pivotGesture) { this.setPivot(this.pivotPoint(point)); return; }
     if (this.axisGesture) { this.dragAxis(point, !!modifiers.shift); return; }
     if(this.proceduralGesture){const g=this.proceduralGesture;const end=modifiers.shift?snapDirection(g.start,point,this.snapAngle()):(g.type==='wall'?this.wallTarget(g.start,point,g.id):this.snap(point));try{const layer=this.proceduralLayer(g.type,g.start,end,g.id);const next=syncProcedurals({...g.before,layers:[...g.before.layers,layer]});parseDocument(JSON.stringify(next));this.document.set(next);this.selectedId.set(layer.id);this.selectedIds.set([layer.id]);}catch{/* Keep the last valid preview. */}return;}
@@ -3364,6 +3372,7 @@ export class EditorService {
       this.duplicatingDrag.set(!!modifiers.alt);
     }
     if (this.pageGesture) { this.endPageGesture(); return; }
+    if (this.cropGesture) { this.endCrop(); return; }
     if (this.pivotGesture) {
       const before = this.pivotGesture.before;
       this.pivotGesture = undefined;
@@ -3506,6 +3515,7 @@ export class EditorService {
   cancel() {
     if (this.pageGesture) { this.cancelPageGesture(); this.pageMode.set(null); this.status.set("Page editing cancelled"); }
     this.clearCut();
+    this.clearCrop();
     if (this.pivotGesture) { this.pivotOverride.set(this.pivotGesture.before); this.pivotGesture = undefined; }
     if (this.axisGesture) { this.symmetryAxis.set(this.axisGesture.axis); this.document.set(this.axisGesture.before); this.axisGesture = undefined; }
     if(this.proceduralGesture){this.document.set(this.proceduralGesture.before);this.selectedId.set(this.proceduralGesture.selectedId);this.selectedIds.set(this.proceduralGesture.selectedIds);this.proceduralGesture=undefined;}
@@ -3771,12 +3781,13 @@ export class EditorService {
     const brushTypes: Partial<Record<ToolId, BrushType>> = { brush: "round", brushFlat: "flat", brushCalligraphy: "calligraphy", brushMarker: "marker", brushAirbrush: "airbrush", brushPencil: "pencil" };
     const brushType = brushTypes[tool];
     if (brushType) { this.setBrushType(brushType); tool = "brush"; }
-    if (tool !== this.tool()) { this.finishPath(); this.dimensionDraft.set(null); this.dimensionSnapTarget.set(null); this.finishWallRun(); this.clearCut(); }
+    if (tool !== this.tool()) { this.finishPath(); this.dimensionDraft.set(null); this.dimensionSnapTarget.set(null); this.finishWallRun(); this.clearCut(); this.clearCrop(); }
     if (tool === "select" || tool === "direct") this.lastSelectionTool.set(tool);
     this.pathCursor.set(null);
     this.axisHover.set(null);
     this.activeNodes.set([]);
     this.tool.set(tool);
+    if (tool === "crop" && !this.cropArea()) this.offerCrop(this.selectedLayers().length === 1 ? this.selected() : undefined);
     if (tool === "symmetricPen") this.showSymmetryAxis();
   }
   finishPath() {
@@ -4768,9 +4779,11 @@ export class EditorService {
   /**
    * The cutting tools work with two clicks, not a drag: the scissors open a path at two of
    * its own points, the knife divides the closed shapes its line crosses. The first click
-   * is remembered and drawn until the second one lands or Escape cancels it.
+   * is remembered and drawn until the second one lands or Escape cancels it. Both divide a
+   * picture too: the knife where its line goes right through, the scissors between two points
+   * of its edge, for which `picture` marks the cut in progress.
    */
-  readonly cutPending = signal<{ tool: "scissors" | "knife"; point: Point } | null>(null);
+  readonly cutPending = signal<{ tool: "scissors" | "knife"; point: Point; picture?: string } | null>(null);
   readonly cutPreview = signal<Point | null>(null);
   private scissorMark?: { id: string; path: number; segment: number; t: number };
   private cutClick(point: Point, before: StudioDocument, tool: "scissors" | "knife") {
@@ -4791,8 +4804,19 @@ export class EditorService {
     return null;
   }
   private scissorClick(point: Point, before: StudioDocument) {
+    const pending = this.cutPending(), started = pending?.picture ? before.layers.find((layer) => layer.id === pending.picture) : undefined;
+    if (pending && started) { this.scissorPicture(started, pending.point, point); return; }
     const layer = this.cuttableLayer(point);
-    if (!layer) { this.status.set("Click on a path to cut it."); return; }
+    const picture = layer ? null : this.pictureEdgeAt(point);
+    if (picture) {
+      this.scissorMark = undefined;
+      this.cutPending.set({ tool: "scissors", point: picture.point, picture: picture.layer.id });
+      this.cutPreview.set(picture.point);
+      this.status.set("Choose the second cut point on the edge of the picture.");
+      this.revision.update((x) => x + 1);
+      return;
+    }
+    if (!layer) { this.status.set("Click on a path or on the edge of a picture to cut it."); return; }
     const curves = this.editableCurves(layer);
     const near = nearestSegment(curves, localPoint(layer, point))!;
     const mark = this.scissorMark;
@@ -4821,10 +4845,17 @@ export class EditorService {
     }
     const from = pending.point;
     this.clearCut();
-    const targets = (this.selectedLayers().length ? this.selectedLayers() : this.document().layers).filter(
+    // The frontmost object the line divides is the one that is cut.
+    const targets = [...(this.selectedLayers().length ? this.selectedLayers() : this.document().layers)].reverse().filter(
       (layer) => !this.isEffectivelyLocked(layer) && layer.visible && !layer.guide && !layer.dimension
-        && !layer.procedural && !["image", "text"].includes(layer.kind));
+        && !layer.procedural && layer.kind !== "text");
     for (const layer of targets) {
+      if (layer.kind === "image") {
+        const crossing = this.cuttablePicture(layer) && pictureCrossing(layer, localPoint(layer, from), localPoint(layer, point));
+        if (!crossing) continue;
+        void this.dividePictureLayer(layer, ...crossing);
+        return;
+      }
       const curves = this.editableCurves(layer);
       const index = curves.findIndex((path) => path.closed
         && !!knifeCut(this.worldCurve(layer, path), from, point));
@@ -4835,7 +4866,7 @@ export class EditorService {
       this.status.set("Cut into two closed shapes.");
       return;
     }
-    this.status.set("The knife needs a line that crosses a closed shape twice.");
+    this.status.set("The knife needs a line that crosses a closed shape twice, or a picture from side to side.");
   }
   /** Local geometry of a contour in document coordinates, which is where a cut is measured. */
   private worldCurve(layer: Layer, path: CurvePath): CurvePath {
@@ -4872,6 +4903,151 @@ export class EditorService {
     this.selectedId.set(placed[0].id);
     this.activeNodes.set([]);
     this.changed();
+  }
+  // Cutting and cropping placed pictures (SC-0165). Reading the pixels takes a moment, so each
+  // result is applied only if the document is still the one it was made from.
+  /** Reads and writes pictures; it needs nothing injected, so the editor owns its own. */
+  pictures: Pick<AgentPixelsService, "read" | "write"> = new AgentPixelsService();
+  private editablePicture(layer: Layer | null | undefined): layer is Layer {
+    return layer?.kind === "image" && layer.visible && !layer.guide && !this.isEffectivelyLocked(layer);
+  }
+  /** A picture of a blend keeps its steps in place, so it is not divided. */
+  private cuttablePicture(layer: Layer | null | undefined): layer is Layer {
+    return this.editablePicture(layer)
+      && !this.document().blends?.some((blend) => [...blend.backIds, ...blend.frontIds, ...blend.stepIds.flat()].includes(layer.id));
+  }
+  private pictureEdgeAt(point: Point): { layer: Layer; point: Point } | null {
+    for (const layer of [this.selected(), pick(this.document().layers, point)]) {
+      if (!this.cuttablePicture(layer)) continue;
+      const near = nearestEdge(layer, localPoint(layer, point));
+      if (near.distance <= 12 / this.zoom()) return { layer, point: worldPoint(layer, near.point) };
+    }
+    return null;
+  }
+  private scissorPicture(layer: Layer, first: Point, point: Point) {
+    const near = nearestEdge(layer, localPoint(layer, point));
+    if (near.distance > 12 / this.zoom()) { this.status.set("Choose the second cut point on the edge of the picture."); return; }
+    const from = localPoint(layer, first);
+    this.clearCut();
+    // Two points of the same side have nothing between them to divide.
+    const middle = { x: (from.x + near.point.x) / 2, y: (from.y + near.point.y) / 2 };
+    if (nearestEdge(layer, middle).distance < 1e-6) { this.status.set("Both cuts fall on the same side of the picture."); return; }
+    void this.dividePictureLayer(layer, from, near.point);
+  }
+  private async dividePictureLayer(layer: Layer, from: Point, to: Point): Promise<boolean> {
+    return this.replacePicture(layer, "Cut into two pictures.", "The cut leaves nothing to see on one side of the picture.", (source) => {
+      const pixel = (point: Point) => ({ x: (point.x / layer.width) * source.width, y: (point.y / layer.height) * source.height });
+      return dividePicture(source, pixel(from), pixel(to));
+    });
+  }
+  /** Puts the pieces of a picture in its place, in its group, as one undo step. */
+  private async replacePicture(layer: Layer, done: string, empty: string, cut: (source: Pixels) => PicturePiece[] | null): Promise<boolean> {
+    const before = this.document();
+    let source: Pixels;
+    try { source = await this.pictures.read(layer.source); } catch { this.status.set("This picture cannot be read."); return false; }
+    const pieces = cut(source);
+    if (!pieces) { this.status.set(empty); return false; }
+    const placed = pieces.map(({ picture, box }): Layer => {
+      const piece = { ...layer, ...pieceFrame(layer, source, box), id: pieces.length === 1 ? layer.id : crypto.randomUUID(), source: this.pictures.write(picture, true) };
+      // A piece is no longer the picture of its symbol.
+      delete piece.symbolId;
+      return piece;
+    });
+    if (this.document() !== before) { this.status.set("The document changed while cutting; cut again."); return false; }
+    const next = { ...before, layers: before.layers.flatMap((item) => (item.id === layer.id ? placed : [item])) };
+    if (next.layers.length > MAX_LAYERS) { this.status.set("The document cannot hold more layers."); return false; }
+    try { parseDocument(JSON.stringify(next)); } catch { this.status.set("The picture cannot be cut in this document."); return false; }
+    this.commitStep(before);
+    this.document.set(next);
+    this.selectedIds.set(placed.map((piece) => piece.id));
+    this.selectedId.set(placed[0].id);
+    this.activeNodes.set([]);
+    this.changed();
+    this.status.set(done);
+    return true;
+  }
+  /** What the Crop tool will keep, in the box of the picture, so it turns and mirrors with it. */
+  readonly cropArea = signal<{ id: string; area: Box } | null>(null);
+  private cropGesture?: { handle: CropHandle | "new" | "move"; start: Point; area: Box; moved: boolean };
+  /** The picture being cropped with the outline and the handles of its area on the page. */
+  readonly cropFrame = computed(() => {
+    const crop = this.cropArea(), layer = crop && this.document().layers.find((item) => item.id === crop.id);
+    if (!crop || !this.editablePicture(layer)) return null;
+    const outline = ({ x, y, width, height }: Box) => [{ x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height }].map((point) => worldPoint(layer, point));
+    return {
+      layer, area: crop.area, whole: this.wholePicture(layer, crop.area),
+      picture: outline({ x: 0, y: 0, width: layer.width, height: layer.height }), kept: outline(crop.area),
+      handles: cropHandles(crop.area).map((handle) => ({ id: handle.id, ...worldPoint(layer, handle) })),
+    };
+  });
+  private wholePicture(layer: Layer, area: Box): boolean {
+    return area.width >= layer.width - 1e-6 && area.height >= layer.height - 1e-6;
+  }
+  /** Starts with the whole picture, so its handles show at once what can be dragged. */
+  private offerCrop(layer: Layer | null | undefined) {
+    if (!this.editablePicture(layer)) { this.cropArea.set(null); this.status.set("Click on the picture to crop."); return; }
+    this.cropArea.set({ id: layer.id, area: { x: 0, y: 0, width: layer.width, height: layer.height } });
+    this.status.set("Drag the area to keep; Enter crops and Escape cancels.");
+  }
+  private startCrop(point: Point) {
+    let frame = this.cropFrame();
+    const reach = 10 / this.zoom();
+    const handle = frame?.handles.map((item) => ({ id: item.id, distance: Math.hypot(item.x - point.x, item.y - point.y) }))
+      .filter((item) => item.distance <= reach).sort((a, b) => a.distance - b.distance)[0];
+    if (!handle) {
+      const inside = frame && hitTest(frame.layer, point), other = inside ? undefined : pick(this.document().layers.filter((layer) => layer.kind === "image"), point);
+      if (!inside && this.editablePicture(other) && other.id !== frame?.layer.id) {
+        this.selectedIds.set([other.id]);
+        this.selectedId.set(other.id);
+        this.offerCrop(other);
+        frame = this.cropFrame();
+      }
+    }
+    if (!frame) { this.status.set("Click on the picture to crop."); return; }
+    const start = localPoint(frame.layer, point), { area } = frame;
+    const within = start.x >= area.x && start.y >= area.y && start.x <= area.x + area.width && start.y <= area.y + area.height;
+    this.cropGesture = { handle: handle?.id ?? (within && !frame.whole ? "move" : "new"), start, area, moved: false };
+  }
+  private moveCrop(point: Point, shift: boolean) {
+    const gesture = this.cropGesture!, frame = this.cropFrame();
+    if (!frame) return;
+    const { layer } = frame, target = localPoint(layer, point);
+    // A press that barely moves is a click, which leaves the area as it was.
+    if (!gesture.moved && Math.hypot(target.x - gesture.start.x, target.y - gesture.start.y) * this.zoom() < 3) return;
+    gesture.moved = true;
+    const area = gesture.handle === "new" ? areaBetween(layer, gesture.start, target, shift ? 1 : undefined)
+      : gesture.handle === "move" ? moveCropArea(layer, gesture.area, target.x - gesture.start.x, target.y - gesture.start.y)
+        : dragCropHandle(layer, gesture.area, gesture.handle, target, shift);
+    this.cropArea.set({ id: layer.id, area });
+  }
+  private endCrop() {
+    const gesture = this.cropGesture!, crop = this.cropArea();
+    this.cropGesture = undefined;
+    // An area with no width or height keeps nothing, so the one before it comes back.
+    if (crop && (crop.area.width < 1e-6 || crop.area.height < 1e-6)) this.cropArea.set({ ...crop, area: gesture.area });
+  }
+  private clearCrop() {
+    this.cropGesture = undefined;
+    this.cropArea.set(null);
+  }
+  /** Whether a point is in the area to keep, where a double click crops as Enter does. */
+  cropContains(point: Point): boolean {
+    const frame = this.cropFrame();
+    if (!frame) return false;
+    const { x, y } = localPoint(frame.layer, point), { area } = frame;
+    return x >= area.x && y >= area.y && x <= area.x + area.width && y <= area.y + area.height;
+  }
+  async applyCrop(): Promise<boolean> {
+    const frame = this.cropFrame();
+    if (!frame) return false;
+    if (frame.whole) { this.status.set("Drag the area to keep before cropping."); return false; }
+    this.cropGesture = undefined;
+    const done = await this.replacePicture(frame.layer, "Picture cropped.", "There is nothing to see in the area to keep.", (source) => {
+      const piece = cropPiece(source, pixelArea(frame.layer, source, frame.area));
+      return piece && [piece];
+    });
+    if (done) this.cropArea.set(null);
+    return done;
   }
   /** Forgets a cut in progress, which Escape and a tool change both do. */
   clearCut() {

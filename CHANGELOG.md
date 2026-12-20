@@ -5,6 +5,7 @@ Application data and bundled Markdown are generated; do not edit them.
 
 [Unreleased](doc/changelog/Unreleased.md)
 
+- [0.19.0 — The knife and the scissors cut pictures, and a new tool crops a rectangular area of one](doc/changelog/0.19.0.md)
 - [0.18.1 — Removes the loose Local preview label at the end of the side panel](doc/changelog/0.18.1.md)
 - [0.18.0 — Autosave in the browser, with the frequency you choose and a notice in the footer each time it saves](doc/changelog/0.18.0.md)
 - [0.17.0 — AI Tools work on pictures larger than the model paints, keep several objects separate and split a picture into its illustrations](doc/changelog/0.17.0.md)

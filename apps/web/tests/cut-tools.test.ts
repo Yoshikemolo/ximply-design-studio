@@ -103,9 +103,9 @@ describe('knife', () => {
 });
 
 describe('cutting tools', () => {
-  it('offers both cutting tools in one family, with the scissors on C', () => {
+  it('offers the cutting tools in one family, with the scissors on C', () => {
     const family = TOOL_FAMILIES.find((entry) => entry.id === 'scissors')!;
-    expect(family.tools).toEqual(['scissors', 'knife']);
+    expect(family.tools).toEqual(['scissors', 'knife', 'crop']);
     expect(TOOLS.some((tool) => tool.id === 'knife')).toBe(true);
     expect(defaultShortcuts()['tool.scissors']).toEqual(['C']);
   });

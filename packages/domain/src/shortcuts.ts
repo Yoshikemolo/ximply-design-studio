@@ -52,6 +52,8 @@ export const COMMANDS: Command[] = [
     crystallize: "Crystallize",
     wrinkle: "Wrinkle",
     groupSelect: "Group selection",
+    knife: "Knife",
+    crop: "Crop picture",
     smooth: "Smooth",
     pathEraser: "Path eraser",
     symbolShift: "Symbol shifter",
