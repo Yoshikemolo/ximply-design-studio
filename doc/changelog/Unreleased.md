@@ -58,6 +58,7 @@ None.
 ## Security
 
 - The 3D object a model answers with is untrusted data: the API service and the editor both check it against a closed format with bounded numbers, totals and links; nothing in it is run or fetched, its names are plain text, and only one picture of the selection and the user's words are sent, on the user's action (SEC-0012, SC-0174).
+- The worker of the solid kernel gets a policy of its own, which lets it run WebAssembly and allows scripts and requests only from the same origin; the page keeps its policy (ADR-0044, accepted by the owner).
 - The solid modelling module (Open CASCADE Technology, LGPL-2.1) is served unchanged and apart with its licence, where its source is, how to replace it and a written offer of its complete source code for at least three years. The licence of the project moves to version 1.1, whose section 4.2 keeps the rights that licence gives, and the terms of use say the same in Spanish and English.
 
 ## Engineering
