@@ -16,7 +16,7 @@ import os
 import threading
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any, Callable, Literal, Mapping
+from typing import Annotated, Any, Awaitable, Callable, Literal, Mapping
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.concurrency import run_in_threadpool
@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .external_tokens import TokenVault
 from .identity import AuditLog, IdentityError, require_permission
+from .scene_generation import SKILL_VERSION, generation_instruction
 # The adapters live in providers; the names below stay importable from here.
 from .providers import (PROVIDERS, DataPolicy, OpenAiProvider, Provider, ProviderId, Quality, Surface, model_pool, provider_refusal, required_models,  # noqa: F401
                         svg_from)
@@ -104,6 +105,15 @@ class GenerationRequest(BaseModel):
     selectionSvg: Annotated[str, Field(max_length=600_000)] | None = None
     # The context holds pictures: a vector result redraws them as shapes (owner decision of 2026-09-24).
     pictures: bool = False
+
+
+class Generation3dRequest(BaseModel):
+    """Generate 3D object from selection (SC-0174): the selected illustration as a PNG, and the user's words."""
+    model_config = ConfigDict(extra='forbid')
+    provider: ProviderId | None = None
+    dataPolicy: DataPolicy | None = None
+    prompt: Annotated[str, Field(max_length=4000)] = ''
+    selectionPng: Annotated[str, Field(max_length=30_000_000)]
 
 
 class SavedPrompt(BaseModel):
@@ -308,85 +318,9 @@ def agent_router(session: Callable, vault: TokenVault, prompts: PromptStore, aud
 
     Current = Annotated[dict, Depends(allowed)]
 
-    @router.post('/api/ai/generate')
-    async def generate(body: GenerationRequest, current: Current, request: Request):
-        selection = png_bytes(body.selectionPng, 'selection image')
-        document = png_bytes(body.documentPng, 'document image')
-        original = png_bytes(body.originalPng, 'original image')
-        if body.scope == 'selection' and selection is None:
-            raise IdentityError(422, 'Select objects, or choose the whole document as the context')
-        if body.scope == 'document' and document is None:
-            raise IdentityError(422, 'The document image is missing')
-        if body.action in ('free', 'style', 'reinterpret', 'remove-object') and not body.prompt.strip():
-            raise IdentityError(422, 'Write what the model should do')
-        chosen = await run_in_threadpool(vault.active, current['subject'])
-        if not chosen:
-            raise IdentityError(409, 'Connect an AI provider first: OpenAI, Claude or OpenRouter')
-        info, provider = PROVIDERS[chosen], providers[chosen]
-        policy = await run_in_threadpool(vault.policy, current['subject'], chosen)
-        # Only the provider in use receives requests, and only as the panel said it would.
-        if (body.provider or chosen) != chosen or (body.dataPolicy or policy) != policy:
-            raise IdentityError(409, 'The provider in use or its data option changed; check it in AI Tools and try again. Nothing was sent')
-        if policy:
-            provider = provider.under(policy)
-        planning = body.output == 'plan'
-        if body.action == 'split' and not planning:
-            raise IdentityError(422, 'Splitting into objects only asks for their list')
-        vector = not planning and (body.output == 'vector' or body.action == 'vectorize')
-        if not vector and not planning and info.no_bitmap:
-            raise IdentityError(422, info.no_bitmap)
-        token = await run_in_threadpool(vault.get, current['subject'], chosen)
-        if not token:
-            raise IdentityError(409, f'Save your {info.name} API token first; nothing was sent')
-        images = [selection, original, document] if body.scope == 'selection' else [document]
-        images = [image for image in images if image is not None]
-        text = (plan_instruction if planning else vector_instruction if vector else instruction)(body, selection is not None)
-        transparent = body.part.transparent if isinstance(body.part, TilePart) else (
-            body.action == 'remove-background' or body.scope == 'selection' or isinstance(body.part, ObjectPart))
-        if not running.acquire(blocking=False):
-            raise IdentityError(429, 'Too many requests are running; wait for one to finish', retry=True)
-        cancelled = threading.Event()
-        kind = 'plan' if planning else 'vector' if vector else 'bitmap'
-
-        def work(on_model: Callable[[str], None] | None = None) -> dict[str, Any]:
-            used: list[str] = []
-
-            def announce(model: str) -> None:
-                if cancelled.is_set():
-                    raise RequestCancelled
-                used.append(model)
-                if on_model:
-                    on_model(model)
-            result: dict[str, Any]
-            if planning:
-                result = {'kind': 'plan', **provider.plan(token, images, text, on_model=announce)}
-            elif vector:
-                result = {'kind': 'svg', 'svg': provider.vectorize(token, images[0], text, round(0.2 + body.creativity * 0.8, 2), on_model=announce)}
-            else:
-                data = provider.edit_image(token, images, text, transparent, on_model=announce, quality=body.quality, **({'size': body.size} if body.size else {}))
-                if not data.startswith(PNG_SIGNATURE) or len(data) > MAX_IMAGE_BYTES:
-                    raise IdentityError(502, f'{info.name} answered with an image that is not a PNG under 20 MB')
-                result = {'kind': 'image', 'png': 'data:image/png;base64,' + base64.b64encode(data).decode()}
-            result['provider'] = chosen
-            if used:
-                result['model'] = used[-1]
-            return result
-
-        def record(outcome: str) -> None:
-            # The audit keeps what was asked of whom, never the prompt or the pixels.
-            audit.record(current['subject'], current['subject'], 'agent-request',
-                         {'provider': chosen, **({'dataPolicy': policy} if policy else {}), 'action': body.action, 'scope': body.scope, 'output': kind, **({'quality': body.quality} if kind == 'bitmap' else {}), **({'part': body.part.kind} if body.part else {}), 'images': len(images),
-                          'bytes': sum(len(image) for image in images), 'outcome': outcome}, clock())
-
-        async def finish(outcome: str, refused: IdentityError | None = None) -> None:
-            running.release()
-            if refused is not None:
-                # The provider's own reason goes to the server log for diagnosis: never the prompt,
-                # the pictures or the token, which the reason does not carry.
-                LOG.warning('Agent request refused (%s, %s, %s, %s): %s', chosen, body.action, kind,
-                            provider_name(provider, vector or planning), refused.reason)
-            await run_in_threadpool(record, outcome)
-
+    async def deliver(request: Request, work: Callable[..., dict[str, Any]], finish: Callable[..., Awaitable[None]],
+                      record: Callable[[str], None], cancelled: threading.Event):
+        """The answer of a request to a model: one JSON object, or a stream of lines while it works."""
         if 'application/x-ndjson' not in request.headers.get('accept', ''):
             try:
                 result = await run_in_threadpool(work)
@@ -446,6 +380,133 @@ def agent_router(session: Callable, vault: TokenVault, prompts: PromptStore, aud
                         loop.run_in_executor(None, record, 'cancelled')
                     task.add_done_callback(ended)
         return StreamingResponse(events(), media_type='application/x-ndjson', headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+
+    async def receiver(current: dict, named: str | None, data_policy: str | None) -> tuple[str, Any, Provider, str | None]:
+        """The provider in use, bound to its data option, as the panel named them to the person."""
+        chosen = await run_in_threadpool(vault.active, current['subject'])
+        if not chosen:
+            raise IdentityError(409, 'Connect an AI provider first: OpenAI, Claude or OpenRouter')
+        info, provider = PROVIDERS[chosen], providers[chosen]
+        policy = await run_in_threadpool(vault.policy, current['subject'], chosen)
+        # Only the provider in use receives requests, and only as the panel said it would.
+        if (named or chosen) != chosen or (data_policy or policy) != policy:
+            raise IdentityError(409, 'The provider in use or its data option changed; check it in AI Tools and try again. Nothing was sent')
+        if policy:
+            provider = provider.under(policy)
+        return chosen, info, provider, policy
+
+    @router.post('/api/ai/generate')
+    async def generate(body: GenerationRequest, current: Current, request: Request):
+        selection = png_bytes(body.selectionPng, 'selection image')
+        document = png_bytes(body.documentPng, 'document image')
+        original = png_bytes(body.originalPng, 'original image')
+        if body.scope == 'selection' and selection is None:
+            raise IdentityError(422, 'Select objects, or choose the whole document as the context')
+        if body.scope == 'document' and document is None:
+            raise IdentityError(422, 'The document image is missing')
+        if body.action in ('free', 'style', 'reinterpret', 'remove-object') and not body.prompt.strip():
+            raise IdentityError(422, 'Write what the model should do')
+        chosen, info, provider, policy = await receiver(current, body.provider, body.dataPolicy)
+        planning = body.output == 'plan'
+        if body.action == 'split' and not planning:
+            raise IdentityError(422, 'Splitting into objects only asks for their list')
+        vector = not planning and (body.output == 'vector' or body.action == 'vectorize')
+        if not vector and not planning and info.no_bitmap:
+            raise IdentityError(422, info.no_bitmap)
+        token = await run_in_threadpool(vault.get, current['subject'], chosen)
+        if not token:
+            raise IdentityError(409, f'Save your {info.name} API token first; nothing was sent')
+        images = [selection, original, document] if body.scope == 'selection' else [document]
+        images = [image for image in images if image is not None]
+        text = (plan_instruction if planning else vector_instruction if vector else instruction)(body, selection is not None)
+        transparent = body.part.transparent if isinstance(body.part, TilePart) else (
+            body.action == 'remove-background' or body.scope == 'selection' or isinstance(body.part, ObjectPart))
+        if not running.acquire(blocking=False):
+            raise IdentityError(429, 'Too many requests are running; wait for one to finish', retry=True)
+        cancelled = threading.Event()
+        kind = 'plan' if planning else 'vector' if vector else 'bitmap'
+
+        def work(on_model: Callable[[str], None] | None = None) -> dict[str, Any]:
+            used: list[str] = []
+
+            def announce(model: str) -> None:
+                if cancelled.is_set():
+                    raise RequestCancelled
+                used.append(model)
+                if on_model:
+                    on_model(model)
+            result: dict[str, Any]
+            if planning:
+                result = {'kind': 'plan', **provider.plan(token, images, text, on_model=announce)}
+            elif vector:
+                result = {'kind': 'svg', 'svg': provider.vectorize(token, images[0], text, round(0.2 + body.creativity * 0.8, 2), on_model=announce)}
+            else:
+                data = provider.edit_image(token, images, text, transparent, on_model=announce, quality=body.quality, **({'size': body.size} if body.size else {}))
+                if not data.startswith(PNG_SIGNATURE) or len(data) > MAX_IMAGE_BYTES:
+                    raise IdentityError(502, f'{info.name} answered with an image that is not a PNG under 20 MB')
+                result = {'kind': 'image', 'png': 'data:image/png;base64,' + base64.b64encode(data).decode()}
+            result['provider'] = chosen
+            if used:
+                result['model'] = used[-1]
+            return result
+
+        def record(outcome: str) -> None:
+            # The audit keeps what was asked of whom, never the prompt or the pixels.
+            audit.record(current['subject'], current['subject'], 'agent-request',
+                         {'provider': chosen, **({'dataPolicy': policy} if policy else {}), 'action': body.action, 'scope': body.scope, 'output': kind, **({'quality': body.quality} if kind == 'bitmap' else {}), **({'part': body.part.kind} if body.part else {}), 'images': len(images),
+                          'bytes': sum(len(image) for image in images), 'outcome': outcome}, clock())
+
+        async def finish(outcome: str, refused: IdentityError | None = None) -> None:
+            running.release()
+            if refused is not None:
+                # The provider's own reason goes to the server log for diagnosis: never the prompt,
+                # the pictures or the token, which the reason does not carry.
+                LOG.warning('Agent request refused (%s, %s, %s, %s): %s', chosen, body.action, kind,
+                            provider_name(provider, vector or planning), refused.reason)
+            await run_in_threadpool(record, outcome)
+
+        return await deliver(request, work, finish, record, cancelled)
+
+    @router.post('/api/ai/generate-3d')
+    async def generate_3d(body: Generation3dRequest, current: Current, request: Request):
+        """A 3D object built by the model from the selected illustration, checked before it is returned (SC-0174)."""
+        selection = png_bytes(body.selectionPng, 'selection image')
+        chosen, info, provider, policy = await receiver(current, body.provider, body.dataPolicy)
+        token = await run_in_threadpool(vault.get, current['subject'], chosen)
+        if not token:
+            raise IdentityError(409, f'Save your {info.name} API token first; nothing was sent')
+        text = generation_instruction(body.prompt)
+        if not running.acquire(blocking=False):
+            raise IdentityError(429, 'Too many requests are running; wait for one to finish', retry=True)
+        cancelled = threading.Event()
+
+        def work(on_model: Callable[[str], None] | None = None) -> dict[str, Any]:
+            used: list[str] = []
+
+            def announce(model: str) -> None:
+                if cancelled.is_set():
+                    raise RequestCancelled
+                used.append(model)
+                if on_model:
+                    on_model(model)
+            result = {'kind': 'scene3d', 'skill': SKILL_VERSION, 'generation': provider.build3d(token, [selection], text, on_model=announce), 'provider': chosen}
+            if used:
+                result['model'] = used[-1]
+            return result
+
+        def record(outcome: str) -> None:
+            # As for every request: what was asked of whom, never the prompt or the pixels.
+            audit.record(current['subject'], current['subject'], 'agent-request',
+                         {'provider': chosen, **({'dataPolicy': policy} if policy else {}), 'action': 'generate-3d', 'scope': 'selection', 'output': 'scene3d',
+                          'skill': SKILL_VERSION, 'images': 1, 'bytes': len(selection), 'outcome': outcome}, clock())
+
+        async def finish(outcome: str, refused: IdentityError | None = None) -> None:
+            running.release()
+            if refused is not None:
+                LOG.warning('Agent request refused (%s, generate-3d, scene3d, %s): %s', chosen, provider_name(provider, True), refused.reason)
+            await run_in_threadpool(record, outcome)
+
+        return await deliver(request, work, finish, record, cancelled)
 
     @router.get('/api/me/prompts')
     async def saved(current: Current):

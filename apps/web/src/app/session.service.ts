@@ -1,6 +1,7 @@
 import { Injectable, computed, signal } from "@angular/core";
 import { AgentEvent, AgentRequest, AgentResult, SavedPrompt } from "../../../../packages/domain/src/agent-prompts";
 import { DataPolicy, ProviderId, ProviderList } from "../../../../packages/domain/src/agent-providers";
+import type { Generation3dRequest, Generation3dResult } from "../../../../packages/domain/src/scene3d-generation";
 
 /**
  * Sign-in with Keycloak and the licence of advanced mode (FEAT-0032, ADR-0012, ADR-0041).
@@ -308,10 +309,17 @@ export class SessionService {
    * The agent tools (FEAT-0029): one request to the model through the API, which holds the
    * user's token; the signal cancels it. Saved prompts belong to the user.
    */
-  async generate(request: AgentRequest, signal?: AbortSignal, onEvent?: (event: AgentEvent) => void): Promise<AgentResult> {
+  generate(request: AgentRequest, signal?: AbortSignal, onEvent?: (event: AgentEvent) => void): Promise<AgentResult> {
+    return this.streamed<AgentResult>("/api/ai/generate", request, signal, onEvent);
+  }
+  /** Generate 3D object from selection (SC-0174): the same path to the model, for a 3D object. */
+  generate3d(request: Generation3dRequest, signal?: AbortSignal, onEvent?: (event: AgentEvent) => void): Promise<Generation3dResult> {
+    return this.streamed<Generation3dResult>("/api/ai/generate-3d", request, signal, onEvent);
+  }
+  private async streamed<T>(path: string, request: unknown, signal?: AbortSignal, onEvent?: (event: AgentEvent) => void): Promise<T> {
     // The answer streams one JSON object per line: the models tried, heartbeats while the model
     // works, so that no proxy closes a request of minutes, and then the result or the refusal.
-    const answer = await this.request("/api/ai/generate", { method: "POST", body: JSON.stringify(request), signal, headers: { Accept: "application/x-ndjson" } });
+    const answer = await this.request(path, { method: "POST", body: JSON.stringify(request), signal, headers: { Accept: "application/x-ndjson" } });
     if (!answer) throw new Error(this.message() || "The server is unreachable.");
     if (!answer.ok) throw new AgentRequestError((await this.reason(answer)) || `The server refused the request (${answer.status}).`, answer.status === 429);
     if (!answer.body || !(answer.headers.get("content-type") ?? "").includes("ndjson")) return answer.json();
@@ -324,10 +332,10 @@ export class SessionService {
       buffer = done ? "" : lines.pop() ?? "";
       for (const line of lines) {
         if (!line.trim()) continue;
-        const event = JSON.parse(line) as { type: string; model?: string; detail?: string; retry?: boolean } & Partial<AgentResult>;
+        const event = JSON.parse(line) as { type: string; model?: string; detail?: string; retry?: boolean } & Record<string, unknown>;
         if (event.type === "result") {
           const { type: _type, ...result } = event;
-          return result as AgentResult;
+          return result as T;
         }
         if (event.type === "error") throw new AgentRequestError(event.detail || "The request failed on the server", event.retry === true);
         if (event.type === "trying" || event.type === "waiting") onEvent?.(event as AgentEvent);
