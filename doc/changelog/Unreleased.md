@@ -40,4 +40,4 @@ None.
 
 ## Engineering
 
-None.
+- The documents and projects of the published studio are copied every night on its host.

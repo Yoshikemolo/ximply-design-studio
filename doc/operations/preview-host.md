@@ -70,7 +70,8 @@ if nginx accepts it. Everything lives in `/opt/xds-api`; the data is in the volu
   provider tokens of every user unreadable.
 - Each account keeps up to 50 documents and 250 MB, and 30 projects. Nothing is stored when
   the disk has less than 10 GB free, which protects the other sites.
-- There is no automatic backup of this volume yet.
+- A timer of the x-iam repository copies this volume every night to `/opt/nightly-backups` and keeps
+  the last 14. It is on the same disk, so it recovers a mistake and not the loss of the host.
 - The site file turns the content inspection of CrowdSec off in `/api/projects` alone. On 2026-12-19
   saving a project of 2.6 MB was followed by CrowdSec taking 3.3 GB and the whole host stopping for
   seven hours. Its blocking of addresses still applies there.
