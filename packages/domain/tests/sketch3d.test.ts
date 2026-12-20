@@ -29,3 +29,36 @@ describe("sketch shapes", () => {
     expect(sketchOutlines([rectangle([0, 0], [1e-5, 1e-5])])).toEqual([]);
   });
 });
+
+describe("snapping while sketching", () => {
+  it("offers corners, middles, crossings and centres, only of the kinds asked for", async () => {
+    const { snapTargets, snapTo, SNAP_KINDS } = await import("../src/sketch3d");
+    const square = rectangle([0, 0], [2, 2]), round = circle([3, 3], 0.5), face: [number, number, number, number][] = [[0.5, -1, 0.5, 3]];
+    const all = snapTargets([square, round], face, [1, 1], new Set(SNAP_KINDS));
+    const has = (u: number, v: number, kind: string) => all.some((t) => Math.hypot(t.at[0] - u, t.at[1] - v) < 1e-9 && t.kind === kind);
+    expect(has(2, 0, "vertex")).toBe(true);
+    expect(has(0.5, -1, "vertex")).toBe(true);
+    expect(has(1, 0, "midpoint")).toBe(true);
+    expect(has(3, 3, "centre")).toBe(true);
+    expect(has(1, 1, "centre")).toBe(true);
+    // The edge of the face crosses the bottom and top sides of the square.
+    expect(has(0.5, 2, "intersection")).toBe(true);
+    expect(has(0.5, 0, "intersection")).toBe(true);
+    expect(snapTargets([square], [], null, new Set(["midpoint"])).every((t) => t.kind === "midpoint")).toBe(true);
+    expect(snapTo([2.04, 0.03], all, 0.1)).toMatchObject({ at: [2, 0], kind: "vertex" });
+    expect(snapTo([5, 5], all, 0.1)).toBeNull();
+  });
+  it("makes a circle touch a side when its radius comes near the distance to it", async () => {
+    const { tangentRadius } = await import("../src/sketch3d");
+    expect(tangentRadius([0, 0], 0.97, [[-2, 1, 2, 1]], 0.05)).toBeCloseTo(1, 12);
+    expect(tangentRadius([0, 0], 0.5, [[-2, 1, 2, 1]], 0.05)).toBeNull();
+  });
+  it("finds the shape under a point, the smallest first, and moves it", async () => {
+    const { ringAt, moveRing } = await import("../src/sketch3d");
+    const rings = [rectangle([0, 0], [4, 4]), circle([1, 1], 0.5)];
+    expect(ringAt(rings, [1.1, 1], 0.01)).toBe(1);
+    expect(ringAt(rings, [3, 3], 0.01)).toBe(0);
+    expect(ringAt(rings, [9, 9], 0.01)).toBeNull();
+    expect(moveRing([0, 0, 1, 0, 1, 1], 2, -1)).toEqual([2, -1, 3, -1, 3, 0]);
+  });
+});

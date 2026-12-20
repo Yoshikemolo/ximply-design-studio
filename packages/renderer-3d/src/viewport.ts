@@ -37,7 +37,12 @@ export interface ViewportOptions {
    * A sketch on a plane of a piece: what is drawn, as segments in the coordinates of its shape,
    * and whether presses draw (the left button then draws instead of turning the view).
    */
-  sketch?: { id: string; origin: Vec3; normal: Vec3; lines: readonly number[]; drawing: boolean } | null;
+  sketch?: { id: string; origin: Vec3; normal: Vec3; lines: readonly number[]; drawing: boolean; snap?: { point: Vec3; kind: string } | null } | null;
+  /**
+   * An extrusion being made: a see-through preview of the solid from `from` to `to` along the
+   * normal of its plane, and an arrow from `base` to `arrow` that is dragged to change it.
+   */
+  extrude?: { id: string; plane: { origin: Vec3; normal: Vec3; xAxis: Vec3 }; outlines: readonly { points: readonly number[]; holes: readonly (readonly number[])[] }[]; from: number; to: number; base: Vec3; arrow: number } | null;
   background: string;
   gridColor: string;
   accent: string;
@@ -54,6 +59,8 @@ export interface ViewportEvents {
   face?(point: Vec3, normal: Vec3): void;
   /** While sketching: a press, a move or a release on the plane of the sketch, in the coordinates of the shape. */
   sketch?(phase: 'down' | 'move' | 'up', point: Vec3): void;
+  /** The arrow of an extrusion dragged: how far along the normal of the sketch its tip is, in the coordinates of the shape. */
+  depth?(value: number, done: boolean): void;
 }
 
 /** The interactive view of a scene: turning around it, choosing pieces and moving them. */
@@ -68,6 +75,27 @@ export class Viewport {
   private readonly start = new THREE.Matrix4();
   private readonly aids = new THREE.Group();
   private readonly marks = new THREE.Group();
+  /**
+   * What the tools draw over a piece (sketches, chosen edges, previews), kept apart from it so
+   * that the outline of what is chosen does not take them for part of the piece.
+   */
+  private readonly overlays = new THREE.Group();
+  /** Hangs a drawing on a piece: it follows the piece and is drawn in the coordinates of its object. */
+  private attach(id: string, item: THREE.Object3D): void {
+    const holder = new THREE.Group();
+    holder.userData['follows'] = id;
+    holder.matrixAutoUpdate = false;
+    // Placed at once: drawings made during a paint come after the pieces were followed.
+    const object = this.stage.object(id);
+    if (object) { object.updateWorldMatrix(true, false); holder.matrix.copy(object.matrixWorld); }
+    holder.add(item);
+    this.overlays.add(holder);
+  }
+  private detach(item: THREE.Object3D | undefined): void {
+    const holder = item?.parent;
+    item?.removeFromParent();
+    if (holder && holder !== this.overlays && !holder.children.length) holder.removeFromParent();
+  }
   private grid?: THREE.Group;
   private gridLook = '';
   private readonly flat = new THREE.MeshMatcapMaterial({ color: '#c8ced8', matcap: matcap() });
@@ -130,12 +158,16 @@ export class Viewport {
     canvas.addEventListener('pointermove', watch);
     canvas.addEventListener('pointerdown', watch);
     canvas.addEventListener('pointerleave', () => { if (this.hovered) this.hover(-1e6, -1e6); });
+    canvas.addEventListener('pointermove', (event) => {
+      if (this.depthDrag) { const value = this.alongNormal(event.clientX, event.clientY); if (value !== null) this.events.depth?.(value, false); }
+      else if (this.options?.extrude) canvas.style.cursor = this.onArrow(event.clientX, event.clientY) ? 'grab' : '';
+    });
     canvas.addEventListener('pointermove', (event) => { if (this.options?.edgePick && !event.buttons) this.hover(event.clientX, event.clientY); else if (this.hovered && !this.options?.edgePick) this.hover(-1e6, -1e6); if (this.sketching || this.options?.sketch?.drawing) { const point = this.onSketch(event.clientX, event.clientY); if (point) this.events.sketch?.('move', point); } });
     host.ownerDocument.addEventListener('keydown', watch);
     host.ownerDocument.addEventListener('keyup', watch);
     this.unwatch = () => { host.ownerDocument.removeEventListener('keydown', watch); host.ownerDocument.removeEventListener('keyup', watch); };
-    this.stage.scene.add(this.hold, this.aids, this.marks, this.handles.getHelper());
-    canvas.addEventListener('pointerdown', this.down);
+    this.stage.scene.add(this.hold, this.aids, this.marks, this.overlays, this.handles.getHelper());
+    canvas.addEventListener('pointerdown', this.down, { capture: true });
     canvas.addEventListener('pointerup', this.up);
     canvas.addEventListener('webglcontextrestored', () => this.draw());
     this.watch = new ResizeObserver(() => this.resize());
@@ -212,6 +244,12 @@ export class Viewport {
   private sketching = false;
   private turned = false;
   private readonly down = (event: PointerEvent) => {
+    if (event.button === 0 && this.options?.extrude && this.onArrow(event.clientX, event.clientY)) {
+      this.depthDrag = true;
+      this.orbit.enabled = false;
+      event.stopImmediatePropagation();
+      return;
+    }
     if (event.button === 0 && this.options?.sketch?.drawing) {
       const point = this.onSketch(event.clientX, event.clientY);
       if (point) { this.sketching = true; this.orbit.enabled = false; this.events.sketch?.('down', point); }
@@ -222,6 +260,7 @@ export class Viewport {
   private readonly up = (event: PointerEvent) => {
     const press = this.press;
     this.press = undefined;
+    if (this.depthDrag) { this.depthDrag = false; this.orbit.enabled = true; const value = this.alongNormal(event.clientX, event.clientY); if (value !== null) this.events.depth?.(value, true); return; }
     // A drawing drag ends wherever it ends; everything else below is a press that did not move.
     if (this.sketching) { this.sketching = false; this.orbit.enabled = true; const point = this.onSketch(event.clientX, event.clientY); if (point) this.events.sketch?.('up', point); return; }
     if (!press || this.dragging || this.handles.axis || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) return;
@@ -284,7 +323,7 @@ export class Viewport {
   private pickedEdges(): void {
     const pick = this.options?.edgePick, key = pick ? pick.id + ':' + pick.points.join(',') : '';
     if (this.picked?.userData['key'] === key) return;
-    if (this.picked) { this.picked.geometry.dispose(); this.picked.removeFromParent(); this.picked = undefined; }
+    if (this.picked) { this.picked.geometry.dispose(); this.detach(this.picked); this.picked = undefined; }
     const values = pick && this.edgeSegments(pick.id), object = pick && this.stage.object(pick.id), node = pick && nodeOf(this.scene!, pick.id);
     if (!pick || !values || !object || !node) return;
     const chosen: number[] = [];
@@ -295,7 +334,7 @@ export class Viewport {
     this.picked.raycast = () => undefined;
     this.picked.renderOrder = 6;
     this.picked.userData['key'] = key;
-    object.add(this.picked);
+    this.attach(pick.id, this.picked);
   }
   private picked?: LineSegments2;
   /** The world placement of the shape of a piece: its place, with its insertion point set aside. */
@@ -334,13 +373,106 @@ export class Viewport {
     if (Math.abs(facing.y) > 0.999) facing.z += 1e-4;
     return { position: target.clone().addScaledVector(facing.normalize(), distance).toArray(), target: target.toArray() };
   }
+  /** Segments of the edges of a piece that lie on a plane, in the coordinates of its shape, for sketches to snap to. */
+  planeEdges(id: string, origin: Vec3, normal: Vec3): number[] {
+    const values = this.edgeSegments(id);
+    if (!values) return [];
+    const n = new THREE.Vector3(...normal).normalize(), o = new THREE.Vector3(...origin), p = new THREE.Vector3(), q = new THREE.Vector3();
+    const size = new THREE.Box3().setFromArray(values).getSize(new THREE.Vector3()).length(), near = Math.max(1e-6, size * 1e-4), out: number[] = [];
+    for (let at = 0; at + 5 < values.length; at += 6) {
+      p.set(values[at], values[at + 1], values[at + 2]);
+      q.set(values[at + 3], values[at + 4], values[at + 5]);
+      if (Math.abs(p.clone().sub(o).dot(n)) <= near && Math.abs(q.clone().sub(o).dot(n)) <= near) out.push(...values.subarray(at, at + 6));
+    }
+    return out;
+  }
+  /** How many units of the shape of a piece a pixel of the screen measures near a point of it. */
+  unitsPerPixel(id: string, point: Vec3): number {
+    const place = this.shapeMatrix(id), height = Math.max(1, this.host.clientHeight);
+    if (!place) return 0.01;
+    const world = new THREE.Vector3(...point).applyMatrix4(place), grown = new THREE.Vector3().setFromMatrixScale(place), scale = (Math.abs(grown.x) + Math.abs(grown.y) + Math.abs(grown.z)) / 3 || 1;
+    const camera = this.camera, pixel = camera instanceof THREE.OrthographicCamera ? (camera.top - camera.bottom) / camera.zoom / height : (2 * world.distanceTo(camera.position) * Math.tan((camera.fov * Math.PI) / 360)) / height;
+    return pixel / scale;
+  }
+  private snapMark?: THREE.Sprite;
+  private extrusion?: THREE.Group;
+  private depthDrag = false;
+  /** The mark of the point a sketch snaps to, its shape saying the kind, as a CAD program shows it. */
+  private drawSnap(): void {
+    const sketch = this.options?.sketch, snap = sketch?.snap, object = sketch && this.stage.object(sketch.id), node = sketch && nodeOf(this.scene!, sketch.id);
+    if (!snap || !object || !node) { this.detach(this.snapMark); return; }
+    const kind = snap.kind;
+    if (this.snapMark?.userData['kind'] !== kind) { this.detach(this.snapMark); (this.snapMark?.material as THREE.SpriteMaterial | undefined)?.map?.dispose(); this.snapMark?.material.dispose(); this.snapMark = snapBadge(kind); }
+    const mark = this.snapMark!;
+    mark.position.set(snap.point[0] - node.pivot[0], snap.point[1] - node.pivot[1], snap.point[2] - node.pivot[2]);
+    mark.scale.setScalar(18 * this.unitsPerPixel(sketch.id, snap.point));
+    if (!mark.parent) this.attach(sketch.id, mark);
+    else if (mark.parent.userData['follows'] !== sketch.id) { this.detach(mark); this.attach(sketch.id, mark); }
+  }
+  /** The see-through preview of an extrusion and its arrow. */
+  private drawExtrusion(): void {
+    const ex = this.options?.extrude, object = ex && this.stage.object(ex.id), node = ex && nodeOf(this.scene!, ex.id);
+    const key = ex ? JSON.stringify([ex.id, ex.from, ex.to, ex.arrow, ex.outlines.length, ex.plane.origin, this.options?.accent]) : '';
+    if (this.extrusion?.userData['key'] === key) { if (ex && this.extrusion) this.sizeArrow(ex); return; }
+    if (this.extrusion) { clear(this.extrusion); this.detach(this.extrusion); this.extrusion = undefined; }
+    if (!ex || !object || !node) return;
+    const n = new THREE.Vector3(...ex.plane.normal).normalize(), x = new THREE.Vector3(...ex.plane.xAxis).normalize(), y = n.clone().cross(x);
+    const frame = new THREE.Matrix4().makeBasis(x, y, n).setPosition(new THREE.Vector3(...ex.plane.origin).sub(new THREE.Vector3(...node.pivot)));
+    const group = new THREE.Group(), accent = this.options?.accent ?? '#5b92ff', length = ex.to - ex.from;
+    if (Math.abs(length) > 1e-9) {
+      const shapes = ex.outlines.map((outline) => {
+        const shape = new THREE.Shape(pairs(outline.points));
+        for (const hole of outline.holes) shape.holes.push(new THREE.Path(pairs(hole)));
+        return shape;
+      });
+      const geometry = new THREE.ExtrudeGeometry(shapes, { depth: Math.abs(length), bevelEnabled: false, curveSegments: 1 }).translate(0, 0, Math.min(ex.from, ex.to)).applyMatrix4(frame);
+      const solid = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide }));
+      solid.raycast = () => undefined;
+      group.add(solid);
+    }
+    const base = new THREE.Vector3(...ex.base).sub(new THREE.Vector3(...node.pivot)), tip = base.clone().addScaledVector(n, ex.arrow);
+    const shaft = new LineSegments2(new LineSegmentsGeometry().setPositions([...base.toArray(), ...tip.toArray()]), this.sketchInk);
+    shaft.raycast = () => undefined;
+    const handle = snapBadge('handle');
+    handle.position.copy(tip);
+    handle.userData['tip'] = true;
+    group.add(shaft, handle);
+    group.renderOrder = 8;
+    group.userData['key'] = key;
+    this.attach(ex.id, group);
+    this.extrusion = group;
+    this.sizeArrow(ex);
+  }
+  private sizeArrow(ex: NonNullable<ViewportOptions['extrude']>): void {
+    const handle = this.extrusion?.children.find((item) => item.userData['tip']);
+    if (handle) handle.scale.setScalar(24 * this.unitsPerPixel(ex.id, ex.base));
+  }
+  /** Whether a point of the screen is on the tip of the arrow of an extrusion. */
+  private onArrow(clientX: number, clientY: number): boolean {
+    const handle = this.extrusion?.children.find((item) => item.userData['tip']);
+    if (!handle) return false;
+    const box = this.renderer.domElement.getBoundingClientRect(), q = handle.getWorldPosition(new THREE.Vector3()).project(this.camera);
+    return Math.hypot(box.left + ((q.x + 1) / 2) * box.width - clientX, box.top + ((1 - q.y) / 2) * box.height - clientY) <= 14;
+  }
+  /** How far along the normal of the extrusion the pointer is: the nearest point of its line to the ray of the pointer. */
+  private alongNormal(clientX: number, clientY: number): number | null {
+    const ex = this.options?.extrude, place = ex && this.shapeMatrix(ex.id);
+    if (!ex || !place) return null;
+    const origin = new THREE.Vector3(...ex.base).applyMatrix4(place), direction = new THREE.Vector3(...ex.plane.normal).transformDirection(place);
+    this.cast(clientX, clientY, []);
+    const r = this.ray.ray, w = origin.clone().sub(r.origin), b = direction.dot(r.direction), d = direction.dot(w), e = r.direction.dot(w), den = 1 - b * b;
+    if (den < 1e-9) return null;
+    const t = (b * e - d) / den;
+    const grown = new THREE.Vector3().setFromMatrixScale(place), scale = (Math.abs(grown.x) + Math.abs(grown.y) + Math.abs(grown.z)) / 3 || 1;
+    return t / scale;
+  }
   private sketchLines?: LineSegments2;
   private readonly sketchInk = new LineMaterial({ color: 0x5b92ff, linewidth: 2, depthTest: false, transparent: true });
   /** The shapes of the sketch drawn on its plane, over the piece. */
   private drawSketch(): void {
     const sketch = this.options?.sketch, key = sketch ? sketch.id + ':' + sketch.lines.length + ':' + sketch.lines.slice(-6).join(',') : '';
     if (this.sketchLines?.userData['key'] === key) return;
-    if (this.sketchLines) { this.sketchLines.geometry.dispose(); this.sketchLines.removeFromParent(); this.sketchLines = undefined; }
+    if (this.sketchLines) { this.sketchLines.geometry.dispose(); this.detach(this.sketchLines); this.sketchLines = undefined; }
     const object = sketch && this.stage.object(sketch.id), node = sketch && nodeOf(this.scene!, sketch.id);
     if (!sketch || !object || !node || sketch.lines.length < 6) return;
     const values = sketch.lines.map((value, i) => value - node.pivot[i % 3]);
@@ -348,7 +480,7 @@ export class Viewport {
     this.sketchLines.raycast = () => undefined;
     this.sketchLines.renderOrder = 7;
     this.sketchLines.userData['key'] = key;
-    object.add(this.sketchLines);
+    this.attach(sketch.id, this.sketchLines);
   }
   /** Whether two points of a piece lie on the same edge, so that a second press on it takes it back. */
   sameEdge(id: string, a: Vec3, b: Vec3): boolean {
@@ -401,7 +533,7 @@ export class Viewport {
     const id = this.options?.edgePick?.id, near = id ? this.edgeNear(clientX, clientY) : null, key = near ? `${id}:${near.segment}` : '';
     this.renderer.domElement.style.cursor = near ? 'pointer' : '';
     if (this.hovered?.userData['key'] === key) return;
-    if (this.hovered) { this.hovered.geometry.dispose(); this.hovered.removeFromParent(); this.hovered = undefined; }
+    if (this.hovered) { this.hovered.geometry.dispose(); this.detach(this.hovered); this.hovered = undefined; }
     const values = id ? this.edgeSegments(id) : null, object = id ? this.stage.object(id) : undefined, node = id ? nodeOf(this.scene!, id) : undefined;
     if (near && values && object && node) {
       const chain = edgeChain(values, near.segment).flatMap((segment) => Array.from(values.subarray(segment * 6, segment * 6 + 6)).map((value, i) => value - node.pivot[i % 3]));
@@ -409,7 +541,7 @@ export class Viewport {
       this.hovered.raycast = () => undefined;
       this.hovered.renderOrder = 5;
       this.hovered.userData['key'] = key;
-      object.add(this.hovered);
+      this.attach(id!, this.hovered);
     }
     this.draw();
   }
@@ -493,10 +625,10 @@ export class Viewport {
   }
   private follow(): void {
     this.stage.scene.updateMatrixWorld();
-    for (const group of [this.marks, this.aids]) for (const item of group.children) {
+    for (const group of [this.marks, this.aids, this.overlays]) for (const item of group.children) {
       const object = this.stage.object(item.userData['follows'] as string);
       if (!object) continue;
-      if (group === this.marks) item.matrix.copy(object.matrixWorld);
+      if (group !== this.aids) item.matrix.copy(object.matrixWorld);
       else item.matrix.compose(new THREE.Vector3().setFromMatrixPosition(object.matrixWorld), object.getWorldQuaternion(new THREE.Quaternion()), new THREE.Vector3(1, 1, 1));
       item.matrixWorldNeedsUpdate = true;
     }
@@ -605,9 +737,11 @@ export class Viewport {
     this.sizeBadges();
     this.pickedInk.resolution.set(this.host.clientWidth, this.host.clientHeight);
     this.hoverInk.resolution.set(this.host.clientWidth, this.host.clientHeight);
-    if (!this.options?.edgePick && this.hovered) { this.hovered.geometry.dispose(); this.hovered.removeFromParent(); this.hovered = undefined; this.renderer.domElement.style.cursor = ''; }
+    if (!this.options?.edgePick && this.hovered) { this.hovered.geometry.dispose(); this.detach(this.hovered); this.hovered = undefined; this.renderer.domElement.style.cursor = ''; }
     this.sketchInk.resolution.set(this.host.clientWidth, this.host.clientHeight);
     this.drawSketch();
+    this.drawSnap();
+    this.drawExtrusion();
     this.partEdges();
     this.pickedEdges();
     const edges = options.shading === 'solid' || options.shading === 'material';
@@ -627,7 +761,7 @@ export class Viewport {
     if (!full) this.stage.root.traverse((item) => { if (item instanceof THREE.Light && item.visible) { lit.push(item); item.intensity *= 1e-9; } });
     if (options.shading === 'solid' || options.shading === 'wire') {
       // What helps keeps its own colours over an override.
-      const helpers = [this.aids, this.marks, this.grid, this.handles.getHelper()].filter((item): item is THREE.Group => !!item?.visible);
+      const helpers = [this.aids, this.marks, this.overlays, this.grid, this.handles.getHelper()].filter((item): item is THREE.Group => !!item?.visible);
       for (const item of helpers) item.visible = false;
       this.renderer.autoClear = true;
       // Plain wires are the edges of each piece, kept on a layer of their own.
@@ -806,4 +940,35 @@ export function edgeChain(values: ArrayLike<number>, start: number): number[] {
     }
   }
   return [...chain];
+}
+
+const pairs = (values: readonly number[]) => Array.from({ length: values.length / 2 }, (_, i) => new THREE.Vector2(values[2 * i], values[2 * i + 1]));
+const SNAP_GLYPHS: Record<string, (c: CanvasRenderingContext2D) => void> = {
+  vertex: (c) => c.strokeRect(20, 20, 24, 24),
+  midpoint: (c) => { c.beginPath(); c.moveTo(32, 16); c.lineTo(48, 46); c.lineTo(16, 46); c.closePath(); c.stroke(); },
+  intersection: (c) => { c.beginPath(); c.moveTo(18, 18); c.lineTo(46, 46); c.moveTo(46, 18); c.lineTo(18, 46); c.stroke(); },
+  centre: (c) => { c.beginPath(); c.arc(32, 32, 13, 0, Math.PI * 2); c.stroke(); c.beginPath(); c.arc(32, 32, 3.5, 0, Math.PI * 2); c.fill(); },
+  tangent: (c) => { c.beginPath(); c.arc(32, 36, 11, 0, Math.PI * 2); c.stroke(); c.beginPath(); c.moveTo(12, 25); c.lineTo(52, 25); c.stroke(); },
+  handle: (c) => { c.beginPath(); c.arc(32, 32, 14, 0, Math.PI * 2); c.fill(); c.strokeStyle = '#ffffff'; c.stroke(); },
+};
+/** A mark that faces the eye and keeps its size on the screen: the kind of a snap, or the handle of an arrow. */
+function snapBadge(kind: string): THREE.Sprite {
+  const canvas = document.createElement('canvas'), context = canvas.getContext('2d')!;
+  canvas.width = canvas.height = 64;
+  context.lineWidth = 5;
+  context.strokeStyle = '#1b1f28';
+  context.fillStyle = '#ffb020';
+  context.lineJoin = 'round';
+  // A dark rim under a bright line reads on light faces and on the dark ground alike.
+  (SNAP_GLYPHS[kind] ?? SNAP_GLYPHS['vertex'])(context);
+  context.lineWidth = 3;
+  context.strokeStyle = '#ffb020';
+  if (kind !== 'handle') (SNAP_GLYPHS[kind] ?? SNAP_GLYPHS['vertex'])(context);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true }));
+  sprite.raycast = () => undefined;
+  sprite.renderOrder = 9;
+  sprite.userData['kind'] = kind;
+  return sprite;
 }

@@ -4620,3 +4620,7 @@ option.destructive-option {
 .feature-list button.feature-name { justify-content: flex-start; text-align: left; padding: 4px 2px; display: block; }
 .feature-list button.feature-name:hover { color: var(--accent); }
 .feature-tool .selected-kind small { margin-left: 6px; color: var(--muted); font-size: 10px; }
+/* Tools inside a panel look like the tools of the rail: square icon buttons in a grid. */
+.tool-grid { display: grid; grid-template-columns: repeat(auto-fill, 38px); gap: 6px; margin: 6px 0 10px; }
+.tool-grid .family-primary { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 7px; border: 1px solid var(--border); background: var(--panel); }
+.tool-grid .family-primary.active { background: var(--selected); border-color: var(--accent); color: var(--accent); }

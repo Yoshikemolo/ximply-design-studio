@@ -11,7 +11,7 @@ import { translate } from "./i18n";
 import { ViewGizmoComponent } from "./view-gizmo.component";
 import type { Combine } from "../../../../packages/domain/src/combine3d";
 import type { EdgeQuery, Feature3D, Operation, SketchPlane } from "../../../../packages/domain/src/part3d";
-import { Ring, circle, facePlane, fromPlane, polygon, rectangle, sketchOutlines, toPlane, usable } from "../../../../packages/domain/src/sketch3d";
+import { Ring, SNAP_KINDS, Segment, SnapKind, circle, facePlane, fromPlane, moveRing, polygon, rectangle, ringAt, ringSides, sketchOutlines, snapTargets, snapTo, tangentRadius, toPlane, usable } from "../../../../packages/domain/src/sketch3d";
 import { LIGHT_NAMES, MATERIAL_PRESETS, ModelingService, PRIMITIVE_NAMES } from "./modeling.service";
 
 interface Row { node: Node3D; depth: number; children: boolean; open: boolean }
@@ -118,13 +118,13 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
 
   constructor(readonly modeling: ModelingService, readonly editor: EditorService) {
     effect(() => {
-      const tool = this.edgeTool(), other = this.featureTool(), sketch = this.sketch(), lines = this.sketchLines(), alive = this.alive(), scene = modeling.scene(), layout = modeling.layout(), chosen = modeling.selection(), settings = modeling.settings(), gizmo = modeling.gizmo(), local = modeling.local(), dark = this.theme() !== "light";
+      const tool = this.edgeTool(), other = this.featureTool(), sketch = this.sketch(), lines = this.sketchLines(), mark = this.snapMark(), extrude = this.extrudePreview(), alive = this.alive(), scene = modeling.scene(), layout = modeling.layout(), chosen = modeling.selection(), settings = modeling.settings(), gizmo = modeling.gizmo(), local = modeling.local(), dark = this.theme() !== "light";
       modeling.layer();
       if (!alive) return;
       untracked(() => {
         const options = {
           shading: settings.shading, gizmo: tool || sketch || other ? "select" as Gizmo : gizmo, local, edgePick: tool ? { id: tool.id, points: tool.points } : null,
-          facePick: sketch?.stage === "face" ? sketch.id : other?.kind === "shell" || (other?.kind === "mirror" && other.plane === "face") ? other.id : null, sketch: sketch?.plane ? { id: sketch.id, origin: sketch.plane.origin, normal: sketch.plane.normal, lines, drawing: sketch.stage === "draw" } : null, grid: settings.grid, helpers: settings.helpers, plainWires: settings.plainWires, accent: dark ? "#5b92ff" : "#0d59f2", background: dark ? "#1b1f28" : "#dfe4ec", gridColor: dark ? "#8fa3c4" : "#4b5a73",
+          facePick: sketch?.stage === "face" ? sketch.id : other?.kind === "shell" || (other?.kind === "mirror" && other.plane === "face") ? other.id : null, sketch: sketch?.plane ? { id: sketch.id, origin: sketch.plane.origin, normal: sketch.plane.normal, lines, drawing: sketch.stage === "draw", snap: mark } : null, extrude, grid: settings.grid, helpers: settings.helpers, plainWires: settings.plainWires, accent: dark ? "#5b92ff" : "#0d59f2", background: dark ? "#1b1f28" : "#dfe4ec", gridColor: dark ? "#8fa3c4" : "#4b5a73",
           snap: settings.snap ? { move: settings.snapMove, turn: settings.snapTurn, size: settings.snapSize } : { move: 0, turn: 0, size: 0 },
         };
         // The main view shows what the page shows, a camera of the scene included.
@@ -149,6 +149,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
         edge: (point) => { this.activePane.set(index); this.chooseEdge(point); },
         face: (point, normal) => { this.activePane.set(index); if (this.featureTool()) this.toolFace(point, normal); else this.chooseFace(point, normal); },
         sketch: (phase, point) => { this.activePane.set(index); this.sketchAt(phase, point); },
+        depth: (value) => this.dragDepth(value),
         view: (view) => { const layout = this.modeling.layout(); if (!(index === layout.main ? this.modeling.scene().view : layout.panes[index]?.view)?.camera) this.modeling.paneView(index, view); },
       }));
       if (this.activePane() >= this.views.length) this.activePane.set(this.modeling.layout().main);
@@ -338,8 +339,17 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
    * A sketch as a CAD program opens one: a face is chosen, the view looks straight at it, shapes
    * are drawn on its plane, and the sketch is extruded out to add, in to cut, or revolved.
    */
-  readonly sketch = signal<{ id: string; stage: "face" | "draw" | "extrude" | "revolve"; plane: SketchPlane | null; rings: Ring[]; draft: Ring | null; start: [number, number] | null; editing?: number } | null>(null);
-  readonly sketchShape = signal<"rectangle" | "circle" | "polygon">("rectangle");
+  readonly sketch = signal<{ id: string; stage: "face" | "draw" | "extrude" | "revolve"; plane: SketchPlane | null; rings: Ring[]; draft: Ring | null; start: [number, number] | null; editing?: number;
+    /** Edges of the face, as segments of the plane, and its middle: what drawn points snap to besides the sketch. */
+    edges?: Segment[]; centre?: [number, number] | null;
+    /** A shape being moved: which one, where it was, and the corner that snaps. */
+    grab?: { index: number; ring: Ring; from: [number, number]; anchor: [number, number] } | null } | null>(null);
+  readonly sketchShape = signal<"rectangle" | "circle" | "polygon" | "move">("rectangle");
+  /** The kinds of point a sketch snaps to, each switched on or off with its icon. */
+  readonly snapKinds = signal<ReadonlySet<SnapKind>>(new Set(SNAP_KINDS));
+  readonly snapMark = signal<{ point: Vec3; kind: SnapKind } | null>(null);
+  readonly snapIcons: readonly { id: SnapKind; label: string }[] = [{ id: "vertex", label: "Snap to corners and ends" }, { id: "midpoint", label: "Snap to middles" }, { id: "intersection", label: "Snap to crossings" }, { id: "centre", label: "Snap to centres of circles and of the face" }, { id: "tangent", label: "Snap circles tangent to sides" }];
+  toggleSnap(kind: SnapKind) { this.snapKinds.update((kinds) => { const next = new Set(kinds); if (!next.delete(kind)) next.add(kind); return next; }); }
   readonly polygonSides = signal(6);
   readonly extrudeDepth = signal(0.2);
   readonly extrudeHow = signal<"add" | "cut" | "intersect" | "new">("add");
@@ -347,8 +357,8 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   readonly symmetric = signal(false);
   readonly revolveAxis = signal<"x" | "y">("y");
   readonly revolveAngle = signal(360);
-  readonly sketchShapes: readonly { id: "rectangle" | "circle" | "polygon"; label: string }[] = [{ id: "rectangle", label: "Rectangle" }, { id: "circle", label: "Circle" }, { id: "polygon", label: "Polygon" }];
-  readonly extrudeKinds: readonly { id: "add" | "cut" | "intersect" | "new"; label: string }[] = [{ id: "add", label: "Add" }, { id: "cut", label: "Cut" }, { id: "intersect", label: "Intersect" }, { id: "new", label: "New part" }];
+  readonly sketchShapes: readonly { id: "rectangle" | "circle" | "polygon" | "move"; label: string; icon: string }[] = [{ id: "rectangle", label: "Rectangle", icon: "sketch-rectangle" }, { id: "circle", label: "Circle", icon: "sketch-circle" }, { id: "polygon", label: "Polygon", icon: "sketch-polygon" }, { id: "move", label: "Move a shape", icon: "sketch-move" }];
+  readonly extrudeKinds: readonly { id: "add" | "cut" | "intersect" | "new"; label: string; icon: string }[] = [{ id: "add", label: "Add", icon: "union" }, { id: "cut", label: "Cut", icon: "subtract" }, { id: "intersect", label: "Intersect", icon: "intersect" }, { id: "new", label: "New part", icon: "part-3d" }];
   openSketch() {
     const node = this.modeling.active();
     if (!node?.shape) return;
@@ -360,22 +370,86 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   chooseFace(point: Vec3, normal: Vec3) {
     const sketch = this.sketch();
     if (!sketch || sketch.stage !== "face") return;
-    const plane = facePlane(point, normal);
-    this.sketch.set({ ...sketch, stage: "draw", plane });
+    const plane = facePlane(point, normal), flat = this.view?.planeEdges(sketch.id, plane.origin, plane.normal) ?? [];
+    const edges: Segment[] = [];
+    for (let at = 0; at + 5 < flat.length; at += 6) edges.push([...toPlane(plane, flat.slice(at, at + 3) as Vec3), ...toPlane(plane, flat.slice(at + 3, at + 6) as Vec3)] as Segment);
+    // The middle of the face: the middle of the corners of its edges.
+    const centre: [number, number] | null = edges.length ? [edges.reduce((sum, [a, , c]) => sum + a + c, 0) / (edges.length * 2), edges.reduce((sum, [, b, , d]) => sum + b + d, 0) / (edges.length * 2)] : null;
+    this.sketch.set({ ...sketch, stage: "draw", plane, edges, centre });
     const view = this.view?.faceView(sketch.id, plane.origin, plane.normal);
     if (view) this.modeling.paneView(this.activePane(), { ...view, camera: null, orthographic: true });
   }
-  /** Drawing on the plane: a press starts a shape, moving shapes it and the release keeps it. */
+  /**
+   * Drawing on the plane: a press starts a shape, moving shapes it and the release keeps it.
+   * Points snap, within a few pixels, to corners, middles, crossings and centres of the sketch
+   * and of the face, and a circle to a side it touches. The Move tool drags a whole shape.
+   */
   sketchAt(phase: "down" | "move" | "up", point: Vec3) {
     const sketch = this.sketch();
     if (!sketch?.plane || sketch.stage !== "draw") return;
-    const at = toPlane(sketch.plane, point);
+    const plane = sketch.plane, raw = toPlane(plane, point), reach = 10 * (this.view?.unitsPerPixel(sketch.id, point) ?? 0.01), kinds = this.snapKinds();
+    const others = sketch.grab ? sketch.rings.filter((_, index) => index !== sketch.grab!.index) : sketch.rings;
+    const targets = snapTargets(others, sketch.edges ?? [], sketch.centre ?? null, kinds);
+    const snapped = (at: [number, number]): [number, number] => { const hit = snapTo(at, targets, reach); this.snapMark.set(hit ? { point: fromPlane(plane, ...hit.at), kind: hit.kind } : null); return hit ? hit.at : at; };
+    const shape = this.sketchShape();
+    if (shape === "move") {
+      if (phase === "down") {
+        const index = ringAt(sketch.rings, raw, reach);
+        if (index === null) return;
+        const ring = sketch.rings[index];
+        let anchor: [number, number] = [ring[0], ring[1]], gap = Infinity;
+        for (let i = 0; i < ring.length; i += 2) { const d = Math.hypot(ring[i] - raw[0], ring[i + 1] - raw[1]); if (d < gap) { gap = d; anchor = [ring[i], ring[i + 1]]; } }
+        this.sketch.set({ ...sketch, grab: { index, ring, from: raw, anchor } });
+        return;
+      }
+      const grab = sketch.grab;
+      if (!grab) { snapped(raw); return; }
+      // The corner nearest to the press snaps; the shape moves with it.
+      const moved = snapped([grab.anchor[0] + raw[0] - grab.from[0], grab.anchor[1] + raw[1] - grab.from[1]]);
+      const rings = sketch.rings.map((ring, index) => (index === grab.index ? moveRing(grab.ring, moved[0] - grab.anchor[0], moved[1] - grab.anchor[1]) : ring));
+      this.sketch.set({ ...sketch, rings, grab: phase === "up" ? null : grab });
+      if (phase === "up") this.snapMark.set(null);
+      return;
+    }
+    const at = snapped(raw);
     if (phase === "down") { this.sketch.set({ ...sketch, start: at, draft: null }); return; }
     if (!sketch.start) return;
-    const shape = this.sketchShape(), start = sketch.start;
-    const ring = shape === "rectangle" ? rectangle(start, at) : shape === "circle" ? circle(start, Math.hypot(at[0] - start[0], at[1] - start[1])) : polygon(start, at, this.polygonSides());
+    const start = sketch.start;
+    let ring: Ring;
+    if (shape === "circle") {
+      let radius = Math.hypot(at[0] - start[0], at[1] - start[1]);
+      const touch = kinds.has("tangent") && !this.snapMark() ? tangentRadius(start, radius, [...(sketch.edges ?? []), ...sketch.rings.flatMap(ringSides)], reach) : null;
+      if (touch !== null) {
+        radius = touch;
+        const angle = Math.atan2(raw[1] - start[1], raw[0] - start[0]);
+        this.snapMark.set({ point: fromPlane(plane, start[0] + Math.cos(angle) * radius, start[1] + Math.sin(angle) * radius), kind: "tangent" });
+      }
+      ring = circle(start, radius);
+    } else ring = shape === "rectangle" ? rectangle(start, at) : polygon(start, at, this.polygonSides());
     if (phase === "move") { this.sketch.set({ ...sketch, draft: ring }); return; }
+    this.snapMark.set(null);
     this.sketch.set({ ...sketch, start: null, draft: null, rings: usable(ring) ? [...sketch.rings, ring] : sketch.rings });
+  }
+  // ---- The arrow and preview of an extrusion -----------------------------------------------------
+  /** Where the extrusion goes along the normal of the sketch, from the operation, the depth and the toggles. */
+  private extrudeRange(): { from: number; to: number; arrow: number } {
+    const depth = this.extrudeDepth() / this.unitScale(), how = this.extrudeHow(), inward = how === "cut" || how === "intersect";
+    if (this.symmetric()) return { from: -depth / 2, to: depth / 2, arrow: depth / 2 };
+    if (inward && this.throughAll() && how === "cut") { const box = this.view?.bounds(this.sketch()?.id ?? ""), size = box ? Math.hypot(...box.max.map((value, axis) => value - box.min[axis])) : 2; return { from: -(size * 2 + 1), to: 0, arrow: -Math.max(depth, size / 4) }; }
+    return inward ? { from: -depth, to: 0, arrow: -depth } : { from: 0, to: depth, arrow: depth };
+  }
+  /** The arrow was dragged: its distance along the normal becomes the depth, in the unit of the workspace. */
+  dragDepth(value: number) {
+    const how = this.extrudeHow(), inward = how === "cut" || how === "intersect", depth = Math.max(0.001, this.symmetric() ? Math.abs(value) * 2 : inward ? -value : value);
+    if (this.throughAll()) this.throughAll.set(false);
+    this.extrudeDepth.set(+(depth * this.unitScale()).toFixed(4));
+  }
+  extrudePreview() {
+    const sketch = this.sketch();
+    if (!sketch?.plane || sketch.stage !== "extrude" || !sketch.rings.length) return null;
+    let cu = 0, cv = 0, n = 0;
+    for (const ring of sketch.rings) for (let i = 0; i < ring.length; i += 2) { cu += ring[i]; cv += ring[i + 1]; n++; }
+    return { id: sketch.id, plane: sketch.plane, outlines: sketchOutlines(sketch.rings), base: fromPlane(sketch.plane, cu / n, cv / n), ...this.extrudeRange() };
   }
   /** The sketch as segments in the coordinates of the shape, for the view to draw. */
   sketchLines(): number[] {

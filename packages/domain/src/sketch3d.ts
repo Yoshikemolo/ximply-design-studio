@@ -73,3 +73,91 @@ export function sketchOutlines(rings: readonly Ring[]): Outline3D[] {
     holes: sorted.flatMap((other, at) => (holders[at].length === holders[index].length + 1 && holders[at].includes(index) ? [turned(other, false)] : [])),
   }]));
 }
+
+// ---- Snapping while sketching, as a CAD program offers it (SC-0177) ---------------------------------
+export type SnapKind = "vertex" | "midpoint" | "intersection" | "centre" | "tangent";
+export const SNAP_KINDS: readonly SnapKind[] = ["vertex", "midpoint", "intersection", "centre", "tangent"];
+export interface SnapTarget { at: [number, number]; kind: SnapKind }
+/** Segments of the plane as u1, v1, u2, v2. */
+export type Segment = [number, number, number, number];
+/** The ring of a circle drawn in a sketch: its centre and radius, or null for any other ring. */
+export function ringCircle(ring: Ring): { centre: [number, number]; radius: number } | null {
+  const n = ring.length / 2;
+  if (n < 24) return null;
+  let cu = 0, cv = 0;
+  for (let i = 0; i < ring.length; i += 2) { cu += ring[i]; cv += ring[i + 1]; }
+  cu /= n; cv /= n;
+  const radius = Math.hypot(ring[0] - cu, ring[1] - cv);
+  for (let i = 0; i < ring.length; i += 2) if (Math.abs(Math.hypot(ring[i] - cu, ring[i + 1] - cv) - radius) > 1e-7 * Math.max(1, radius)) return null;
+  return { centre: [cu, cv], radius };
+}
+/** The sides of a ring, its circle left out: a circle has no sides to snap to, only its centre. */
+export function ringSides(ring: Ring): Segment[] {
+  if (ringCircle(ring)) return [];
+  const out: Segment[] = [];
+  for (let i = 0; i < ring.length; i += 2) { const j = (i + 2) % ring.length; out.push([ring[i], ring[i + 1], ring[j], ring[j + 1]]); }
+  return out;
+}
+/** Where two segments cross, if they do. */
+function crossing([a, b, c, d]: Segment, [e, f, g, h]: Segment): [number, number] | null {
+  const den = (c - a) * (h - f) - (d - b) * (g - e);
+  if (Math.abs(den) < 1e-15) return null;
+  const t = ((e - a) * (h - f) - (f - b) * (g - e)) / den, s = ((e - a) * (d - b) - (f - b) * (c - a)) / den;
+  return t >= -1e-9 && t <= 1 + 1e-9 && s >= -1e-9 && s <= 1 + 1e-9 ? [a + t * (c - a), b + t * (d - b)] : null;
+}
+/**
+ * The points a drawn point may snap to: corners and ends, middles of sides and of the edges of
+ * the face, crossings, and centres of circles and of the face. Only the kinds asked for.
+ */
+export function snapTargets(rings: readonly Ring[], edges: readonly Segment[], faceCentre: [number, number] | null, kinds: ReadonlySet<SnapKind>): SnapTarget[] {
+  const out: SnapTarget[] = [], sides = [...rings.flatMap(ringSides), ...edges];
+  if (kinds.has("vertex")) {
+    for (const ring of rings) if (!ringCircle(ring)) for (let i = 0; i < ring.length; i += 2) out.push({ at: [ring[i], ring[i + 1]], kind: "vertex" });
+    for (const [a, b, c, d] of edges) out.push({ at: [a, b], kind: "vertex" }, { at: [c, d], kind: "vertex" });
+  }
+  if (kinds.has("midpoint")) for (const [a, b, c, d] of sides) out.push({ at: [(a + c) / 2, (b + d) / 2], kind: "midpoint" });
+  if (kinds.has("centre")) {
+    for (const ring of rings) { const round = ringCircle(ring); if (round) out.push({ at: round.centre, kind: "centre" }); }
+    if (faceCentre) out.push({ at: faceCentre, kind: "centre" });
+  }
+  if (kinds.has("intersection") && sides.length <= 600) for (let i = 0; i < sides.length; i++) for (let j = i + 1; j < sides.length; j++) {
+    const hit = crossing(sides[i], sides[j]);
+    // Corners where two sides of one ring meet are vertices already.
+    if (hit && !out.some((target) => Math.hypot(target.at[0] - hit[0], target.at[1] - hit[1]) < 1e-9)) out.push({ at: hit, kind: "intersection" });
+  }
+  return out;
+}
+/** The nearest target within reach of a point, or null. */
+export function snapTo(at: [number, number], targets: readonly SnapTarget[], reach: number): SnapTarget | null {
+  let best: SnapTarget | null = null, gap = reach;
+  for (const target of targets) { const d = Math.hypot(target.at[0] - at[0], target.at[1] - at[1]); if (d <= gap) { gap = d; best = target; } }
+  return best;
+}
+/** A radius that makes a circle touch a straight side, when the drawn one comes within reach of it. */
+export function tangentRadius(centre: [number, number], radius: number, sides: readonly Segment[], reach: number): number | null {
+  let best: number | null = null, gap = reach;
+  for (const [a, b, c, d] of sides) {
+    const length = Math.hypot(c - a, d - b);
+    if (length < 1e-12) continue;
+    const t = ((centre[0] - a) * (c - a) + (centre[1] - b) * (d - b)) / (length * length);
+    if (t < 0 || t > 1) continue;
+    const distance = Math.abs((c - a) * (centre[1] - b) - (d - b) * (centre[0] - a)) / length;
+    if (Math.abs(distance - radius) <= gap) { gap = Math.abs(distance - radius); best = distance; }
+  }
+  return best;
+}
+/** A ring moved by an offset in the plane. */
+export function moveRing(ring: Ring, du: number, dv: number): Ring { return ring.map((value, i) => value + (i % 2 ? dv : du)); }
+/** The ring under a point: inside it, or within reach of its outline; the smallest one wins. */
+export function ringAt(rings: readonly Ring[], at: [number, number], reach: number): number | null {
+  let best: number | null = null, size = Infinity;
+  rings.forEach((ring, index) => {
+    const near = inside(ring, at[0], at[1]) || ringSides(ring.length >= 48 && ringCircle(ring) ? ring.slice(0, 0) : ring).some(([a, b, c, d]) => {
+      const length = Math.hypot(c - a, d - b) || 1, t = Math.max(0, Math.min(1, ((at[0] - a) * (c - a) + (at[1] - b) * (d - b)) / (length * length)));
+      return Math.hypot(a + t * (c - a) - at[0], b + t * (d - b) - at[1]) <= reach;
+    });
+    const round = ringCircle(ring), nearCircle = round ? Math.abs(Math.hypot(at[0] - round.centre[0], at[1] - round.centre[1]) - round.radius) <= reach : false;
+    if ((near || nearCircle) && Math.abs(area(ring)) < size) { size = Math.abs(area(ring)); best = index; }
+  });
+  return best;
+}
