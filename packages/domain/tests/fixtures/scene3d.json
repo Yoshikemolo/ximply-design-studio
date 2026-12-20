@@ -504,6 +504,40 @@
           }
         ]
       }
+    },
+    {
+      "id": "n-ico",
+      "name": "Bulb",
+      "parent": null,
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "pivot": [
+        0,
+        -0.5,
+        0
+      ],
+      "visible": true,
+      "locked": false,
+      "shape": {
+        "type": "icoSphere",
+        "radius": 0.1,
+        "detail": 3
+      },
+      "material": "m-gold"
     }
   ],
   "materials": [

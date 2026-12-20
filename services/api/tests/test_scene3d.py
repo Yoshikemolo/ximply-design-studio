@@ -40,14 +40,15 @@ class SceneTests(unittest.TestCase):
 
     def test_the_shared_scene_holds_a_part_and_a_divided_layout(self):
         scene = Scene.model_validate(FIXTURE)
-        part = scene.nodes[-1].shape
+        part = next(node for node in scene.nodes if node.id == 'n-part').shape
         self.assertEqual((part.type, part.rollback, len(part.features)), ('part', 1, 8))
         self.assertEqual(part.meshes(), ['g-part'])
         self.assertEqual(len(base64.b64decode(scene.meshes[-1].lines)) % 24, 0)
+        self.assertEqual(scene.nodes[-1].shape.type, 'icoSphere')
         self.assertEqual((scene.layout.split, scene.layout.main, scene.layout.panes[0].shading, scene.layout.panes[1].shading), ('columns', 1, 'wire', None))
 
     def test_broken_parts_and_layouts_are_refused(self):
-        part = lambda s: s['nodes'][-1]['shape']
+        part = lambda s: next(node for node in s['nodes'] if node['id'] == 'n-part')['shape']
         features = lambda s: part(s)['features']
         broken = {
             'rollback past the end': lambda s: part(s).update(rollback=9),
@@ -75,6 +76,8 @@ class SceneTests(unittest.TestCase):
             'null shading': lambda s: s['layout']['panes'][0].update(shading=None),
             'pane without a name': lambda s: s['layout']['panes'][0].update(name=''),
             'pane camera unknown': lambda s: s['layout']['panes'][1]['view'].update(camera='nobody'),
+            'ico sphere too fine': lambda s: s['nodes'][-1]['shape'].update(detail=7),
+            'ico sphere without radius': lambda s: s['nodes'][-1]['shape'].update(radius=0),
         }
         for name, edit in broken.items():
             with self.subTest(name), self.assertRaises(ValidationError):
@@ -82,7 +85,7 @@ class SceneTests(unittest.TestCase):
 
     def test_an_ico_sphere_has_a_radius_and_a_detail_up_to_six(self):
         def ico(**shape):
-            node = {**copy.deepcopy(FIXTURE['nodes'][1]), 'id': 'n-ico', 'parent': None, 'shape': {'type': 'icoSphere', 'radius': 0.5, 'detail': 3, **shape}}
+            node = {**copy.deepcopy(FIXTURE['nodes'][1]), 'id': 'n-ico-test', 'parent': None, 'shape': {'type': 'icoSphere', 'radius': 0.5, 'detail': 3, **shape}}
             return changed(lambda s: s['nodes'].append(node))
         self.assertEqual(Scene.model_validate(ico()).nodes[-1].shape.detail, 3)
         for shape in ({'detail': 7}, {'detail': -1}, {'detail': 2.5}, {'radius': 0}, {'segments': 8}):

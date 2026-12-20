@@ -77,7 +77,7 @@ describe("the shared 3D scene", () => {
   });
   it("refuses the same broken parts and layouts as the API", () => {
     const broken = (edit: (scene: any) => void) => { const scene = structuredClone(fixture); edit(scene); return validScene(scene); };
-    const part = (s: any) => s.nodes.at(-1).shape, features = (s: any) => part(s).features;
+    const part = (s: any) => s.nodes.find((node: any) => node.id === "n-part").shape, features = (s: any) => part(s).features;
     const edits: ((s: any) => void)[] = [
       (s) => (part(s).rollback = 9),
       (s) => (features(s)[1].id = "f-base"),
@@ -104,6 +104,8 @@ describe("the shared 3D scene", () => {
       (s) => (s.layout.panes[0].shading = null),
       (s) => (s.layout.panes[0].name = ""),
       (s) => (s.layout.panes[1].view.camera = "nobody"),
+      (s) => (s.nodes.at(-1).shape.detail = 7),
+      (s) => (s.nodes.at(-1).shape.radius = 0),
     ];
     expect(broken(() => undefined)).toBe(true);
     edits.forEach((edit, index) => expect(broken(edit), `edit ${index}`).toBe(false));
