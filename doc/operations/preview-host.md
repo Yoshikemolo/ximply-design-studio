@@ -52,6 +52,10 @@ them answers differently. The five most recent releases are kept.
 The build runs on the Node version the Angular compiler accepts, fetched for the run, so
 a shell with another Node still produces the same build; `-NodeVersion` changes it.
 
+Before uploading, it also writes a gzip copy of the WebAssembly of the solid kernel beside it, which the
+site sends with `gzip_static` to browsers that accept it: about 7 MB instead of 23 MB, with no
+compression work on the host for each download.
+
 Useful switches: `-SkipTests` when the suite has just been run, `-KeepReleases`,
 `-Domain`, `-Server`, `-User` and `-IdentityFile` for another host or key.
 

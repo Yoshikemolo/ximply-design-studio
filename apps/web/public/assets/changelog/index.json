@@ -1,11 +1,30 @@
 {
-  "currentVersion": "0.22.0",
+  "currentVersion": "0.22.1",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.22.1",
+      "date": "2026-12-20",
+      "summary": "The first part built in the 3D workspace downloads about 7 MB instead of 23 MB",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Improvement",
+          "description": "The first time a part is built in the 3D workspace, the solid kernel downloads compressed, about 7 MB instead of 23 MB. The module itself is the same, unchanged."
+        },
+        {
+          "type": "Engineering",
+          "description": "Publishing the page writes a gzip copy of the WebAssembly of the solid kernel, and the preview host sends it with `gzip_static` from `/assets/cad-kernel/`, revalidated on each visit since its name carries no hash."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.22.1.md",
+      "source": "doc/changelog/0.22.1.md"
+    },
     {
       "version": "0.22.0",
       "date": "2026-12-20",
