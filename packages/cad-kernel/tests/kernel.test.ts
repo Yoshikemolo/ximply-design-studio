@@ -1,0 +1,250 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import opencascade from 'replicad-opencascadejs';
+import type { Feature3D, Operation, SketchPlane } from '../../domain/src/part3d';
+import { FLOOR_PLANE, IDENTITY_MATRIX, XY_PLANE } from '../../domain/src/part3d';
+import type { Mesh3D } from '../../domain/src/scene3d';
+import { packNumbers, unpackFloats, unpackIndices } from '../../domain/src/space3d';
+import { buildPartNow, evaluateFeatures, exportStepNow, useOpenCascade } from '../src/kernel';
+import type { BuildOptions, PartMesh } from '../src/protocol';
+
+/**
+ * The kernel against independent oracles: volumes and boxes from geometry, measured on the
+ * returned triangles by the divergence theorem, never on what OpenCascade reports about itself.
+ */
+beforeAll(async () => { useOpenCascade(await opencascade()); }, 60_000);
+
+/**
+ * Meshing at a twentieth of a radian loses at most about (1/20)^2 / 6 of the volume of a curved
+ * region, as a polygon of chords does of a circle; curved results are compared within 1e-3.
+ */
+const FINE: BuildOptions = { tolerance: 1e-3, angularTolerance: 0.05 };
+const close = (actual: number, expected: number) => expect(Math.abs(actual - expected)).toBeLessThan(1e-3 * Math.max(1, Math.abs(expected)));
+/** Volume of a closed triangle mesh: the sum of the signed tetrahedra its faces make with the origin. */
+function volume(mesh: PartMesh): number {
+  const p = unpackFloats(mesh.positions), t = unpackIndices(mesh.indices);
+  let sum = 0;
+  for (let i = 0; i < t.length; i += 3) {
+    const [a, b, c] = [t[i] * 3, t[i + 1] * 3, t[i + 2] * 3];
+    sum += p[a] * (p[b + 1] * p[c + 2] - p[b + 2] * p[c + 1]) - p[a + 1] * (p[b] * p[c + 2] - p[b + 2] * p[c]) + p[a + 2] * (p[b] * p[c + 1] - p[b + 1] * p[c]);
+  }
+  return sum / 6;
+}
+function bounds(values: Float32Array): [number[], number[]] {
+  const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < values.length; i += 3) for (let axis = 0; axis < 3; axis++) {
+    low[axis] = Math.min(low[axis], values[i + axis]);
+    high[axis] = Math.max(high[axis], values[i + axis]);
+  }
+  return [low, high];
+}
+const box = (mesh: PartMesh) => bounds(unpackFloats(mesh.positions));
+const near = (actual: number[], expected: number[], digits = 4) => actual.forEach((value, index) => expect(value).toBeCloseTo(expected[index], digits));
+
+let count = 0;
+const id = () => `f${++count}`;
+const square = (x0: number, y0: number, x1: number, y1: number) => [x0, y0, x1, y0, x1, y1, x0, y1];
+function extrude(points: number[], depth: number, extra: Partial<Extract<Feature3D, { type: 'extrude' }>> = {}, holes: number[][] = []): Feature3D {
+  return { id: id(), name: 'Extrude', suppressed: false, type: 'extrude', plane: XY_PLANE, profile: [{ points, holes }], depth, back: 0, symmetric: false, draft: 0, operation: 'new', ...extra };
+}
+const cube = () => extrude(square(0, 0, 1, 1), 1);
+function body(shape: Extract<Feature3D, { type: 'body' }>['shape'], operation: Operation, matrix = IDENTITY_MATRIX): Feature3D {
+  return { id: id(), name: 'Body', suppressed: false, type: 'body', shape, matrix, operation };
+}
+const translation = (x: number, y: number, z: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
+const build = (features: Feature3D[], bodies: Record<string, Mesh3D> = {}, options: BuildOptions = FINE) => buildPartNow(features, bodies, options);
+
+describe('sketch features', () => {
+  it('extrudes a square of one metre into a cube of one cubic metre', () => {
+    const mesh = build([cube()]);
+    expect(mesh.errors).toEqual([]);
+    expect(volume(mesh)).toBeCloseTo(1, 6);
+    near(box(mesh)[0], [0, 0, 0]);
+    near(box(mesh)[1], [1, 1, 1]);
+    expect(unpackFloats(mesh.normals).length).toBe(unpackFloats(mesh.positions).length);
+  });
+
+  it('draws the twelve edges of a cube as pairs of ends on its boundary', () => {
+    const lines = unpackFloats(build([cube()]).lines);
+    expect(lines.length).toBe(12 * 6);
+    for (let i = 0; i < lines.length; i += 3) {
+      const onBoundary = [lines[i], lines[i + 1], lines[i + 2]].filter((value) => Math.abs(value) < 1e-6 || Math.abs(value - 1) < 1e-6).length;
+      expect(onBoundary).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it('keeps the holes of a profile', () => {
+    expect(volume(build([extrude(square(0, 0, 1, 1), 1, {}, [square(0.25, 0.25, 0.75, 0.75)])]))).toBeCloseTo(1 - 0.25, 6);
+  });
+
+  it('extrudes back, symmetrically and on a turned plane', () => {
+    near(box(build([extrude(square(0, 0, 1, 1), 0.5, { back: 0.25 })]))[0], [0, 0, -0.25]);
+    const symmetric = build([extrude(square(0, 0, 1, 1), 1, { back: 3, symmetric: true })]);
+    near(box(symmetric)[0], [0, 0, -0.5]);
+    near(box(symmetric)[1], [1, 1, 0.5]);
+    // On the floor the sketch faces up and its y runs towards -Z, so x, normal and y are right-handed.
+    const floor = build([extrude(square(0, 0, 1, 2), 0.5, { plane: FLOOR_PLANE })]);
+    near(box(floor)[0], [0, 0, -2]);
+    near(box(floor)[1], [1, 0.5, 0]);
+  });
+
+  it('narrows the walls along the normal by a positive draft', () => {
+    const t = Math.tan((10 * Math.PI) / 180);
+    // A square frustum: the side shrinks by 2 t z, so the volume is the integral of (1 - 2 t z)^2.
+    const mesh = build([extrude(square(0, 0, 1, 1), 1, { draft: 10 })]);
+    expect(volume(mesh)).toBeCloseTo((1 - (1 - 2 * t) ** 3) / (6 * t), 5);
+    near(box(mesh)[1], [1, 1, 1]);
+  });
+
+  it('revolves a rectangle into a cylinder, whole or in half', () => {
+    const revolve = (angle: number): Feature3D => ({ id: id(), name: 'Revolve', suppressed: false, type: 'revolve', plane: XY_PLANE, profile: [{ points: square(0, 0, 0.5, 1), holes: [] }], axis: 'y', angle, operation: 'new' });
+    close(volume(build([revolve(360)])), Math.PI * 0.25);
+    close(volume(build([revolve(180)])), Math.PI * 0.125);
+  });
+});
+
+describe('bodies and booleans', () => {
+  it('cuts a through hole with a cylinder', () => {
+    const r = 0.2, mesh = build([cube(), body({ type: 'cylinder', radius: r, height: 2 }, 'remove', translation(0.5, 0.5, 0.5))]);
+    expect(mesh.errors).toEqual([]);
+    close(volume(mesh), 1 - Math.PI * r * r);
+  });
+
+  it('subtracts an eighth of a sphere at a corner', () => {
+    const mesh = build([cube(), body({ type: 'sphere', radius: 0.5 }, 'remove')]);
+    close(volume(mesh), 1 - (4 / 3) * Math.PI * 0.125 / 8);
+  });
+
+  it('intersects and adds', () => {
+    expect(volume(build([cube(), body({ type: 'box', size: [1, 1, 1] }, 'intersect')]))).toBeCloseTo(0.125, 6);
+    expect(volume(build([cube(), body({ type: 'box', size: [1, 1, 1] }, 'add')]))).toBeCloseTo(1.875, 6);
+  });
+
+  it('places a body by its matrix, turned and moved', () => {
+    // A quarter turn about Z sends the 1 by 2 by 3 box to 2 by 1 by 3, centred where it moved.
+    const quarter = [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1];
+    const mesh = build([body({ type: 'box', size: [1, 2, 3] }, 'new', quarter)]);
+    near(box(mesh)[0], [4, -0.5, -1.5]);
+    near(box(mesh)[1], [6, 0.5, 1.5]);
+  });
+
+  it('builds round bodies with the volumes of geometry', () => {
+    const cone = build([body({ type: 'cone', bottom: 0.5, top: 0.25, height: 1 }, 'new')]);
+    close(volume(cone), (Math.PI / 3) * (0.25 + 0.125 + 0.0625));
+    near(box(cone)[0], [-0.5, -0.5, -0.5], 3);
+    const torus = build([body({ type: 'torus', radius: 1, tube: 0.25 }, 'new')]);
+    close(volume(torus), 2 * Math.PI ** 2 * 1 * 0.0625);
+    near(box(torus)[1], [1.25, 1.25, 0.25], 3);
+    const ellipsoid = build([body({ type: 'sphere', radius: 1 }, 'new', [1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1])]);
+    close(volume(ellipsoid), (4 / 3) * Math.PI * 6);
+  });
+
+  it('refuses a round body stretched unevenly across its axis', () => {
+    const feature = body({ type: 'cylinder', radius: 1, height: 1 }, 'new', [2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    expect(build([feature]).errors).toEqual([expect.objectContaining({ feature: feature.id, code: 'unsupported-placement' })]);
+  });
+
+  it('takes a closed stored mesh as a solid, with the whole matrix', () => {
+    // A unit cube of twelve triangles facing outwards.
+    const positions = [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1];
+    const indices = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7];
+    const stored: Mesh3D = { id: 'cube', positions: packNumbers(positions), indices: packNumbers(indices, 'index') };
+    const stretched = build([body({ type: 'mesh', mesh: 'cube' }, 'new', [2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])], { cube: stored });
+    expect(stretched.errors).toEqual([]);
+    expect(volume(stretched)).toBeCloseTo(2, 6);
+    const mirrored = build([body({ type: 'mesh', mesh: 'cube' }, 'new', [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])], { cube: stored });
+    expect(volume(mirrored)).toBeCloseTo(1, 6);
+    near(box(mirrored)[0], [-1, 0, 0]);
+    const open: Mesh3D = { ...stored, indices: packNumbers(indices.slice(0, -6), 'index') };
+    expect(build([body({ type: 'mesh', mesh: 'cube' }, 'new')], { cube: open }).errors[0]?.code).toBe('open-mesh');
+    expect(build([body({ type: 'mesh', mesh: 'gone' }, 'new')], { cube: stored }).errors[0]?.code).toBe('missing-mesh');
+  });
+});
+
+describe('edges and faces', () => {
+  it('rounds all edges of a cube as a box with rounded edges', () => {
+    // Steiner's formula for the inner box of side l = 1 - 2r swept by a ball of radius r.
+    const r = 0.1, l = 1 - 2 * r;
+    const mesh = build([cube(), { id: id(), name: 'Fillet', suppressed: false, type: 'fillet', edges: { kind: 'all' }, radius: r }]);
+    expect(mesh.errors).toEqual([]);
+    close(volume(mesh), l ** 3 + 6 * l * l * r + 3 * Math.PI * l * r * r + (4 / 3) * Math.PI * r ** 3);
+  });
+
+  it('rounds and chamfers the one edge nearest a picked point', () => {
+    const r = 0.2, picked = { kind: 'picked' as const, points: [0.5, 0.001, 0.002] };
+    const fillet = build([cube(), { id: id(), name: 'Fillet', suppressed: false, type: 'fillet', edges: picked, radius: r }]);
+    close(volume(fillet), 1 - (r * r - (Math.PI * r * r) / 4));
+    const chamfer = build([cube(), { id: id(), name: 'Chamfer', suppressed: false, type: 'chamfer', edges: picked, distance: r }]);
+    expect(volume(chamfer)).toBeCloseTo(1 - (r * r) / 2, 6);
+  });
+
+  it('rounds the rims a cut made, named by the feature', () => {
+    // Each rim takes away the spandrel of radius p turned about the axis of the hole (Pappus).
+    const r = 0.2, p = 0.05, hole = body({ type: 'cylinder', radius: r, height: 2 }, 'remove', translation(0.5, 0.5, 0.5));
+    const area = p * p * (1 - Math.PI / 4), centroid = (p * (10 - 3 * Math.PI)) / (3 * (4 - Math.PI));
+    const xHole = { ...hole, matrix: [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0.5, 0.5, 0.5, 1] };
+    const mesh = build([cube(), xHole, { id: id(), name: 'Fillet', suppressed: false, type: 'fillet', edges: { kind: 'feature', feature: xHole.id }, radius: p }]);
+    expect(mesh.errors).toEqual([]);
+    close(volume(mesh), 1 - Math.PI * r * r - 2 * 2 * Math.PI * (r + centroid) * area);
+  });
+
+  it('hollows a cube open at the top, inwards and outwards', () => {
+    const shell = (thickness: number): Feature3D => ({ id: id(), name: 'Shell', suppressed: false, type: 'shell', faces: { points: [0.5, 0.5, 1] }, thickness });
+    expect(volume(build([cube(), shell(0.1)]))).toBeCloseTo(1 - 0.8 * 0.8 * 0.9, 5);
+    // Outwards the walls meet in arcs, as offsets do: five slabs, eight quarter cylinders along
+    // the closed edges and four eighths of a ball at the closed corners; the open rim adds none.
+    const t = 0.1;
+    close(volume(build([cube(), shell(-t)])), 5 * t + 2 * Math.PI * t * t + (2 / 3) * Math.PI * t ** 3);
+  });
+});
+
+describe('copies', () => {
+  const xPlane: SketchPlane = { origin: [0, 0, 0], normal: [1, 0, 0], xAxis: [0, 0, -1] };
+  it('doubles a cube in a mirror at its side', () => {
+    const mesh = build([cube(), { id: id(), name: 'Mirror', suppressed: false, type: 'mirror', plane: xPlane }]);
+    expect(volume(mesh)).toBeCloseTo(2, 6);
+    near(box(mesh)[0], [-1, 0, 0]);
+  });
+
+  it('repeats along a line and about an axis', () => {
+    const small = extrude(square(0, 0, 0.2, 0.2), 0.2);
+    const linear: Feature3D = { id: id(), name: 'Pattern', suppressed: false, type: 'pattern', mode: 'linear', direction: [1, 0, 0], point: [0, 0, 0], count: 4, step: 0.5 };
+    const { shape } = evaluateFeatures([small, linear], {}, FINE);
+    expect(shape?.solids.length).toBe(4);
+    const mesh = build([small, linear]);
+    expect(volume(mesh)).toBeCloseTo(4 * 0.008, 6);
+    near(box(mesh)[1], [1.7, 0.2, 0.2]);
+    const away = extrude(square(1, -0.1, 1.2, 0.1), 0.2);
+    const circular: Feature3D = { id: id(), name: 'Pattern', suppressed: false, type: 'pattern', mode: 'circular', direction: [0, 0, 1], point: [0, 0, 0], count: 6, step: 360 };
+    expect(evaluateFeatures([away, circular], {}, FINE).shape?.solids.length).toBe(6);
+    expect(volume(build([away, circular]))).toBeCloseTo(6 * 0.008, 6);
+  });
+});
+
+describe('failures', () => {
+  it('reports a failing feature and goes on with the rest', () => {
+    const tooRound: Feature3D = { id: id(), name: 'Fillet', suppressed: false, type: 'fillet', edges: { kind: 'all' }, radius: 0.6 };
+    const far: Feature3D = { id: id(), name: 'Chamfer', suppressed: false, type: 'chamfer', edges: { kind: 'picked', points: [9, 9, 9] }, distance: 0.1 };
+    const cut = body({ type: 'box', size: [1, 1, 1] }, 'remove');
+    const mesh = build([cut, cube(), tooRound, far, body({ type: 'box', size: [0.5, 0.5, 0.5] }, 'add', translation(2, 0, 0))]);
+    expect(mesh.errors.map((error) => [error.feature, error.code])).toEqual([[cut.id, 'nothing-to-cut'], [tooRound.id, expect.any(String)], [far.id, 'no-edges']]);
+    expect(mesh.errors.every((error) => error.message.length > 0)).toBe(true);
+    expect(volume(mesh)).toBeCloseTo(1 + 0.125, 6);
+  });
+
+  it('leaves out suppressed features and gives empty lists for nothing', () => {
+    expect(build([{ ...cube(), suppressed: true }])).toEqual({ positions: '', normals: '', indices: '', lines: '', errors: [] });
+  });
+});
+
+describe('STEP', () => {
+  it('writes the part in millimetres', async () => {
+    const text = new TextDecoder().decode(await exportStepNow([cube()], {}));
+    expect(text.startsWith('ISO-10303-21;')).toBe(true);
+    expect(text).toMatch(/SI_UNIT\(\.MILLI\.,\.METRE\.\)/);
+    const points = [...text.matchAll(/CARTESIAN_POINT\('[^']*',\(([^,)]+),([^,)]+),([^,)]+)\)\)/g)].flatMap((match) => match.slice(1, 4).map(Number));
+    expect(points.length).toBeGreaterThan(0);
+    expect(Math.max(...points)).toBeCloseTo(1000, 6);
+    expect(Math.min(...points)).toBeCloseTo(0, 6);
+    await expect(exportStepNow([], {})).rejects.toThrow();
+  });
+});
