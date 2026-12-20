@@ -107,3 +107,15 @@ describe('files of other programs', () => {
     await expect(importModel('a.glb', bytes('not a file'), makeId)).rejects.toThrow('cannot be read');
   });
 });
+
+describe('the kinds of sphere', () => {
+  it('builds an ico sphere of equal triangles on its radius, sharing its corners', () => {
+    for (const detail of [0, 1, 3]) {
+      const geometry = buildShape({ type: 'icoSphere', radius: 0.7, detail }, []), position = geometry.getAttribute('position');
+      // Each face of the icosahedron splits into (detail + 1)² triangles; corners are shared.
+      expect(geometry.index!.count / 3).toBe(20 * (detail + 1) ** 2);
+      expect(position.count).toBe(10 * (detail + 1) ** 2 + 2);
+      for (let i = 0; i < position.count; i++) expect(Math.hypot(position.getX(i), position.getY(i), position.getZ(i))).toBeCloseTo(0.7, 6);
+    }
+  });
+});

@@ -34,5 +34,7 @@ export const ES_3D: Record<string, string> = {
   "Drawn by": "Dibuja", "No graphics card is drawing: turn on hardware acceleration in the settings of the browser for smooth 3D.": "No está dibujando ninguna tarjeta gráfica: activa la aceleración por hardware en la configuración del navegador para un 3D fluido.",
   "Top": "Superior", "Front": "Frontal", "Right": "Derecha", "Main view": "Vista principal", "Main view: the page shows it": "Vista principal: es la que muestra la página", "Make it the main view, shown on the page": "Hacerla la vista principal, la que muestra la página", "Divide the screen": "Dividir la pantalla", "One view": "Una vista", "Two views side by side": "Dos vistas en columnas", "Two views, one above the other": "Dos vistas en filas", "Four views": "Cuatro vistas", "The page shows": "La página muestra",
   "3D view": "Vista",
+  "Ico sphere": "Icoesfera", "Subdivisions": "Subdivisiones", "UV sphere (quadrilaterals and poles)": "Esfera UV (cuadriláteros y polos)", "Ico sphere (equal triangles)": "Icoesfera (triángulos iguales)", "Quad sphere (quadrilaterals, no poles)": "Esfera de cuadros (cuadriláteros, sin polos)",
+  "Hide the diagonals of four-sided faces": "Ocultar las diagonales de las caras de cuatro lados",
   "Turn the point of view": "Girar el punto de vista", "Drag, click an axis or use the arrow keys": "Arrastra, haz clic en un eje o usa las flechas", "Look along": "Mirar a lo largo de",
 };

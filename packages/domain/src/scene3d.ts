@@ -18,7 +18,10 @@ export interface Outline3D { points: number[]; holes: number[][] }
 export type Shape3D =
   | { type: "box"; size: Vec3; segments: Vec3 }
   | { type: "sphere"; radius: number; segments: number; rings: number }
+  /** A cube blown up into a ball: quadrilaterals everywhere and no poles. */
   | { type: "quadSphere"; radius: number; segments: number }
+  /** Equal triangles from an icosahedron, split detail times. */
+  | { type: "icoSphere"; radius: number; detail: number }
   | { type: "cylinder"; top: number; bottom: number; height: number; segments: number; open: boolean }
   | { type: "torus"; radius: number; tube: number; segments: number; sides: number }
   | { type: "capsule"; radius: number; length: number; segments: number }
@@ -166,11 +169,19 @@ export const PRIMITIVES: Readonly<Record<PrimitiveType, Shape3D>> = {
   box: { type: "box", size: [1, 1, 1], segments: [1, 1, 1] },
   sphere: { type: "sphere", radius: 0.5, segments: 48, rings: 24 },
   quadSphere: { type: "quadSphere", radius: 0.5, segments: 16 },
+  icoSphere: { type: "icoSphere", radius: 0.5, detail: 3 },
   cylinder: { type: "cylinder", top: 0.5, bottom: 0.5, height: 1, segments: 48, open: false },
   torus: { type: "torus", radius: 0.4, tube: 0.15, segments: 64, sides: 24 },
   capsule: { type: "capsule", radius: 0.3, length: 0.6, segments: 32 },
   plane: { type: "plane", width: 1, height: 1, segments: 1 },
 };
+/** The kinds of ball, which a sphere can become while it keeps its radius. */
+export const SPHERE_KINDS = ["sphere", "icoSphere", "quadSphere"] as const;
+export type SphereKind = (typeof SPHERE_KINDS)[number];
+export function asSphere(shape: Shape3D, kind: SphereKind): Shape3D {
+  const radius = "radius" in shape && (SPHERE_KINDS as readonly string[]).includes(shape.type) ? shape.radius : 0.5;
+  return { ...(structuredClone(PRIMITIVES[kind]) as Extract<Shape3D, { radius: number }>), radius } as Shape3D;
+}
 export function emptyScene(): Scene3D {
   return {
     version: 1, nodes: [], materials: [], textures: [], meshes: [],
@@ -285,6 +296,7 @@ const SHAPES: Record<ShapeType, Field> = {
   box: record({ type: oneOf("box"), size: tuple(size, 3), segments: tuple(whole(1, 200), 3) }),
   sphere: record({ type: oneOf("sphere"), radius: size, segments: whole(3, 512), rings: whole(2, 256) }),
   quadSphere: record({ type: oneOf("quadSphere"), radius: size, segments: whole(1, 200) }),
+  icoSphere: record({ type: oneOf("icoSphere"), radius: size, detail: whole(0, 6) }),
   cylinder: record({ type: oneOf("cylinder"), top: number(0, 1e6), bottom: number(0, 1e6), height: size, segments: whole(3, 512), open: flag }),
   torus: record({ type: oneOf("torus"), radius: size, tube: size, segments: whole(3, 512), sides: whole(3, 256) }),
   capsule: record({ type: oneOf("capsule"), radius: size, length: number(0, 1e6), segments: whole(3, 256) }),

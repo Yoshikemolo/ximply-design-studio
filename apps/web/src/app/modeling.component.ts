@@ -1,6 +1,6 @@
 import { NgTemplateOutlet } from "@angular/common";
 import { AfterViewInit, Component, ElementRef, OnDestroy, QueryList, ViewChild, ViewChildren, computed, effect, input, signal, untracked } from "@angular/core";
-import { ENVIRONMENTS, MAP_SLOTS, View3D, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Vec3, nodeOf, withDescendants } from "../../../../packages/domain/src/scene3d";
+import { ENVIRONMENTS, MAP_SLOTS, SPHERE_KINDS, SphereKind, asSphere, View3D, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Vec3, nodeOf, withDescendants } from "../../../../packages/domain/src/scene3d";
 import { degreesFromQuat, quatFromDegrees } from "../../../../packages/domain/src/space3d";
 import type { TurnAxis } from "../../../../packages/domain/src/drawing3d";
 import { EXPORTS, ExportFormat, IMPORTS } from "../../../../packages/renderer-3d/src/exchange";
@@ -21,6 +21,7 @@ const SHAPE_FIELDS: Record<string, ShapeField[]> = {
   box: [size("size", "Width", 0), size("size", "Height", 1), size("size", "Depth", 2), parts("segments", "Parts X", 1, 200, 0), parts("segments", "Parts Y", 1, 200, 1), parts("segments", "Parts Z", 1, 200, 2)],
   sphere: [size("radius", "Radius"), parts("segments", "Segments", 3, 512), parts("rings", "Rings", 2, 256)],
   quadSphere: [size("radius", "Radius"), parts("segments", "Segments", 1, 200)],
+  icoSphere: [size("radius", "Radius"), parts("detail", "Subdivisions", 0, 6)],
   cylinder: [{ ...size("top", "Top radius"), min: 0 }, { ...size("bottom", "Bottom radius"), min: 0 }, size("height", "Height"), parts("segments", "Segments", 3, 512)],
   torus: [size("radius", "Radius"), size("tube", "Thickness"), parts("segments", "Segments", 3, 512), parts("sides", "Sides", 3, 256)],
   capsule: [size("radius", "Radius"), { ...size("length", "Length"), min: 0 }, parts("segments", "Segments", 3, 256)],
@@ -66,7 +67,10 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   readonly panelsOpen = signal(false);
   private readonly closed = signal<ReadonlySet<string>>(new Set());
   private slot: MapSlot = "color";
-  readonly primitives = Object.keys(PRIMITIVES) as PrimitiveType[];
+  /** One sphere in the menu: its kind is chosen in its properties. */
+  readonly primitives = (Object.keys(PRIMITIVES) as PrimitiveType[]).filter((type) => type !== "icoSphere" && type !== "quadSphere");
+  readonly sphereKinds: readonly { id: SphereKind; label: string }[] = [{ id: "sphere", label: "UV sphere (quadrilaterals and poles)" }, { id: "icoSphere", label: "Ico sphere (equal triangles)" }, { id: "quadSphere", label: "Quad sphere (quadrilaterals, no poles)" }];
+  isSphere(type: string) { return (SPHERE_KINDS as readonly string[]).includes(type); }
   readonly primitiveNames = PRIMITIVE_NAMES;
   readonly lights = Object.keys(LIGHT_NAMES) as Light3D["type"][];
   readonly lightNames = LIGHT_NAMES;
@@ -106,7 +110,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
       if (!alive) return;
       untracked(() => {
         const options = {
-          shading: settings.shading, gizmo, local, grid: settings.grid, helpers: settings.helpers, accent: dark ? "#5b92ff" : "#0d59f2", background: dark ? "#1b1f28" : "#dfe4ec", gridColor: dark ? "#8fa3c4" : "#4b5a73",
+          shading: settings.shading, gizmo, local, grid: settings.grid, helpers: settings.helpers, plainWires: settings.plainWires, accent: dark ? "#5b92ff" : "#0d59f2", background: dark ? "#1b1f28" : "#dfe4ec", gridColor: dark ? "#8fa3c4" : "#4b5a73",
           snap: settings.snap ? { move: settings.snapMove, turn: settings.snapTurn, size: settings.snapSize } : { move: 0, turn: 0, size: 0 },
         };
         // The main view shows what the page shows, a camera of the scene included.

@@ -31,6 +31,7 @@ None.
 - On the page, a chosen 3D object has a navigation gizmo beside its top right corner: drag it to turn the point of view, click an axis to look along it, or use the arrow keys. The object is painted live while it turns, and the turn is one step of History.
 - Lights show in the 3D view as round badges that face the eye and keep their size on the screen; the direction of a sun, the cone of a spotlight and the frame of an area light stay as 3D outlines. Framing takes in lights and cameras too. The badges keep the same size in pixels in every view, divided or not, with or without perspective.
 - The 3D workspace divides the screen into one, two or four views (top, front, right and perspective, as in Blender). A star and a thick blue frame mark the main view, which the page shows; in Drawing, the properties of a 3D object choose which view or camera of the scene the page shows.
+- A sphere has a Type in its properties: UV sphere (quadrilaterals and poles), ico sphere (equal triangles) or quad sphere (quadrilaterals without poles), keeping its radius. Wireframe hides the diagonal of each flat four-sided face, an option in Edit > Settings > 3D and in the Views menu.
 - Each view of a divided screen has its own shading buttons (wireframe, solid, material preview, rendered as on the page), kept with the object; the buttons of the bar act on the view in use.
 - The list of pieces hangs from the scene: choosing the scene shows its light and background, and choosing pieces shows their properties with their material below.
 - In a divided screen every view turns as much for the same move of the mouse, and the wheel keeps bringing views without perspective closer instead of jumping back.
@@ -39,6 +40,7 @@ None.
 - Edit > Settings > 3D sets the unit of length, the detail of the picture on the page, the floor grid, steps when moving, and shows which graphics card draws.
 - Engineering groundwork for modelling parts: a solid kernel, OpenCascade through replicad, builds the features of a part in a worker (extrude and revolve to add, cut or intersect, with draft, back and symmetric depth; rounds and chamfers on all edges, the edges a feature made or picked ones; shells; bodies placed by a matrix, closed meshes as solids; mirror; linear and circular patterns) and writes STEP in millimetres. A failing feature is reported and left out while the rest go on. The workspace does not offer these tools yet. OpenCascade (LGPL-2.1) is a separate module under /assets/cad-kernel, downloaded only when a part is built, with its licence and how to replace it (ADR-0044, proposed). Its loader needs `'wasm-unsafe-eval'` and `'unsafe-eval'` in the policy of the worker; the host configuration is not changed yet, so on hosts whose policy reaches the worker, building a part fails until it is.
 - The API checks parametric parts, the edge lines of meshes, the divided layout of the 3D workspace with the shading of each view, and ico spheres as strictly as the editor.
+- Generate 3D object from selection: the selected illustration goes, as one picture, to the provider connected in AI Tools, together with instructions on how to build a 3D object, and what the model answers becomes a new group of 3D pieces with their materials, links and insertion points, as one step of History. Textures are cut from the selected picture itself. The command is offered only while a provider token is saved (SC-0174). Its place in the 3D tools of the rail is added separately.
 
 ## Improvements
 
@@ -50,8 +52,8 @@ None.
 
 ## Security
 
-None.
+- The 3D object a model answers with is untrusted data: the API service and the editor both check it against a closed format with bounded numbers, totals and links; nothing in it is run or fetched, its names are plain text, and only one picture of the selection and the user's words are sent, on the user's action (SEC-0012, SC-0174).
 
 ## Engineering
 
-None.
+- New route `POST /api/ai/generate-3d` with the same session, licence, token, provider and rate checks as `/api/ai/generate`, and a versioned skill file, `services/api/src/skills/scene3d-from-drawing.v1.md`, that the model receives. The streamed answer of both routes now shares one implementation, in the API and in the session service of the editor.
