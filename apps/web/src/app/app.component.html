@@ -9,19 +9,7 @@
     <details #licenceMenu class="account-menu licence-menu" (toggle)="licenceMenuToggled(licenceMenu.open, licencePopover)">
       <summary class="preview-badge" [class.licensed]="session.licensed()" [attr.data-tone]="modeTone()" aria-haspopup="dialog" [attr.aria-expanded]="licenceMenuOpen()" [title]="t('See what it includes')" [attr.aria-label]="modeBadge() + ': ' + t('See what it includes')">{{ modeBadge() }}</summary>
       <div #licencePopover class="menu-popover account-popover" role="dialog" aria-labelledby="licence-type" tabindex="-1">
-        @let badgeLicence = licenceView();
-        <strong id="licence-type">{{ badgeLicence.type }}</strong>
-        <span class="account-licence" [class.valid]="session.licensed()">{{ badgeLicence.state }}</span>
-        @for (group of badgeLicence.groups; track group.title) {
-          <span class="menu-section-label" [id]="'licence-' + $index">{{ group.title }}</span>
-          <ul class="licence-features" [attr.aria-labelledby]="'licence-' + $index">
-            @for (feature of group.features; track feature.label) {
-              <li><span class="licence-icon" [class.included]="feature.included" aria-hidden="true"></span><span>{{ feature.label }}</span><span class="licence-mark">{{ feature.mark }}</span></li>
-            }
-          </ul>
-        }
-        @if (badgeLicence.note) {<p class="account-detail">{{ badgeLicence.note }}</p>}
-        <button class="licence-types" (click)="openReading('plans')">{{ t("See other licences") }}</button>
+        <ng-container *ngTemplateOutlet="licenceContent; context: { prefix: 'licence' }" />
       </div>
     </details>
     @if (mobile()) {
@@ -195,6 +183,10 @@
       @if (mobile()) {
         <!-- On a phone the header keeps only what is used all the time; the rest is chosen here. -->
         <section class="menu-preferences" [attr.aria-label]="t('Preferences')">
+          <details class="menu-licence">
+            <summary><span class="menu-preference-label">{{ t("Licence") }}</span><span class="preview-badge" [class.licensed]="session.licensed()" [attr.data-tone]="modeTone()">{{ modeBadge() }}</span><span class="menu-licence-more">{{ t("See what it includes") }}</span></summary>
+            <div class="menu-licence-body"><ng-container *ngTemplateOutlet="licenceContent; context: { prefix: 'menu-licence' }" /></div>
+          </details>
           @if (preferences.layoutBlocks().workspace) {
             <span class="menu-preference-label">{{ t("Workspace") }}</span>
             <div class="segmented" role="radiogroup" [attr.aria-label]="t('Workspace')">
@@ -242,7 +234,7 @@
     @switch (session.state()) {
       @case ("signed-in") {
         <details class="account-menu">
-          <summary [title]="session.session()?.email || session.session()?.username || ''"><img src="/assets/icons/user.svg" alt="" /><span>{{ session.session()?.name }}</span></summary>
+          <summary [title]="session.session()?.email || session.session()?.username || ''" [attr.aria-label]="t('Account') + ': ' + (session.session()?.name ?? '')"><img src="/assets/icons/user.svg" alt="" /><span class="account-name">{{ session.session()?.name }}</span><span class="avatar" aria-hidden="true">{{ initials(session.session()?.name || session.session()?.username || session.session()?.email || '') }}</span></summary>
           <div class="menu-popover account-popover">
             <strong>{{ session.session()?.name }}</strong>
             <span class="account-detail">{{ session.session()?.email }}</span>
@@ -2930,4 +2922,19 @@
     </form>
   }
   @if (ai.message(); as message) {<p class="token-result" [class.ok]="message.outcome === 'ok'" [class.error]="message.outcome === 'error'" [class.pending]="message.outcome === 'pending'" role="status" aria-live="polite">{{ providerText(message.text, message.provider) }}</p>}
+</ng-template>
+<ng-template #licenceContent let-prefix="prefix">
+        @let badgeLicence = licenceView();
+        <strong [id]="prefix + '-type'">{{ badgeLicence.type }}</strong>
+        <span class="account-licence" [class.valid]="session.licensed()">{{ badgeLicence.state }}</span>
+        @for (group of badgeLicence.groups; track group.title) {
+          <span class="menu-section-label" [id]="prefix + '-' + $index">{{ group.title }}</span>
+          <ul class="licence-features" [attr.aria-labelledby]="prefix + '-' + $index">
+            @for (feature of group.features; track feature.label) {
+              <li><span class="licence-icon" [class.included]="feature.included" aria-hidden="true"></span><span>{{ feature.label }}</span><span class="licence-mark">{{ feature.mark }}</span></li>
+            }
+          </ul>
+        }
+        @if (badgeLicence.note) {<p class="account-detail">{{ badgeLicence.note }}</p>}
+        <button class="licence-types" (click)="openReading('plans')">{{ t("See other licences") }}</button>
 </ng-template>

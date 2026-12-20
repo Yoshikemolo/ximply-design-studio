@@ -488,6 +488,12 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     const at = value.indexOf(":"), kind = value.slice(0, at), rest = value.slice(at + 1);
     this.modeling.showOnPage(layer.id, kind === "pane" ? { pane: Number(rest) } : { camera: rest });
   }
+  /** The two initials of a person for a round avatar: of the first two words of the name, or the first two letters. */
+  initials(name: string): string {
+    const words = name.replace(/@.*$/, "").split(/[\s._-]+/).filter(Boolean);
+    const letters = words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? "").slice(0, 2);
+    return letters.toLocaleUpperCase();
+  }
   readonly lengthUnits: readonly { id: Settings3D["unit"]; label: string }[] = [{ id: "m", label: "Metres" }, { id: "cm", label: "Centimetres" }, { id: "mm", label: "Millimetres" }];
   readonly about = signal(false);
   readonly spatial = signal(false);

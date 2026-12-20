@@ -28,7 +28,7 @@ None.
 
 ## Improvements
 
-- On a phone the header keeps the menu, the brand, the document, sign in as an icon, full screen and the agent; the workspace, the language, the theme and a new account are chosen in a Preferences part of the menu.
+- On a phone the header keeps the menu, the brand, the document, the account, full screen and the agent. The licence, with what it includes, the workspace, the language, the theme and a new account are in a Preferences part of the menu, and a signed-in account shows as a round avatar with two initials.
 
 ## Fixes
 

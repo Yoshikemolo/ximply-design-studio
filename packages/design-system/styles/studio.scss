@@ -4605,6 +4605,21 @@ option.destructive-option {
   .menubar > .language, .menubar > .theme-switch, .menubar .sign-in.register, .menubar > .header-workspace { display: none !important; }
   .menubar .sign-in { padding: 0; width: 36px; height: 36px; justify-content: center; border-radius: 8px; }
   .menubar .sign-in .sign-in-text { display: none; }
+  /* The licence goes into the menu; the brand stands alone, centred. */
+  .menubar > .licence-menu { display: none !important; }
+  .menubar > .brand { align-self: center; margin-top: 0; }
+  /* The account is a round avatar with two initials. */
+  .menubar .account-menu > summary > img, .menubar .account-menu > summary > .account-name { display: none; }
+  .menubar .account-menu > summary > .avatar { display: grid; }
+  .menu-licence {
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 10px;
+    summary { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 !important; list-style: none; cursor: pointer; }
+    summary::-webkit-details-marker { display: none; }
+    .menu-preference-label { margin: 0; }
+    .menu-licence-more { margin-left: auto; color: var(--accent); font-size: 12px; }
+    .menu-licence-body { display: grid; gap: 6px; padding-top: 8px; }
+  }
   .menu-preferences {
     display: grid;
     gap: 6px;
@@ -4644,3 +4659,5 @@ option.destructive-option {
 .tool-grid { display: grid; grid-template-columns: repeat(auto-fill, 38px); gap: 6px; margin: 6px 0 10px; }
 .tool-grid .family-primary { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 7px; border: 1px solid var(--border); background: var(--panel); }
 .tool-grid .family-primary.active { background: var(--selected); border-color: var(--accent); color: var(--accent); }
+/* A round avatar with the initials of the person signed in; shown where the header is narrow. */
+.avatar { display: none; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; letter-spacing: 0.3px; }
