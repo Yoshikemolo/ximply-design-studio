@@ -68,7 +68,7 @@ export class Viewport {
     this.orbit.zoomToCursor = true;
     this.orbit.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
     this.orbit.addEventListener('change', () => this.draw());
-    this.orbit.addEventListener('end', () => this.events.view({ position: this.camera.position.toArray(), target: this.orbit.target.toArray() }));
+    this.orbit.addEventListener('end', () => this.events.view(this.where()));
     this.handles = new TransformControls(this.camera, canvas);
     this.handles.addEventListener('change', () => this.draw());
     this.handles.addEventListener('mouseDown', () => { this.dragging = true; this.orbit.enabled = false; this.hold.updateMatrixWorld(); this.start.copy(this.hold.matrixWorld).invert(); });
@@ -80,6 +80,15 @@ export class Viewport {
     canvas.addEventListener('webglcontextrestored', () => this.draw());
     this.watch = new ResizeObserver(() => this.resize());
     this.watch.observe(host);
+  }
+  /**
+   * Where the view stands. A view without perspective comes closer by its zoom, which is kept as
+   * a shorter distance, so that it is not lost when the view is built again from what is stored.
+   */
+  where(): Pick<View3D, 'position' | 'target'> {
+    const camera = this.camera, target = this.orbit.target, position = camera.position.clone();
+    if (camera instanceof THREE.OrthographicCamera && camera.zoom !== 1) position.sub(target).divideScalar(camera.zoom).add(target);
+    return { position: position.toArray(), target: target.toArray() };
   }
   private moved(): Matrix4 {
     this.hold.updateMatrixWorld();
@@ -245,6 +254,10 @@ export class Viewport {
   private aspect(): number { return Math.max(0.1, this.host.clientWidth / Math.max(1, this.host.clientHeight)); }
   private resize(): void {
     this.renderer.setSize(this.host.clientWidth, this.host.clientHeight);
+    // The same move of the hand turns every view as much, however small the view: the controls
+    // measure it against their own height, and a quarter of the screen would turn twice as fast.
+    this.orbit.rotateSpeed = Math.min(1.5, Math.max(0.2, this.host.clientHeight / 720));
+    this.orbit.panSpeed = 1;
     shaped(this.camera, this.aspect());
     this.draw();
   }
