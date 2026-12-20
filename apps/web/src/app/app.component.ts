@@ -467,6 +467,18 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     if (this.modelingOpen()) this.modelingView?.openDialog("export");
     else { this.modeling.request.set("export"); this.openModeling(); }
   }
+  /** What a 3D object on the page can be seen from: each view of its workspace, and each of its cameras. */
+  pageViews(layer: Layer): { value: string; label: string; chosen: boolean }[] {
+    const scene = layer.scene3d!, layout = scene.layout ?? { panes: [{ name: "Perspective" }], main: 0 };
+    return [
+      ...layout.panes.map((pane, index) => ({ value: "pane:" + index, label: this.t("3D view") + ": " + this.t(pane.name), chosen: !scene.view.camera && index === layout.main })),
+      ...scene.nodes.filter((node) => node.camera).map((node) => ({ value: "camera:" + node.id, label: this.t("Camera") + ": " + node.name, chosen: scene.view.camera === node.id })),
+    ];
+  }
+  pageView(layer: Layer, value: string) {
+    const at = value.indexOf(":"), kind = value.slice(0, at), rest = value.slice(at + 1);
+    this.modeling.showOnPage(layer.id, kind === "pane" ? { pane: Number(rest) } : { camera: rest });
+  }
   readonly lengthUnits: readonly { id: Settings3D["unit"]; label: string }[] = [{ id: "m", label: "Metres" }, { id: "cm", label: "Centimetres" }, { id: "mm", label: "Millimetres" }];
   readonly about = signal(false);
   readonly spatial = signal(false);

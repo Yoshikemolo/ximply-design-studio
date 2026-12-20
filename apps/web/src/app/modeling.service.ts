@@ -2,7 +2,7 @@ import { Injectable, computed, signal } from "@angular/core";
 import type { Layer, StudioDocument } from "../../../../packages/domain/src/document";
 import { DrawingScale, TurnAxis, drawingOutlines, drawingPath, drawingProfile, drawingScale } from "../../../../packages/domain/src/drawing3d";
 import {
-  Camera3D, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Scene3D, Shape3D, Vec3, View3D, World3D, copyNodes, emptyScene, freeName, linkNodes, moveInsertion, newCamera, newLight,
+  Camera3D, Layout3D, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Scene3D, Shape3D, Vec3, View3D, World3D, copyNodes, emptyScene, freeName, linkNodes, moveInsertion, newCamera, newLight,
   newMaterial, newNode, nodeOf, patchNode, pruneScene, removeNodes, sortNodes, transformNodes, withDescendants,
 } from "../../../../packages/domain/src/scene3d";
 import { Matrix4, quatFromDegrees } from "../../../../packages/domain/src/space3d";
@@ -194,11 +194,57 @@ export class ModelingService {
     if (done) this.commit(next); else this.draft.set(next);
   }
   /** Where the view stands is kept with the object, but it is not a step to undo. */
-  view(view: Partial<View3D>): void {
+  view(view: Partial<View3D>): void { this.paneView(this.layout().main, view); }
+
+  // ---- Divided screen ---------------------------------------------------------------------------
+  /** The views of the workspace: one, unless the screen has been divided. The main one is the view of the scene. */
+  readonly layout = computed<Layout3D>(() => {
+    const scene = this.scene();
+    return scene.layout ?? { split: "single", panes: [{ name: "Perspective", view: scene.view }], main: 0 };
+  });
+  private keepLayout(layout: Layout3D): void {
     const layer = this.layer();
     if (!layer || this.draft()) return;
-    this.editor.refreshScene(layer.id, { ...layer.scene3d!, view: { ...layer.scene3d!.view, ...view } });
+    // A page that looks through a camera of the scene keeps it while the views move.
+    const { layout: _old, ...scene } = layer.scene3d!, view = scene.view.camera ? scene.view : layout.panes[layout.main].view;
+    this.editor.refreshScene(layer.id, { ...scene, view, ...(layout.split === "single" ? {} : { layout }) });
+    if (view !== scene.view) this.renderSoon();
+  }
+  /** Divides the screen as Blender does: four views are top, front, right and the one there was, which stays the main one. */
+  split(split: Layout3D["split"]): void {
+    const now = this.layout(), main = now.panes[now.main], flat = (name: string, position: Vec3): { name: string; view: View3D } => ({ name, view: { ...main.view, camera: null, orthographic: true, target: main.view.target, position: position.map((value, index) => main.view.target[index] + value * this.reach(main.view)) as Vec3 } });
+    const top = flat("Top", [0, 1, 0.0001]), front = flat("Front", [0, 0, 1]), right = flat("Right", [1, 0, 0]);
+    const panes = split === "single" ? [main] : split === "quad" ? [top, front, right, main] : split === "columns" ? [main, front] : [main, top];
+    this.keepLayout({ split, panes, main: split === "quad" ? 3 : 0 });
+  }
+  private reach(view: View3D): number { return Math.hypot(...view.position.map((value, index) => value - view.target[index])) || 4; }
+  paneView(index: number, patch: Partial<View3D>): void {
+    const now = this.layout(), pane = now.panes[index];
+    if (!pane) return;
+    this.keepLayout({ ...now, panes: now.panes.map((item, at) => (at === index ? { ...item, view: { ...item.view, ...patch } } : item)) });
+  }
+  /** Looks through a camera of the scene in the main view, which the page follows, or leaves it. */
+  lookThrough(camera: string | null): void {
+    const layer = this.layer();
+    if (!layer || this.draft()) return;
+    const scene = layer.scene3d!, view = { ...scene.view, camera }, layout = scene.layout;
+    this.editor.refreshScene(layer.id, { ...scene, view, ...(layout ? { layout: { ...layout, panes: layout.panes.map((pane, index) => (index === layout.main ? { ...pane, view: { ...pane.view, camera } } : pane)) } } : {}) });
     this.renderSoon();
+  }
+  setMain(index: number): void { const now = this.layout(); if (now.panes[index] && index !== now.main) this.keepLayout({ ...now, main: index }); }
+  /**
+   * What the page shows of a 3D object: one of its views, or one of its cameras. It changes the
+   * page, so it is one step of the history (SC-0173).
+   */
+  showOnPage(id: string, choice: { pane: number } | { camera: string }): void {
+    const layer = this.editor.document().layers.find((item) => item.id === id);
+    const scene = layer?.scene3d;
+    if (!layer || !scene || this.editor.isEffectivelyLocked(layer)) return;
+    const layout = scene.layout ?? { split: "single" as const, panes: [{ name: "Perspective", view: scene.view }], main: 0 };
+    const next = "pane" in choice
+      ? (layout.panes[choice.pane] ? { ...scene, view: { ...layout.panes[choice.pane].view, camera: null }, ...(scene.layout ? { layout: { ...layout, main: choice.pane } } : {}) } : null)
+      : scene.nodes.some((node) => node.id === choice.camera && node.camera) ? { ...scene, view: { ...scene.view, camera: choice.camera } } : null;
+    if (next && this.editor.changeScene(id, next)) void this.render(id);
   }
 
   /**
@@ -212,7 +258,9 @@ export class ModelingService {
     const layer = this.editor.document().layers.find((item) => item.id === id);
     if (!layer?.scene3d || this.editor.isEffectivelyLocked(layer)) return;
     if (this.turning?.id !== id) this.turning = { id, before: this.editor.document() };
-    const scene = { ...layer.scene3d, view };
+    // The main view of the workspace turns with the page, unless the page looks through a camera.
+    const layout = layer.scene3d.layout, main = layout && !view.camera ? { ...layout, panes: layout.panes.map((pane, index) => (index === layout.main ? { ...pane, view } : pane)) } : layout;
+    const scene = { ...layer.scene3d, view, ...(main ? { layout: main } : {}) };
     if (!done) {
       if (this.camera) {
         const scale = Math.min(1, 1600 / Math.max(layer.width, layer.height));

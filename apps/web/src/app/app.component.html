@@ -1384,7 +1384,10 @@
                   }}<span class="header-spacer"></span
                   ><small>{{ grouped ? t("Object group") : layer.collapsed ? t("Single object") : layer.scene3d ? t("3D object") : layer.kind }}</small>
                 </div>
-                @if (layer.scene3d) {<div class="panel-buttons one"><button type="button" class="primary" (click)="openModeling()">{{ t("Edit in 3D") }}</button></div>}
+                @if (layer.scene3d) {
+                  <div class="panel-buttons one"><button type="button" class="primary" (click)="openModeling()">{{ t("Edit in 3D") }}</button></div>
+                  <label class="wide-label">{{ t("The page shows") }}<select [disabled]="editor.isEffectivelyLocked(layer)" (change)="pageView(layer, text($event))">@for (item of pageViews(layer); track item.value) {<option [value]="item.value" [selected]="item.chosen">{{ item.label }}</option>}</select></label>
+                }
                 <fieldset [disabled]="editor.isEffectivelyLocked(layer)">
                   <div class="section-label">{{ t("Transform") }} · {{ preferences.distanceUnit() }}</div>
                   <div class="property-grid">

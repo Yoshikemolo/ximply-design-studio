@@ -32,5 +32,7 @@ export const ES_3D: Record<string, string> = {
   "Steps when moving": "Pasos al mover", "Steps when rotating": "Pasos al girar", "Steps when scaling": "Pasos al escalar", "Detail of the picture on the page": "Detalle de la imagen en la página", "Light": "Ligera", "Fine": "Fina", "Normal": "Normal",
   "Files for other programs always use metres, and STL uses millimetres.": "Los archivos para otros programas usan siempre metros, y STL usa milímetros.", "Choose a 3D object or a drawing first.": "Elige antes un objeto 3D o un dibujo.",
   "Drawn by": "Dibuja", "No graphics card is drawing: turn on hardware acceleration in the settings of the browser for smooth 3D.": "No está dibujando ninguna tarjeta gráfica: activa la aceleración por hardware en la configuración del navegador para un 3D fluido.",
+  "Top": "Superior", "Front": "Frontal", "Right": "Derecha", "Main view": "Vista principal", "Main view: the page shows it": "Vista principal: es la que muestra la página", "Make it the main view, shown on the page": "Hacerla la vista principal, la que muestra la página", "Divide the screen": "Dividir la pantalla", "One view": "Una vista", "Two views side by side": "Dos vistas en columnas", "Two views, one above the other": "Dos vistas en filas", "Four views": "Cuatro vistas", "The page shows": "La página muestra",
+  "3D view": "Vista",
   "Turn the point of view": "Girar el punto de vista", "Drag, click an axis or use the arrow keys": "Arrastra, haz clic en un eje o usa las flechas", "Look along": "Mirar a lo largo de",
 };

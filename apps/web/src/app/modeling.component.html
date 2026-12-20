@@ -41,6 +41,11 @@
     <button type="button" class="bar-toggle" [class.active]="modeling.settings().snap" [attr.aria-pressed]="modeling.settings().snap" [title]="t('Move in steps')" [attr.aria-label]="t('Move in steps')" (click)="modeling.set({ snap: !modeling.settings().snap })"><span class="tool-mask" style="--icon-file: url(/assets/icons/magnet.svg)"></span></button>
     <button type="button" class="bar-toggle" [class.active]="modeling.settings().grid" [attr.aria-pressed]="modeling.settings().grid" [title]="t('Floor grid')" [attr.aria-label]="t('Floor grid')" (click)="modeling.set({ grid: !modeling.settings().grid })"><span class="tool-mask" style="--icon-file: url(/assets/icons/grid.svg)"></span></button>
     <span class="header-spacer"></span>
+    <div class="aid-pair" role="group" [attr.aria-label]="t('Divide the screen')">
+      @for (item of splits; track item.id) {
+        <button type="button" [class.active]="modeling.layout().split === item.id" [attr.aria-pressed]="modeling.layout().split === item.id" [disabled]="!modeling.layer()" [title]="t(item.label)" [attr.aria-label]="t(item.label)" (click)="modeling.split(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>
+      }
+    </div>
     <button type="button" class="bar-toggle" [title]="t('Views')" [attr.aria-label]="t('Views')" aria-haspopup="menu" [attr.aria-expanded]="menu() === 'views'" (click)="openMenu('views', $event)"><span class="tool-mask" style="--icon-file: url(/assets/icons/cube.svg)"></span></button>
     <button type="button" class="bar-toggle" [title]="t('Frame what is chosen') + ' (F)'" [attr.aria-label]="t('Frame what is chosen')" (click)="frame()"><span class="tool-mask" style="--icon-file: url(/assets/icons/fit-view.svg)"></span></button>
     <div class="aid-pair" role="group" [attr.aria-label]="t('Shading')">
@@ -49,8 +54,21 @@
       }
     </div>
   </div>
-  <div class="viewport-3d" #viewport>
-    @if (frameBox(); as box) {<div class="page-frame-3d" [style.width.px]="box.width" aria-hidden="true"><span>{{ t("On the page") }}</span></div>}
+  @let layout = modeling.layout();
+  <div class="viewport-grid" [attr.data-split]="layout.split">
+    @for (pane of layout.panes; track $index; let index = $index) {
+      <div class="viewport-pane" [class.main]="index === layout.main" [class.active]="index === activePane() && layout.panes.length > 1" (pointerdown)="activePane.set(index)">
+        <div class="viewport-3d" #pane>
+          @if (index === layout.main && frameBox(); as box) {<div class="page-frame-3d" [style.width.px]="box.width" aria-hidden="true"><span>{{ t("On the page") }}</span></div>}
+        </div>
+        @if (layout.panes.length > 1) {
+          <div class="pane-label">
+            <span>{{ paneName(index) }}</span>
+            <button type="button" class="pane-main" [class.active]="index === layout.main" [attr.aria-pressed]="index === layout.main" [title]="t(index === layout.main ? 'Main view: the page shows it' : 'Make it the main view, shown on the page')" [attr.aria-label]="t('Main view') + ': ' + paneName(index)" (click)="modeling.setMain(index)"><span class="tool-mask small" style="--icon-file: url(/assets/icons/star.svg)"></span></button>
+          </div>
+        }
+      </div>
+    }
     @if (!counts().pieces) {
       <div class="modeling-welcome">
         <h2>{{ t("Start a 3D object") }}</h2>
@@ -72,31 +90,46 @@
   <details class="panel" open>
     <summary><span>{{ t("Pieces") }}</span></summary>
     <div class="piece-list" role="tree" [attr.aria-label]="t('Pieces')" (dragover)="$event.preventDefault()" (drop)="dropRow($event, null)">
+      <div class="piece-row scene-row" role="treeitem" aria-level="1" [attr.aria-selected]="sceneChosen()" aria-expanded="true" [class.selected]="sceneChosen()" (dragover)="$event.preventDefault()" (drop)="dropRow($event, null)">
+        <span class="group-toggle-space"></span>
+        <span class="tool-mask small" style="--icon-file: url(/assets/icons/scene-3d.svg)"></span>
+        <button type="button" class="piece-name" [attr.aria-pressed]="sceneChosen()" (click)="chooseScene()">{{ t("Scene") }}</button>
+      </div>
       @for (row of rows(); track row.node.id) {
         @let chosen = modeling.selection().includes(row.node.id);
-        <div class="piece-row" role="treeitem" [attr.aria-level]="row.depth + 1" [attr.aria-selected]="chosen" [attr.aria-expanded]="row.children ? row.open : null" [class.selected]="chosen" [class.off]="!row.node.visible" [style.--depth]="row.depth" [draggable]="renaming() !== row.node.id"
+        <div class="piece-row" role="treeitem" [attr.aria-level]="row.depth + 1" [attr.aria-selected]="chosen" [attr.aria-expanded]="row.children ? row.open : null" [class.selected]="chosen" [class.off]="!row.node.visible" [style.--depth]="row.depth + 1" [draggable]="renaming() !== row.node.id"
           (dragstart)="dragRow($event, row.node)" (dragover)="$event.preventDefault()" (drop)="dropRow($event, row.node.id)">
           @if (row.children) {<button type="button" class="group-toggle" [attr.aria-expanded]="row.open" [attr.aria-label]="t('Contents') + ': ' + row.node.name" (click)="fold(row.node.id)"></button>} @else {<span class="group-toggle-space"></span>}
           <span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + icon(row.node) + '.svg)'"></span>
           @if (renaming() === row.node.id) {
             <input class="layer-name-input" maxlength="150" autofocus [value]="row.node.name" [attr.aria-label]="t('Rename')" (change)="rename(row.node, $event)" (blur)="renaming.set(null)" (keydown.escape)="renaming.set(null)" />
           } @else {
-            <button type="button" class="piece-name" [attr.aria-pressed]="chosen" (click)="modeling.pick(row.node.id, $event.shiftKey || $event.ctrlKey)" (dblclick)="renaming.set(row.node.id)">{{ row.node.name }}</button>
+            <button type="button" class="piece-name" [attr.aria-pressed]="chosen" (click)="sceneChosen.set(false); modeling.pick(row.node.id, $event.shiftKey || $event.ctrlKey)" (dblclick)="renaming.set(row.node.id)">{{ row.node.name }}</button>
           }
           <button type="button" class="visibility" [class.muted]="!row.node.visible" [title]="t(row.node.visible ? 'Hide' : 'Show')" [attr.aria-label]="t(row.node.visible ? 'Hide' : 'Show') + ': ' + row.node.name" (click)="modeling.patch(row.node.id, { visible: !row.node.visible })"><span class="row-icon eye" aria-hidden="true"></span></button>
           <button type="button" class="lock" [class.muted]="!row.node.locked" [title]="t(row.node.locked ? 'Unlock' : 'Lock')" [attr.aria-label]="t(row.node.locked ? 'Unlock' : 'Lock') + ': ' + row.node.name" (click)="modeling.patch(row.node.id, { locked: !row.node.locked })"><span class="row-icon" [class.closed]="row.node.locked" [class.open]="!row.node.locked" aria-hidden="true"></span></button>
         </div>
-      } @empty {<p class="hint">{{ t("Nothing in the scene yet.") }}</p>}
+      }
     </div>
   </details>
-  <div class="inspector-tabs" role="tablist" [attr.aria-label]="t('Properties')">
-    @for (item of [['object', 'Object'], ['material', 'Material'], ['world', 'Scene']]; track item[0]) {
-      <button type="button" role="tab" [attr.aria-selected]="tab() === item[0]" [class.active]="tab() === item[0]" (click)="tab.set($any(item[0]))">{{ t(item[1]) }}</button>
-    }
-  </div>
-  <div class="modeling-properties" role="tabpanel">
-    @switch (tab()) {
-      @case ("object") {
+  <div class="modeling-properties">
+    @if (sceneChosen() || !modeling.active()) {
+      <div class="selected-kind"><span class="tool-mask small" style="--icon-file: url(/assets/icons/scene-3d.svg)"></span>{{ t("Scene") }}</div>
+        @let world = modeling.scene().world;
+        <fieldset [disabled]="!modeling.layer()">
+          <label class="wide-label">{{ t("Light from around") }}<select (change)="modeling.patchWorld({ environment: $any(text($event)) })">@for (item of environments; track item.id) {<option [value]="item.id" [selected]="item.id === world.environment">{{ t(item.label) }}</option>}</select></label>
+          <label class="slider-row">{{ t("Its strength") }}<input type="range" min="0" max="3" step="0.05" [value]="world.intensity" (change)="setWorld('intensity', $event, 0, 20)" /><small>{{ world.intensity }}</small></label>
+          <label class="slider-row">{{ t("Exposure") }}<input type="range" min="0.1" max="3" step="0.05" [value]="world.exposure" (change)="setWorld('exposure', $event, 0.01, 20)" /><small>{{ world.exposure }}</small></label>
+          <label class="wide-label toggle-row">{{ t("See-through background") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="!world.background" (change)="modeling.patchWorld({ background: checked($event) ? null : '#e8ecf2' })" /></label>
+          @if (world.background) {<div class="property-grid"><label>{{ t("Background") }}<input type="color" [value]="world.background" (change)="modeling.patchWorld({ background: text($event) })" /></label></div>}
+          @if (modeling.settings().shading !== "rendered") {<p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Choose Rendered above to see it as on the page.") }}</span></p>}
+        </fieldset>
+      @if (modeling.layer(); as layer) {
+        <div class="section-label">{{ t("On the page") }}</div>
+        <ng-container *ngTemplateOutlet="pageView; context: { layer: layer }" />
+      }
+      @if (!counts().pieces) {<p class="hint">{{ t("Nothing in the scene yet.") }}</p>} @else if (!sceneChosen()) {<p class="hint">{{ t("Choose a piece to see its properties.") }}</p>}
+    } @else {
         @if (modeling.active(); as node) {
           <fieldset [disabled]="node.locked">
             <div class="selected-kind"><span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + icon(node) + '.svg)'"></span>{{ node.name }}</div>
@@ -142,9 +175,9 @@
               <div class="panel-buttons one"><button type="button" [class.active]="modeling.scene().view.camera === node.id" (click)="through(modeling.scene().view.camera === node.id ? null : node.id)">{{ t(modeling.scene().view.camera === node.id ? "Leave this camera" : "Look through it") }}</button></div>
             }
           </fieldset>
-        } @else {<p class="hint">{{ t("Choose a piece to see its properties.") }}</p>}
-      }
-      @case ("material") {
+        }
+      @if (modeling.active()?.shape) {
+        <div class="section-label section-break">{{ t("Material") }}</div>
         <div class="swatch-row" role="group" [attr.aria-label]="t('Materials of the object')">
           @for (item of modeling.scene().materials; track item.id) {<button type="button" class="material-swatch" [class.active]="item.id === modeling.material()?.id" [style.--swatch]="item.color" [class.metal]="item.metalness > 0.5" [title]="item.name" [attr.aria-label]="item.name" (click)="modeling.useMaterial(item.id)"></button>}
         </div>
@@ -181,23 +214,18 @@
             @if (material.maps.displacement) {<label>{{ t("Displacement") }}<input type="number" step="0.01" [value]="material.displacementScale" (change)="setMaterial('displacementScale', $event, -1000, 1000)" /></label>}
           </div>
           <div class="panel-buttons one"><button type="button" class="destructive" (click)="modeling.removeMaterial(material.id)"><span class="destructive-icon" aria-hidden="true"></span>{{ t("Delete the material") }}</button></div>
-        } @else {<p class="hint">{{ t("Choose a piece to change its material.") }}</p>}
-      }
-      @case ("world") {
-        @let world = modeling.scene().world;
-        <fieldset [disabled]="!modeling.layer()">
-          <label class="wide-label">{{ t("Light from around") }}<select (change)="modeling.patchWorld({ environment: $any(text($event)) })">@for (item of environments; track item.id) {<option [value]="item.id" [selected]="item.id === world.environment">{{ t(item.label) }}</option>}</select></label>
-          <label class="slider-row">{{ t("Its strength") }}<input type="range" min="0" max="3" step="0.05" [value]="world.intensity" (change)="setWorld('intensity', $event, 0, 20)" /><small>{{ world.intensity }}</small></label>
-          <label class="slider-row">{{ t("Exposure") }}<input type="range" min="0.1" max="3" step="0.05" [value]="world.exposure" (change)="setWorld('exposure', $event, 0.01, 20)" /><small>{{ world.exposure }}</small></label>
-          <label class="wide-label toggle-row">{{ t("See-through background") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="!world.background" (change)="modeling.patchWorld({ background: checked($event) ? null : '#e8ecf2' })" /></label>
-          @if (world.background) {<div class="property-grid"><label>{{ t("Background") }}<input type="color" [value]="world.background" (change)="modeling.patchWorld({ background: text($event) })" /></label></div>}
-          @if (modeling.settings().shading !== "rendered") {<p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Choose Rendered above to see it as on the page.") }}</span></p>}
-        </fieldset>
+        }
       }
     }
   </div>
 </aside>
 
+<ng-template #pageView let-layer="layer">
+  <label class="wide-label">{{ t("The page shows") }}<select [attr.aria-label]="t('The page shows')" (change)="pageChoice(layer.id, text($event))">
+    @for (pane of modeling.layout().panes; track $index; let index = $index) {<option [value]="'pane:' + index" [selected]="!layer.scene3d.view.camera && index === modeling.layout().main">{{ t("3D view") }}: {{ paneName(index) }}</option>}
+    @for (camera of cameras(); track camera.id) {<option [value]="'camera:' + camera.id" [selected]="layer.scene3d.view.camera === camera.id">{{ t("Camera") }}: {{ camera.name }}</option>}
+  </select></label>
+</ng-template>
 <ng-template #tool let-icon="icon" let-label="label" let-menuId="menu" let-needs="needs">
   <button class="family-primary has-menu" [disabled]="needs && !counts().chosen" [title]="t(label)" [attr.aria-label]="t(label)" aria-haspopup="menu" [attr.aria-expanded]="menu() === menuId" (click)="openMenu(menuId, $event)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + icon + '.svg)'"></span></button>
 </ng-template>

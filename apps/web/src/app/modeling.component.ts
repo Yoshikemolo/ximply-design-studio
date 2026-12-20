@@ -1,5 +1,5 @@
 import { NgTemplateOutlet } from "@angular/common";
-import { AfterViewInit, Component, ElementRef, OnDestroy, ViewChild, computed, effect, input, signal, untracked } from "@angular/core";
+import { AfterViewInit, Component, ElementRef, OnDestroy, QueryList, ViewChild, ViewChildren, computed, effect, input, signal, untracked } from "@angular/core";
 import { ENVIRONMENTS, MAP_SLOTS, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Vec3, nodeOf, withDescendants } from "../../../../packages/domain/src/scene3d";
 import { degreesFromQuat, quatFromDegrees } from "../../../../packages/domain/src/space3d";
 import type { TurnAxis } from "../../../../packages/domain/src/drawing3d";
@@ -38,12 +38,20 @@ const SIDES: Readonly<Record<string, { label: string; from: Vec3 }>> = {
 export class ModelingComponent implements AfterViewInit, OnDestroy {
   readonly locale = input("en");
   readonly theme = input("dark");
-  @ViewChild("viewport") private viewportHost?: ElementRef<HTMLElement>;
+  @ViewChildren("pane") private paneHosts?: QueryList<ElementRef<HTMLElement>>;
   @ViewChild("modelFile") private modelFile?: ElementRef<HTMLInputElement>;
   @ViewChild("mapFile") private mapFile?: ElementRef<HTMLInputElement>;
-  private view?: Viewport;
-  private readonly alive = signal(false);
-  readonly tab = signal<"object" | "material" | "world">("object");
+  /** One interactive view for each part of the divided screen. */
+  private views: Viewport[] = [];
+  private readonly alive = signal(0);
+  /** The view the keys and the menus act on: the last one used. */
+  readonly activePane = signal(0);
+  /** The scene itself is chosen in the list, to see its own properties. */
+  readonly sceneChosen = signal(false);
+  readonly splits: readonly { id: "single" | "columns" | "rows" | "quad"; label: string; icon: string }[] = [
+    { id: "single", label: "One view", icon: "view-single" }, { id: "columns", label: "Two views side by side", icon: "view-columns" }, { id: "rows", label: "Two views, one above the other", icon: "view-rows" }, { id: "quad", label: "Four views", icon: "view-quad" },
+  ];
+  private get view(): Viewport | undefined { return this.views[this.activePane()] ?? this.views[0]; }
   readonly menu = signal<string | null>(null);
   readonly menuPlace = signal({ x: 0, y: 0 });
   readonly dialog = signal<"extrude" | "lathe" | "sweep" | "texture" | "export" | null>(null);
@@ -92,14 +100,16 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
 
   constructor(readonly modeling: ModelingService, readonly editor: EditorService) {
     effect(() => {
-      const alive = this.alive(), scene = modeling.scene(), chosen = modeling.selection(), settings = modeling.settings(), gizmo = modeling.gizmo(), local = modeling.local(), dark = this.theme() !== "light";
+      const alive = this.alive(), scene = modeling.scene(), layout = modeling.layout(), chosen = modeling.selection(), settings = modeling.settings(), gizmo = modeling.gizmo(), local = modeling.local(), dark = this.theme() !== "light";
       modeling.layer();
       if (!alive) return;
       untracked(() => {
-        this.view?.show(scene, chosen, {
+        const options = {
           shading: settings.shading, gizmo, local, grid: settings.grid, helpers: settings.helpers, accent: dark ? "#5b92ff" : "#0d59f2", background: dark ? "#1b1f28" : "#dfe4ec", gridColor: dark ? "#8fa3c4" : "#4b5a73",
           snap: settings.snap ? { move: settings.snapMove, turn: settings.snapTurn, size: settings.snapSize } : { move: 0, turn: 0, size: 0 },
-        });
+        };
+        // The main view shows what the page shows, a camera of the scene included.
+        this.views.forEach((view, index) => view.show(index === layout.main ? scene : { ...scene, view: layout.panes[index]?.view ?? scene.view }, chosen, options));
         this.measure();
       });
     });
@@ -107,16 +117,24 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   ngAfterViewInit() {
     this.modeling.enter();
     if (this.modeling.request() === "export") { this.modeling.request.set(null); queueMicrotask(() => this.openDialog("export")); }
+    this.build();
+    this.paneHosts?.changes.subscribe(() => this.build());
+  }
+  /** A view for each pane of the screen, made again when the screen is divided another way. */
+  private build() {
+    for (const view of this.views) view.dispose();
+    this.views = [];
     try {
-      this.view = new Viewport(this.viewportHost!.nativeElement, {
-        pick: (id, add) => this.modeling.pick(id, add), drag: (delta, done) => this.modeling.drag(delta, done),
-        view: (view) => { if (!this.modeling.scene().view.camera) this.modeling.view(view); },
-      });
-      this.alive.set(true);
+      this.views = (this.paneHosts?.toArray() ?? []).map((host, index) => new Viewport(host.nativeElement, {
+        pick: (id, add) => { this.activePane.set(index); this.sceneChosen.set(false); this.modeling.pick(id, add); }, drag: (delta, done) => this.modeling.drag(delta, done),
+        view: (view) => { const layout = this.modeling.layout(); if (!(index === layout.main ? this.modeling.scene().view : layout.panes[index]?.view)?.camera) this.modeling.paneView(index, view); },
+      }));
+      if (this.activePane() >= this.views.length) this.activePane.set(this.modeling.layout().main);
+      this.alive.update((count) => count + 1);
     } catch { this.modeling.message.set("This browser cannot draw 3D: WebGL is off or not available."); }
   }
   ngOnDestroy() {
-    this.view?.dispose();
+    for (const view of this.views) view.dispose();
     void this.modeling.leave();
   }
   t(text: string) { return translate(text, this.locale()); }
@@ -124,7 +142,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   checked(event: Event) { return (event.target as HTMLInputElement).checked; }
   /** What the page will show, drawn over the view while there is room for it. */
   private measure() {
-    const layer = this.modeling.layer(), host = this.viewportHost?.nativeElement;
+    const layer = this.modeling.layer(), host = this.paneHosts?.get(this.modeling.layout().main)?.nativeElement;
     if (!layer || !host || !this.modeling.settings().frame) { this.frameBox.set(null); return; }
     const height = host.clientHeight, width = (height * layer.width) / layer.height;
     this.frameBox.set(width < host.clientWidth ? { width, height } : null);
@@ -171,15 +189,23 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   // ---- Views ------------------------------------------------------------------------------------
   look(side: string) {
     const view = this.view?.framing(this.modeling.selection(), SIDES[side].from);
-    this.modeling.view({ ...(view ?? {}), camera: null });
+    this.modeling.paneView(this.activePane(), { ...(view ?? {}), camera: null });
     this.menu.set(null);
   }
-  frame() { const view = this.view?.framing(this.modeling.selection()); if (view) this.modeling.view({ ...view, camera: null }); }
-  flatten() { this.modeling.view({ orthographic: !this.modeling.scene().view.orthographic }); }
-  through(id: string | null) { this.modeling.view({ camera: id }); this.menu.set(null); }
+  frame() { const view = this.view?.framing(this.modeling.selection()); if (view) this.modeling.paneView(this.activePane(), { ...view, camera: null }); }
+  flatten() { const pane = this.modeling.layout().panes[this.activePane()]; if (pane) this.modeling.paneView(this.activePane(), { orthographic: !pane.view.orthographic }); }
+  chooseScene() { this.sceneChosen.set(true); this.modeling.pick(null); }
+  /** The view or the camera the page shows: "pane:1" or "camera:<id>". */
+  pageChoice(id: string, value: string) {
+    const [kind, rest] = [value.slice(0, value.indexOf(":")), value.slice(value.indexOf(":") + 1)];
+    this.modeling.showOnPage(id, kind === "pane" ? { pane: Number(rest) } : { camera: rest });
+  }
+  /** The name of a pane as it is shown. */
+  paneName(index: number) { return this.t(this.modeling.layout().panes[index]?.name ?? "Perspective"); }
+  through(id: string | null) { this.modeling.lookThrough(id); this.menu.set(null); }
   readonly cameras = computed(() => this.modeling.scene().nodes.filter((node) => node.camera));
   addCamera() {
-    const view = this.modeling.scene().view, stage = this.view?.stage;
+    const view = this.modeling.layout().panes[this.activePane()]?.view ?? this.modeling.scene().view, stage = this.view?.stage;
     if (stage) { const camera = cameraOf(view, stage, 1); this.modeling.addCamera({ position: camera.position.toArray(), rotation: [camera.quaternion.x, camera.quaternion.y, camera.quaternion.z, camera.quaternion.w] }); }
     this.menu.set(null);
   }
