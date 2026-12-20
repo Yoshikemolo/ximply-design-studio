@@ -69,8 +69,8 @@ describe('what the licence badge shows (SC-0170)', () => {
   });
 
   it('tells the administrator that nothing is restricted, without claiming a licence', () => {
-    const { type, state, marks, note } = view('signed-in', { state: 'unrestricted', expires: null, permissions: ['ai-tools', 'change-control'] });
-    expect([type, state]).toEqual(['Administrator', 'Unrestricted']);
+    const { app, type, state, marks, note } = view('signed-in', { state: 'unrestricted', expires: null, permissions: ['ai-tools', 'change-control'] });
+    expect([app.modeBadge(), app.modeTone(), type, state]).toEqual(['Admin', 'admin', 'Administrator', 'Unrestricted']);
     expect(Object.values(marks)).toEqual(Array(4).fill('+Included'));
     expect(note).toContain('without a licence');
   });

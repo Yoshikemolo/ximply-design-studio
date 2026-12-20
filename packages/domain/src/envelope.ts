@@ -310,7 +310,9 @@ export function materializeEnvelopes(document: StudioDocument): StudioDocument {
     if (layer.groupPath && editing.has(layer.groupPath[0]) && !layer.envelope) continue;
     if (!layer.envelope) { layers.push(layer); continue; }
     if (!layer.visible) continue;
-    layers.push(...envelopeArtwork(layer, layer.envelope.editing === "contents" ? members(layer.envelope.group) : layer.envelope.contents));
+    const artwork = envelopeArtwork(layer, layer.envelope.editing === "contents" ? members(layer.envelope.group) : layer.envelope.contents);
+    // The artwork stays in the groups of its envelope, which may be painted as a whole.
+    layers.push(...(layer.groupPath?.length ? artwork.map((item) => ({ ...item, groupPath: layer.groupPath })) : artwork));
   }
   return { ...document, layers };
 }
@@ -352,6 +354,6 @@ export function envelopeShell(value: unknown): unknown[] | null {
   const contents = e["contents"];
   if (!Array.isArray(contents) || contents.length > MAX_ENVELOPE_CONTENTS || (e["editing"] === "envelope") !== (contents.length > 0)) return null;
   for (const layer of contents as Record<string, unknown>[])
-    if (!layer || typeof layer !== "object" || !["rectangle", "ellipse", "path"].includes(String(layer["kind"])) || ["symbolId", "guide", "dimension", "procedural", "envelope", "groupPath", "regroupPath"].some((key) => layer[key] !== undefined)) return null;
+    if (!layer || typeof layer !== "object" || !["rectangle", "ellipse", "path"].includes(String(layer["kind"])) || ["symbolId", "guide", "dimension", "procedural", "envelope", "collapsed", "groupPath", "regroupPath"].some((key) => layer[key] !== undefined)) return null;
   return contents;
 }

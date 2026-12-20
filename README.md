@@ -55,6 +55,8 @@ keyboard shortcuts, cleanup and development commands.
 - Several documents in tabs, File > Clear, Save and Save As, with local recovery per tab.
 - Cubic Pen, a symmetric Pen with an axis that moves while drawing, Pencil, vector Paintbrush, Smooth, Path Eraser, direct anchor editing,
   construction primitives and path refinement, with Illustrator's modifiers and cursor marks.
+- Groups as collapsible rows of the Layers panel, with their own name, opacity, blend mode, lock
+  and visibility, that collapse into a single reversible object or a transparent image.
 - Multiple selection, contextual grouping/regrouping, alignment/distribution and vector boolean operations.
 - Linear, angular, chain, radius and diameter dimensions with editable units, labels and endpoint markers.
 - Parametric 2D walls, hosted doors/windows with their leaf mechanisms, stairs and rectangular or circular pillars.

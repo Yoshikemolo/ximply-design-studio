@@ -1,6 +1,8 @@
 import { alphaBounds, drawPaintSource, finishPaint, paintFrame } from "./paint-buffer";
 import { aboveOutermostGroup, clipboardLayers, contextPath, detachedCopies } from "../../../../packages/domain/src/group-copy";
-import { contextData, contextSvg, fittedPicture, Frame, placeDrawing } from "../../../../packages/domain/src/agent-result";
+import { GroupPatch, LayerGroup, StackItem, StackPlace, copiedGroups, gatherLayers, groupRecord, groupTitle, inGroup, moveInStack, namedGroups, patchGroup, pruneGroups, resolveGroups, stackMembers } from "../../../../packages/domain/src/groups";
+import { blendsWithBelow, collapseGroup, groupObstacle, heldLayers, materializeCollapsed, replaceGroup, restoreCollapsed } from "../../../../packages/domain/src/collapsed-group";
+import { contextData, contextSvg, hasPicture, fittedPicture, Frame, placeDrawing } from "../../../../packages/domain/src/agent-result";
 import { aliasPixels, alignToPixels, cropPixels, DEFAULT_RASTER_OPTIONS, rasterFrame, rasterPixels, rasterScale, rasterTarget, RasterOptions, validRasterOptions } from "../../../../packages/domain/src/rasterize";
 import { Procedural, defaultProcedural, generateProcedural, syncProcedurals, validProcedural } from "../../../../packages/domain/src/procedural";
 import { DEFAULT_GRADIENTS, FillPaint, GradientPaint, MAX_PATTERNS, MAX_SWATCHES, PatternDefinition, PresetPattern, Swatch, defaultSwatches, presetPattern, validFillPaint } from "../../../../packages/domain/src/paint";
@@ -74,7 +76,7 @@ import { epsArtwork, epsPostScript } from "../../../../packages/domain/src/eps-i
 import { knifeCut, scissorCut } from "../../../../packages/domain/src/cut";
 import { areaBetween, cropHandles, cropPiece, dividePicture, dragCropHandle, moveCropArea, nearestEdge, pictureCrossing, pieceFrame, pixelArea, type CropHandle, type PicturePiece } from "../../../../packages/domain/src/cut-picture";
 import type { Box } from "../../../../packages/domain/src/rasterize";
-import type { Pixels } from "../../../../packages/domain/src/agent-surfaces";
+import { detailPpi, largestPpi, type Pixels } from "../../../../packages/domain/src/agent-surfaces";
 import { AgentPixelsService } from "./agent-pixels";
 import { outlineStroke } from "../../../../packages/domain/src/outline-stroke";
 import { PathParameter, averagePoints, closeByJoin, closeFreehand, concatPieces, cutAtAnchors, deleteAnchor as deleteAnchorKeepingShape, dragSegment, joinPaths, nearestOnPath, placeAnchor, rangesNear, redrawPath, removeParts, removeRanges, reshapeWeights, stretch } from "../../../../packages/domain/src/path-edit";
@@ -113,13 +115,15 @@ export type StyleScope = "fill" | "stroke" | "both";
 export type AxisHandle = "a" | "b" | "rotate";
 /** What a history step remembers beside the document, so undo brings it back with it. */
 interface StepState { pivot: { key: string; point: Point } | null; axis: SymmetryAxis | null }
-export type ContextAction = "duplicateSeries" | "copy" | "cut" | "paste" | "pasteInFront" | "pasteInBack" | "duplicate" | "toggleBoundingBox" | "displacement" | "rotation" | "group" | "ungroup" | "regroup" | "hide" | "show" | "delete" | "backward" | "forward" | "toBack" | "toFront" | "corner" | "smooth" | "collapseIncoming" | "collapseOutgoing" | "expandIncoming" | "expandOutgoing" | "deleteNode";
+export type ContextAction = "duplicateSeries" | "copy" | "cut" | "paste" | "pasteInFront" | "pasteInBack" | "duplicate" | "toggleBoundingBox" | "displacement" | "rotation" | "group" | "ungroup" | "regroup" | "hide" | "show" | "delete" | "backward" | "forward" | "toBack" | "toFront" | "corner" | "smooth" | "collapseIncoming" | "collapseOutgoing" | "expandIncoming" | "expandOutgoing" | "deleteNode" | "rename" | "collapseObject" | "collapseImage" | "restoreGroup";
 export type ContextTarget = { revision: number; layerId: string } & (
   { kind: "object"; groupPath?: string[]; selectionIds?: string[] } |
   { kind: "node"; path: number; index: number }
 );
 /** Properties a whole selection shares, so editing one of them edits every selected object. */
-const SHARED_APPEARANCE = ["fill", "stroke", "strokeWidth", "strokeStyle", "lineEnds", "opacity", "blend", "adjustments"];
+const SHARED_APPEARANCE = ["fill", "stroke", "strokeWidth", "strokeStyle", "lineEnds", "adjustments"];
+/** Properties a group has as a whole, and an object when it is selected by itself. */
+const WHOLE_APPEARANCE = ["opacity", "blend"];
 /** Walls within this angle of a 45 degree direction are drawn on it, which keeps plans orthogonal. */
 const WALL_ANGLE_TOLERANCE = 6 * Math.PI / 180;
 const WALL_POCHE = "#3f4753";
@@ -134,14 +138,14 @@ interface WorkspaceTab { document: StudioDocument; history: DocumentHistory; dir
 export class EditorService {
   contextAt(point: Point): ContextTarget | null {
     const selected = this.selected();
-    if (selected && this.selectedLayers().length === 1 && selected.visible && !selected.guide && !selected.dimension && !selected.procedural && selected.curves) {
+    if (selected && this.selectedLayers().length === 1 && this.isShown(selected) && !selected.guide && !selected.dimension && !selected.procedural && selected.curves) {
       const hit = this.findCurveNode(selected, point);
       if (hit) {
         if(!this.activeNodes().includes(hit.path + ":" + hit.index))this.activeNodes.set([hit.path + ":" + hit.index]);
         return { kind: "node", layerId: selected.id, path: hit.path, index: hit.index, revision: this.revision() };
       }
     }
-    const hit = pick(this.document().layers.filter(layer=>!layer.dimension || this.dimensionsVisible()).map((layer) => ({ ...layer, locked: false })), point);
+    const hit = pick(this.actingLayers().filter(layer=>!layer.dimension || this.dimensionsVisible()).map((layer) => ({ ...layer, locked: false })), point);
     return hit ? this.contextForLayer(hit.id) : null;
   }
   contextForLayer(id: string, selectGroup = true): ContextTarget | null {
@@ -153,24 +157,32 @@ export class EditorService {
       const selectedIds = new Set(this.selectedLayers().map((item) => item.id));
       for (let depth = 1; depth <= layer.groupPath.length; depth++) {
         const prefix = layer.groupPath.slice(0, depth);
-        const members = this.document().layers.filter((item) => this.inGroup(item, prefix));
+        const members = this.document().layers.filter((item) => inGroup(item, prefix));
         if (members.length > 1 && members.length === selectedIds.size && members.every((item) => selectedIds.has(item.id))) groupPath = prefix;
       }
     }
     const selection = this.selectedLayers();
     const preserve = selectGroup && selection.length > 1 && selection.some((item) => item.id === id);
-    const groupedMembers = groupPath ? this.document().layers.filter((item) => this.inGroup(item, groupPath!)) : [];
+    const groupedMembers = groupPath ? this.document().layers.filter((item) => inGroup(item, groupPath!)) : [];
     const exactGroup = groupedMembers.length === selection.length && groupedMembers.every((item) => selection.some((selected) => selected.id === item.id));
-    const target: ContextTarget = { kind: "object", layerId: id, revision: this.revision(),
+    const target: Extract<ContextTarget, { kind: "object" }> = { kind: "object", layerId: id, revision: this.revision(),
       ...(preserve && !exactGroup ? { selectionIds: selection.map((item) => item.id) } : groupPath ? { groupPath } : {}) };
     const members = this.contextMembers(target);
     this.selectedIds.set(members.map((item) => item.id));
     this.selectedId.set(id);
     this.activeNodes.set([]);
+    if (!target.selectionIds) this.focusGroup(target.groupPath ?? null);
     return target;
   }
-  private inGroup(layer: Layer, prefix: string[]) {
-    return prefix.every((id, index) => layer.groupPath?.[index] === id);
+  /** The menu of a group from its row in the Layers panel, hidden or locked as it may be. */
+  contextForGroup(path: string[]): ContextTarget | null {
+    const members = this.document().layers.filter((layer) => inGroup(layer, path));
+    if (!members.length) return null;
+    this.selectedIds.set(members.map((layer) => layer.id));
+    this.selectedId.set(members.at(-1)!.id);
+    this.activeNodes.set([]);
+    this.focusGroup(path);
+    return { kind: "object", layerId: members.at(-1)!.id, revision: this.revision(), groupPath: path };
   }
   private contextMembers(target: ContextTarget): Layer[] {
     if (target.revision !== this.revision()) return [];
@@ -178,7 +190,7 @@ export class EditorService {
     if (!layer) return [];
     if (target.kind === "object" && target.selectionIds) return this.document().layers.filter((item) => target.selectionIds!.includes(item.id));
     return target.kind === "object" && target.groupPath?.length
-      ? this.document().layers.filter((item) => this.inGroup(item, target.groupPath!)) : [layer];
+      ? this.document().layers.filter((item) => inGroup(item, target.groupPath!)) : [layer];
   }
   private contextSiblings(target: ContextTarget): { blocks: Layer[][]; index: number; positions: number[] } {
     const members = this.contextMembers(target), first = members[0];
@@ -186,7 +198,7 @@ export class EditorService {
     const parent = target.groupPath ? target.groupPath.slice(0, -1) : (first.groupPath ?? []);
     const blocks: Layer[][] = [], keys: string[] = [], positions: number[] = [];
     this.document().layers.forEach((layer, position) => {
-      if (!this.inGroup(layer, parent)) return;
+      if (!inGroup(layer, parent)) return;
       const group = layer.groupPath?.[parent.length];
       const key = group ? "group:" + group : "layer:" + layer.id;
       let index = keys.indexOf(key);
@@ -216,14 +228,18 @@ export class EditorService {
         { id: "deleteNode", enabled: editable },
       ];
     }
+    const whole = target.groupPath ? groupRecord(this.document(), target.groupPath.at(-1)!) : null;
+    const single = members.length === 1 && !whole ? members[0] : null;
     const siblings = this.contextSiblings(target);
     const groupable = members.every((layer) => !layer.guide && !this.isEffectivelyLocked(layer));
-    const groups = target.groupPath ? this.document().layers.filter((layer) => this.inGroup(layer, target.groupPath!)) : this.groupingMembers(members, true);
+    const groups = target.groupPath ? this.document().layers.filter((layer) => inGroup(layer, target.groupPath!)) : this.groupingMembers(members, true);
     const canOrder = !target.selectionIds;
     const grouping: { id: ContextAction; enabled: boolean }[] = [];
     if (members.length > 1) grouping.push({ id: "group", enabled: groupable && members.every((layer) => (layer.groupPath?.length ?? 0) < 16) });
-    if (members.some((layer) => layer.groupPath?.length)) grouping.push({ id: "ungroup", enabled: groups.length > 0 && groups.every((layer) => !this.isEffectivelyLocked(layer)) });
+    if (members.some((layer) => layer.groupPath?.length)) grouping.push({ id: "ungroup", enabled: groups.length > 0 && whole?.visible !== false && groups.every((layer) => !this.isEffectivelyLocked(layer)) });
     if (members.some((layer) => layer.regroupPath?.length)) grouping.push({ id: "regroup", enabled: this.regroupMembers(members).length > 0 });
+    if (whole) grouping.push({ id: "collapseObject", enabled: editable && whole.visible }, { id: "collapseImage", enabled: editable && whole.visible });
+    if (single?.collapsed) grouping.push({ id: "restoreGroup", enabled: editable });
     const artwork = members.every((layer) => !layer.guide);
     return [
       { id: "copy", enabled: artwork && editable },
@@ -234,9 +250,10 @@ export class EditorService {
       { id: "duplicate", enabled: artwork && editable },
       { id: "duplicateSeries", enabled: artwork && editable },
       { id: "toggleBoundingBox", enabled: true },
+      ...(whole || single ? [{ id: "rename" as const, enabled: editable }] : []),
       ...grouping,
       {id:"displacement",enabled:editable && members.every(l=>!l.guide)}, {id:"rotation",enabled:editable && members.every(l=>!l.guide)},
-      { id: members.some((layer) => layer.visible) ? "hide" : "show", enabled: true },
+      { id: (whole ? whole.visible : members.some((layer) => layer.visible)) ? "hide" : "show", enabled: true },
       { id: "delete", enabled: editable },
       { id: "backward", enabled: editable && canOrder && siblings.index > 0 },
       { id: "forward", enabled: editable && canOrder && siblings.index >= 0 && siblings.index < siblings.blocks.length - 1 },
@@ -245,8 +262,8 @@ export class EditorService {
     ];
   }
   runContextAction(target: ContextTarget, action: ContextAction): boolean {
-    // The dialogs are opened by the shell, which owns them.
-    if(action === "displacement" || action === "rotation" || action === "duplicateSeries")return false;
+    // The dialogs and the field for a name are opened by the shell, which owns them.
+    if(action === "displacement" || action === "rotation" || action === "duplicateSeries" || action === "rename")return false;
     if (!this.contextActions(target).some((entry) => entry.id === action && entry.enabled)) return false;
     const members = this.contextMembers(target), ids = new Set(members.map((layer) => layer.id));
     // The clipboard actions work on the selection, so the target becomes the selection first.
@@ -268,6 +285,11 @@ export class EditorService {
       if (action === "regroup") this.regroup(); else this.group(action === "ungroup", target.kind === "object" ? target.groupPath : undefined);
       return true;
     }
+    const path = target.kind === "object" ? target.groupPath : undefined;
+    if (action === "restoreGroup") return this.restoreGroup(target.layerId);
+    if (path && action === "collapseObject") return this.collapseToObject(path);
+    if (path && action === "collapseImage") { void this.collapseToImage(path); return true; }
+    if (path && (action === "hide" || action === "show")) return this.setGroup(path, { visible: action === "show" });
     const before = structuredClone(this.document());
     if (target.kind === "node") this.contextNodeAction(target, action);
     else if (action === "hide" || action === "show") this.document.update((doc) => ({ ...doc, layers: doc.layers.map((layer) => ids.has(layer.id) ? { ...layer, visible: action === "show" } : layer) }));
@@ -336,14 +358,25 @@ export class EditorService {
   readonly canCreateBlend = computed(() => this.blendCandidates() !== null);
   readonly canEditBlend = computed(() => {
     const blend = this.selectedBlend();
-    return !!blend && !this.blendMembers(blend).some((layer) => layer.locked);
+    return !!blend && !this.blendMembers(blend).some((layer) => this.isEffectivelyLocked(layer));
   });
   private blendMembers(blend: ObjectBlend): Layer[] {
     const ids = new Set([...blend.backIds, ...blend.frontIds, ...blend.stepIds.flat()]);
     return this.document().layers.filter((layer) => ids.has(layer.id));
   }
-  private isEffectivelyLocked(layer: Layer): boolean {
-    if (layer.locked || (layer.dimension && (this.dimensionsLocked() || !this.dimensionsVisible()))) return true;
+  /** The groups that hide or lock what they hold, whatever each object says of itself. */
+  private readonly groupMarks = computed(() => {
+    const groups = this.document().groups ?? [];
+    return { hidden: new Set(groups.filter((group) => !group.visible).map((group) => group.id)), locked: new Set(groups.filter((group) => group.locked).map((group) => group.id)) };
+  });
+  /** The layers with the marks of their groups applied, for what picks or snaps to them. */
+  private readonly actingLayers = computed(() => resolveGroups(this.document()).layers);
+  /** Whether an object is shown: neither it nor a group holding it is hidden. */
+  isShown(layer: Layer): boolean {
+    return layer.visible && !layer.groupPath?.some((id) => this.groupMarks().hidden.has(id));
+  }
+  isEffectivelyLocked(layer: Layer): boolean {
+    if (layer.locked || layer.groupPath?.some((id) => this.groupMarks().locked.has(id)) || (layer.dimension && (this.dimensionsLocked() || !this.dimensionsVisible()))) return true;
     return this.document().blends?.some((blend) => {
       const ids = [...blend.backIds, ...blend.frontIds, ...blend.stepIds.flat()];
       return ids.includes(layer.id) && this.document().layers.some((member) => ids.includes(member.id) && member.locked);
@@ -351,10 +384,11 @@ export class EditorService {
   }
   selectLayerExact(id: string, add = false) {
     const layer = this.document().layers.find((item) => item.id === id);
-    if (!layer || !layer.visible || this.isEffectivelyLocked(layer)) return;
+    if (!layer || !this.isShown(layer) || this.isEffectivelyLocked(layer)) return;
     const existing = add ? this.selectedLayers().map((item) => item.id) : [];
     const ids = existing.includes(id) ? existing.filter((item) => item !== id) : [...existing, id];
     this.selectedIds.set(ids); this.selectedId.set(ids.at(-1) ?? null); this.activeNodes.set([]);
+    this.focusGroup(null);
     if (!layer.guide) { this.lineEnds.set(structuredClone(layer.lineEnds ?? defaultLineEnds)); this.fill.set(layer.fill); this.stroke.set(layer.stroke); this.size.set(layer.strokeWidth); this.strokeStyle.set({ ...defaultStrokeStyle, ...layer.strokeStyle }); }
   }
   selectBlendEndpoint(side: "back" | "front") {
@@ -365,11 +399,11 @@ export class EditorService {
   }
   private blendCandidates(): { back: Layer[]; front: Layer[]; parent: string[] } | null {
     const selected = this.selectedLayers();
-    if (selected.length < 2 || selected.some((layer) => this.isEffectivelyLocked(layer) || layer.guide || layer.dimension || layer.procedural || !layer.visible)) return null;
+    if (selected.length < 2 || selected.some((layer) => this.isEffectivelyLocked(layer) || layer.guide || layer.dimension || layer.procedural || !this.isShown(layer))) return null;
     const existing = new Set(this.document().blends?.flatMap((blend) => [...blend.backIds, ...blend.frontIds, ...blend.stepIds.flat()]) ?? []);
     if (selected.some((layer) => existing.has(layer.id))) return null;
     const parent = [...(selected[0].groupPath ?? [])];
-    while (parent.length && !selected.every((layer) => this.inGroup(layer, parent))) parent.pop();
+    while (parent.length && !selected.every((layer) => inGroup(layer, parent))) parent.pop();
     if (parent.length > 14 || selected.some((layer) => (layer.groupPath?.length ?? 0) >= 16)) return null;
     const units = new Map<string, Layer[]>();
     for (const layer of selected) {
@@ -381,7 +415,7 @@ export class EditorService {
     const [back, front] = [...units.values()];
     for (const unit of [back, front]) {
       const group = unit[0].groupPath?.[parent.length];
-      if (group && this.document().layers.filter((layer) => this.inGroup(layer, [...parent, group])).length !== unit.length) return null;
+      if (group && this.document().layers.filter((layer) => inGroup(layer, [...parent, group])).length !== unit.length) return null;
     }
     try { blendCompatible(back, front); } catch { return null; }
     return { back, front, parent };
@@ -470,7 +504,7 @@ export class EditorService {
   readonly wallSnapTarget = signal<WallSnap|null>(null);
   /** Wall ends and axes take priority over the ordinary grid snap so runs share exact joints. */
   wallPoint(point:Point,exclude?:string):Point {
-    const target=wallSnapPoint(this.document().layers,point,12/this.zoom(),exclude);
+    const target=wallSnapPoint(this.actingLayers(),point,12/this.zoom(),exclude);
     this.wallSnapTarget.set(target);
     return target?.point??this.snap(point);
   }
@@ -494,7 +528,7 @@ export class EditorService {
     if(type==='wall'&&procedural.type==='wall'){const b=end??{x:start.x+1,y:start.y};procedural={...procedural,start:{x:0,y:0},end:{x:b.x-start.x,y:b.y-start.y}};}
     if(type==='pillar'&&procedural.type==='pillar'&&end){const box=bounds(start,end);layer={...layer,...box};procedural={...procedural,width:Math.max(1,box.width),depth:Math.max(1,box.height)};if(procedural.shape==='circle')procedural.depth=procedural.width;}
     if(type==='stair'&&procedural.type==='stair'&&end){const box=bounds(start,end);layer={...layer,...box};procedural={...procedural,width:Math.max(1,box.width),length:Math.max(1,box.height)};}
-    if(procedural.type==='door'||procedural.type==='window'){const host=openingHost(this.document().layers,start,procedural.width,12/this.zoom());if(host)procedural.host=host;else delete procedural.host;layer.x=start.x-procedural.width/2;layer.y=start.y-procedural.depth/2;}
+    if(procedural.type==='door'||procedural.type==='window'){const host=openingHost(this.actingLayers(),start,procedural.width,12/this.zoom());if(host)procedural.host=host;else delete procedural.host;layer.x=start.x-procedural.width/2;layer.y=start.y-procedural.depth/2;}
     layer.name=type[0].toUpperCase()+type.slice(1);layer.procedural=procedural;return generateProcedural(layer,this.document());
   }
   createProcedural(type:Procedural['type'],start:Point,end?:Point):boolean {
@@ -591,7 +625,7 @@ export class EditorService {
       }).filter((candidate) => distance(candidate) <= radius).sort((a, b) => distance(a) - distance(b));
       if (projections[0]) return projections[0];
     }
-    const target = snapDimensionPoint(this.document().layers, point, radius, true);
+    const target = snapDimensionPoint(this.actingLayers(), point, radius, true);
     return target?.point ?? this.snap(point);
   }
   /**
@@ -661,10 +695,10 @@ export class EditorService {
   /** Label placement lines up with a parallel dimension already in the drawing when magnetism is on. */
   dimensionOffsetPoint(anchors:Point[],point:Point):Point {
     if(!this.dimensionsSnap())return point;
-    return snapDimensionOffset(this.document().layers,anchors,point,this.dimensionSnapRadius()/this.zoom())??point;
+    return snapDimensionOffset(this.actingLayers(),anchors,point,this.dimensionSnapRadius()/this.zoom())??point;
   }
   private dimensionPoint(point:Point,finalAnchor:boolean):Point {
-    const target=this.dimensionsSnap()?snapDimensionPoint(this.document().layers,point,this.dimensionSnapRadius()/this.zoom(),finalAnchor):null;
+    const target=this.dimensionsSnap()?snapDimensionPoint(this.actingLayers(),point,this.dimensionSnapRadius()/this.zoom(),finalAnchor):null;
     this.dimensionSnapTarget.set(target);return target?.point??this.snap(point);
   }
   /** One offset line shared by consecutive measurements, committed as a single history entry. */
@@ -890,7 +924,7 @@ export class EditorService {
   private guideGesture?: { before: StudioDocument; id: string; selectedId: string | null; selectedIds: string[] };
 
   private applyAppearance(patch: Partial<Layer>) {
-    const ids = new Set(this.selectedLayers().filter((layer) => !this.isEffectivelyLocked(layer) && !layer.guide).map((layer) => layer.id));
+    const ids = new Set(this.selectedLayers().filter((layer) => !layer.collapsed && !this.isEffectivelyLocked(layer) && !layer.guide).map((layer) => layer.id));
     const changes = this.document().layers.some((layer) => ids.has(layer.id) && Object.entries(patch).some(([key, value]) => layer[key as keyof Layer] !== value));
     if (!changes) return;
     this.commitStep(this.document());
@@ -905,7 +939,7 @@ export class EditorService {
     if (patch.cap !== undefined && !["butt", "square", "round"].includes(patch.cap)) return;
     const strokeStyle = { ...this.strokeStyle(), ...patch };
     this.strokeStyle.set(strokeStyle);
-    const ids = new Set(this.selectedLayers().filter((layer) => !this.isEffectivelyLocked(layer) && !layer.guide).map((layer) => layer.id));
+    const ids = new Set(this.selectedLayers().filter((layer) => !layer.collapsed && !this.isEffectivelyLocked(layer) && !layer.guide).map((layer) => layer.id));
     const before = this.document();
     const layers = before.layers.map((layer) => ids.has(layer.id) ? { ...layer, strokeStyle: { ...defaultStrokeStyle, ...layer.strokeStyle, ...patch } } : layer);
     if (JSON.stringify(layers) === JSON.stringify(before.layers)) return;
@@ -917,7 +951,7 @@ export class EditorService {
   }
   private applyStyleTo(ids: Set<string>, patch: Partial<Layer>): boolean {
     const before = this.document();
-    const layers = before.layers.map((layer) => ids.has(layer.id) ? { ...layer, ...structuredClone(patch) } : layer);
+    const layers = before.layers.map((layer) => ids.has(layer.id) && !layer.collapsed ? { ...layer, ...structuredClone(patch) } : layer);
     if (JSON.stringify(layers) === JSON.stringify(before.layers)) return false;
     this.commitStep(before);
     this.expandGeneratedForIds(ids);
@@ -926,7 +960,7 @@ export class EditorService {
     return true;
   }
   sampleStyle(point: Point): boolean {
-    const source = pick(this.document().layers.filter(layer=>!layer.dimension || this.dimensionsVisible()).map((layer) => ({ ...layer, locked: false })), point);
+    const source = pick(this.actingLayers().filter(layer=>!layer.dimension || this.dimensionsVisible()).map((layer) => ({ ...layer, locked: false })), point);
     if (!source || source.guide || source.kind === "image") return false;
     const patch = this.scopedStyle(source.fill, source.stroke, source.strokeWidth, { ...defaultStrokeStyle, ...source.strokeStyle }, source.lineEnds ?? defaultLineEnds);
     if (patch.fill !== undefined) this.fill.set(patch.fill);
@@ -938,11 +972,11 @@ export class EditorService {
     return true;
   }
   applyStyleAt(point: Point): boolean {
-    const target = pick(this.document().layers.filter(layer=>!layer.dimension || this.dimensionsVisible()).map((layer) => ({ ...layer, locked: false })), point);
+    const target = pick(this.actingLayers().filter(layer=>!layer.dimension || this.dimensionsVisible()).map((layer) => ({ ...layer, locked: false })), point);
     if (!target || target.locked || target.guide || target.kind === "image") return false;
     const root = target.groupPath?.[0];
     const members = this.document().layers.filter((layer) => root ? layer.groupPath?.[0] === root : layer.id === target.id);
-    if (members.some((layer) => layer.locked)) return false;
+    if (members.some((layer) => this.isEffectivelyLocked(layer))) return false;
     const ids = new Set(members.filter((layer) => !layer.guide && layer.kind !== "image").map((layer) => layer.id));
     const patch = this.scopedStyle(this.fill(), this.stroke(), this.size(), this.strokeStyle());
     const changed = this.applyStyleTo(ids, patch);
@@ -962,10 +996,10 @@ export class EditorService {
   }
   /** Objects whose fill can hold a gradient or a pattern: shapes, paths and text. */
   private paintable(layer: Layer): boolean {
-    return ["rectangle", "ellipse", "path", "text"].includes(layer.kind) && !layer.guide && !layer.dimension && !layer.procedural && !this.isEffectivelyLocked(layer);
+    return ["rectangle", "ellipse", "path", "text"].includes(layer.kind) && !layer.guide && !layer.dimension && !layer.procedural && !layer.collapsed && !this.isEffectivelyLocked(layer);
   }
   private selectedPaintable(): Set<string> {
-    return new Set(this.selectedLayers().filter((layer) => !this.isEffectivelyLocked(layer) && !layer.guide).map((layer) => layer.id));
+    return new Set(this.selectedLayers().filter((layer) => !layer.collapsed && !this.isEffectivelyLocked(layer) && !layer.guide).map((layer) => layer.id));
   }
   private paintAvailable(paint: FillPaint): boolean {
     return validFillPaint(paint, new Set((this.document().patterns ?? []).map((pattern) => pattern.id)));
@@ -1020,7 +1054,7 @@ export class EditorService {
    * which also joins the swatches. The artwork stays where it is.
    */
   definePattern(name?: string): string | null {
-    const artwork = this.selectedLayers().filter((layer) => ["rectangle", "ellipse", "path"].includes(layer.kind) && !layer.guide && !layer.dimension && !layer.procedural && !layer.symbolId && !layer.fillPaint);
+    const artwork = this.selectedLayers().filter((layer) => ["rectangle", "ellipse", "path"].includes(layer.kind) && !layer.guide && !layer.dimension && !layer.procedural && !layer.symbolId && !layer.fillPaint && !layer.collapsed);
     if (!artwork.length || artwork.length !== this.selectedLayers().length) { this.status.set("Select vector artwork without gradients or patterns to define a pattern."); return null; }
     const patterns = this.document().patterns ?? [];
     if (patterns.length >= MAX_PATTERNS) { this.status.set("The document holds as many patterns as it can."); return null; }
@@ -1174,24 +1208,202 @@ export class EditorService {
     this.guideGesture = undefined;
     this.revision.update((value) => value + 1);
   }
-  reorderLayer(sourceId: string, targetId: string, placement: "before" | "after" = "before") {
-    const original = this.document().layers;
-    const source = original.find((layer) => layer.id === sourceId), target = original.find((layer) => layer.id === targetId);
-    if (!source || !target || sourceId === targetId) return;
-    const root = source.groupPath?.[0], targetRoot = target.groupPath?.[0];
-    const selected = new Set(this.selectedLayers().map((layer) => layer.id));
-    const roots = new Set(original.filter((layer) => selected.has(layer.id)).map((layer) => layer.groupPath?.[0]).filter(Boolean));
-    const moving = original.filter((layer) => (root && layer.groupPath?.[0] === root) || layer.id === sourceId || (selected.has(sourceId) && (selected.has(layer.id) || (layer.groupPath?.[0] && roots.has(layer.groupPath[0])))));
-    const ids = new Set(moving.map((layer) => layer.id));
-    if (ids.has(targetId) || moving.some((layer) => layer.locked)) return;
-    const remaining = original.filter((layer) => !ids.has(layer.id));
-    const targetIndices = remaining.map((layer, index) => (targetRoot ? layer.groupPath?.[0] === targetRoot : layer.id === targetId) ? index : -1).filter((index) => index >= 0);
-    const index = placement === "before" ? targetIndices[0] : targetIndices.at(-1)! + 1;
-    remaining.splice(index, 0, ...moving);
-    if (remaining.every((layer, index) => layer.id === original[index].id)) return;
-    this.commitStep(this.document());
-    this.document.update((doc) => ({ ...doc, layers: remaining }));
+  // ---- Groups (ADR-0042) ---------------------------------------------------------------------
+  /**
+   * The group the last click took, or null when it took an object by itself: what tells a group
+   * from the group around it, or from its only member, when the same objects are selected.
+   */
+  private readonly groupFocus = signal<{ key: string; path: string[] | null } | null>(null);
+  private focusGroup(path: string[] | null) { this.groupFocus.set({ key: this.selectionKey(), path }); }
+  /** Whether the selection holds everything of a group that can be selected. */
+  private takesGroup(path: readonly string[], selected: ReadonlySet<string>): boolean {
+    const members = this.document().layers.filter((layer) => inGroup(layer, path));
+    const free = members.filter((layer) => this.isShown(layer) && !this.isEffectivelyLocked(layer));
+    return (free.length ? free : members).every((layer) => selected.has(layer.id));
+  }
+  /** The selection as a person sees it: the groups taken whole, outermost first, and the objects by themselves. */
+  private readonly selectedUnits = computed((): { groups: string[][]; layers: Layer[] } => {
+    const selection = this.selectedLayers(), focus = this.groupFocus();
+    const held = focus?.key === this.selectionKey() ? focus.path : undefined;
+    if (held === null) return { groups: [], layers: selection };
+    if (held && selection.length && selection.every((layer) => inGroup(layer, held))) return { groups: [held], layers: [] };
+    const selected = new Set(selection.map((layer) => layer.id)), taken = new Map<string, boolean>();
+    const groups = new Map<string, string[]>(), layers: Layer[] = [];
+    for (const layer of selection) {
+      const path = layer.groupPath ?? [];
+      const depth = path.findIndex((_, index) => {
+        const key = JSON.stringify(path.slice(0, index + 1));
+        if (!taken.has(key)) taken.set(key, this.takesGroup(path.slice(0, index + 1), selected));
+        return taken.get(key)!;
+      });
+      if (depth < 0) layers.push(layer);
+      else groups.set(JSON.stringify(path.slice(0, depth + 1)), path.slice(0, depth + 1));
+    }
+    return { groups: [...groups.values()], layers };
+  });
+  /** The group that is selected by itself, with what it has of its own. */
+  readonly selectedGroup = computed((): { path: string[]; group: LayerGroup } | null => {
+    const { groups, layers } = this.selectedUnits();
+    return groups.length === 1 && !layers.length ? { path: groups[0], group: groupRecord(this.document(), groups[0].at(-1)!) } : null;
+  });
+  /** Selects what a group holds, as one object; Shift adds it to the selection or takes it out. */
+  selectGroup(path: string[], add = false) {
+    const members = this.document().layers.filter((layer) => inGroup(layer, path) && this.isShown(layer) && !this.isEffectivelyLocked(layer)).map((layer) => layer.id);
+    if (!members.length) return;
+    const existing = add ? this.selectedLayers().map((layer) => layer.id) : [];
+    const ids = existing.length && members.every((id) => existing.includes(id)) ? existing.filter((id) => !members.includes(id)) : [...new Set([...existing, ...members])];
+    this.activeNodes.set([]);
+    this.selectedIds.set(ids);
+    this.selectedId.set(ids.at(-1) ?? null);
+    if (!add) this.focusGroup(path);
+  }
+  /** Changes what a group has of its own, in one undo step. */
+  setGroup(path: string[], patch: GroupPatch): boolean {
+    const before = this.document();
+    if (!before.layers.some((layer) => inGroup(layer, path))) return false;
+    const record = groupRecord(before, path.at(-1)!);
+    if (Object.entries(patch).every(([key, value]) => record[key as keyof LayerGroup] === value)) return false;
+    this.commitStep(before);
+    this.applyToGroup(path, patch);
+    this.dropUnselectable();
     this.changed();
+    return true;
+  }
+  private applyToGroup(path: string[], patch: GroupPatch) {
+    const focused = this.selectedGroup()?.path, { document, id } = patchGroup(this.document(), path, patch, () => crypto.randomUUID());
+    this.document.set(document);
+    if (focused?.join("/") === path.join("/")) this.focusGroup([...path.slice(0, -1), id]);
+  }
+  /** What was locked or hidden cannot stay selected. */
+  private dropUnselectable() {
+    const kept = this.selectedLayers().filter((layer) => this.isShown(layer) && !this.isEffectivelyLocked(layer)).map((layer) => layer.id);
+    if (kept.length === this.selectedLayers().length) return;
+    this.selectedIds.set(kept);
+    this.selectedId.set(kept.at(-1) ?? null);
+    this.activeNodes.set([]);
+  }
+  renameLayer(id: string, name: string) {
+    const layer = this.document().layers.find((item) => item.id === id), value = name.trim().slice(0, 150);
+    if (!layer || !value || value === layer.name || this.isEffectivelyLocked(layer)) return;
+    this.commitStep(this.document());
+    this.setLayer(id, { name: value });
+    this.changed();
+  }
+  /** Names a group; left without a name it is called Group again. */
+  renameGroup(path: string[], name: string) {
+    if (!path.some((id) => this.groupMarks().locked.has(id))) this.setGroup(path, { name: name.trim().slice(0, 150) });
+  }
+  /** Groups whose members cannot come or go: those of a live blend and of an envelope whose contents are out. */
+  private closedGroups(): Set<string> {
+    const doc = this.document();
+    return new Set([...(doc.blends ?? []).map((blend) => blend.groupId), ...doc.layers.flatMap((layer) => layer.envelope?.editing === "contents" ? [layer.envelope.group] : [])]);
+  }
+  /**
+   * Moves an entry of the Layers panel beside another one or into a group, as one block. An
+   * entry that is part of the selection takes the rest of the selection with it.
+   */
+  moveEntry(source: StackItem, target: StackItem, place: StackPlace): boolean {
+    const units = this.selectedUnits();
+    const part = "group" in source ? units.groups.some((path) => path.join("/") === source.group.join("/")) : units.layers.some((layer) => layer.id === source.layerId);
+    const items: StackItem[] = part ? [...units.groups.map((group) => ({ group })), ...units.layers.map((layer) => ({ layerId: layer.id }))] : [source];
+    return this.moveItems(items, target, place);
+  }
+  private holders(item: StackItem): readonly string[] {
+    return "group" in item ? item.group.slice(0, -1) : this.document().layers.find((layer) => layer.id === item.layerId)?.groupPath ?? [];
+  }
+  private moveItems(items: StackItem[], target: StackItem, place: StackPlace): boolean {
+    const before = this.document(), closed = this.closedGroups();
+    const into = place === "inside" && "group" in target ? target.group : this.holders(target);
+    if ([...items.flatMap((item) => this.holders(item)), ...into].some((id) => closed.has(id))) { this.status.set("The objects of a blend or of an envelope being edited keep their place."); return false; }
+    if (into.some((id) => this.groupMarks().locked.has(id)) || items.some((item) => stackMembers(before.layers, item).some((layer) => this.isEffectivelyLocked(layer)))) {
+      this.status.set("Unlock the objects and the groups to change their order.");
+      return false;
+    }
+    const layers = moveInStack(before.layers, items, target, place);
+    if (!layers) return false;
+    const next = { ...before, layers };
+    try { parseDocument(JSON.stringify(next)); } catch { return false; }
+    const focus = this.selectedGroup()?.path.at(-1);
+    this.commitStep(before);
+    this.document.set(next);
+    const held = layers.find((layer) => layer.id === this.selectedId())?.groupPath ?? [];
+    if (focus && held.includes(focus)) this.focusGroup(held.slice(0, held.indexOf(focus) + 1));
+    else if (!focus && this.selectedLayers().length === 1) this.focusGroup(null);
+    this.changed();
+    return true;
+  }
+  /** The name of a group where something else takes it: its own, or the one an older drawing identifies it by. */
+  private groupName(path: string[]): string {
+    const { name, id } = groupRecord(this.document(), path.at(-1)!);
+    return groupTitle({ name, id }) || "Group";
+  }
+  /** Collapse into a single object: one layer that holds the group whole and looks the same. */
+  collapseToObject(path: string[]): boolean {
+    const before = this.document(), id = crypto.randomUUID();
+    const next = collapseGroup(before, path, id, this.groupName(path));
+    if (typeof next === "string") { this.status.set(next); return false; }
+    return this.applyCollapse(before, next, id, "The group is now a single object.");
+  }
+  private applyCollapse(before: StudioDocument, next: StudioDocument, id: string, status: string): boolean {
+    try { parseDocument(JSON.stringify(next)); } catch { this.status.set("The group cannot be collapsed here."); return false; }
+    this.commitStep(before);
+    this.document.set(next);
+    this.selectedIds.set([id]);
+    this.selectedId.set(id);
+    this.activeNodes.set([]);
+    this.focusGroup(null);
+    this.status.set(status);
+    this.changed();
+    return true;
+  }
+  /**
+   * Collapse into an image: a transparent picture that takes the place of the group. The picture
+   * is drawn without the opacity and the blend mode of the group, which the new layer keeps, and
+   * with at least the detail of the pictures it holds.
+   */
+  async collapseToImage(path: string[]): Promise<boolean> {
+    const before = this.document(), obstacle = groupObstacle(before, path);
+    if (obstacle) { this.status.set(obstacle); return false; }
+    if (blendsWithBelow(before, path)) { this.status.set("Objects of this group blend with what is below it, which an image cannot do; collapse it into a single object instead."); return false; }
+    const members = before.layers.filter((layer) => inGroup(layer, path)), ids = members.map((layer) => layer.id), taken = new Set(ids);
+    const { opacity, blend, visible, locked } = groupRecord(before, path.at(-1)!);
+    // Alone, as the groups around it will still act on the picture.
+    const alone = { ...before, blends: undefined, layers: before.layers.map((layer) => taken.has(layer.id) ? { ...layer, groupPath: layer.groupPath!.slice(path.length) } : { ...layer, visible: false }) };
+    const ppi = Math.min(Math.max(DEFAULT_RASTER_OPTIONS.ppi, detailPpi("auto", heldLayers(members), false) ?? 0), Math.max(1, largestPpi(members)));
+    const image = await this.rasterizePng({ ...DEFAULT_RASTER_OPTIONS, ppi }, ids, alone);
+    if (!image) return false;
+    // The document may have changed while the image was drawn; a stale result is not inserted.
+    if (this.document() !== before) { this.status.set("The document changed while converting; convert again."); return false; }
+    const { x, y, width, height } = image.frame;
+    const layer: Layer = { ...newLayer("image", crypto.randomUUID(), { x, y }), width, height, source: image.source, name: this.groupName(path), opacity, blend, visible, locked };
+    return this.applyCollapse(before, replaceGroup(before, path, layer), layer.id, "The group is now an image.");
+  }
+  /** Turns a group collapsed into a single object into a group again. */
+  restoreGroup(id: string): boolean {
+    const before = this.document(), restored = restoreCollapsed(before, id, () => crypto.randomUUID());
+    if (!restored) return false;
+    try {
+      if (restored.document.layers.length > MAX_LAYERS) throw new Error();
+      parseDocument(JSON.stringify(restored.document));
+    } catch { this.status.set("The group cannot be restored here."); return false; }
+    this.commitStep(before);
+    this.document.set(restored.document);
+    this.selectGroup(restored.path);
+    this.status.set("The object is a group again.");
+    this.changed();
+    return true;
+  }
+  /** Copies under new identities, with what their groups have of their own. A member left out for being hidden or locked does not break its group. */
+  private copiesOf(all: readonly Layer[], layers: readonly Layer[]): ReturnType<typeof detachedCopies> & { records: LayerGroup[] } {
+    const ids = new Set(layers.map((layer) => layer.id));
+    const detached = detachedCopies(this.freeOr(all, ids), layers, () => crypto.randomUUID(), [], ids);
+    return { ...detached, records: copiedGroups(this.document().groups, detached.groups) };
+  }
+  private freeOr(all: readonly Layer[], ids: ReadonlySet<string>): Layer[] {
+    return all.filter((layer) => ids.has(layer.id) || (this.isShown(layer) && !this.isEffectivelyLocked(layer)));
+  }
+  private withGroups(document: StudioDocument, records: readonly LayerGroup[]): StudioDocument {
+    return records.length ? { ...document, groups: [...(document.groups ?? []), ...records] } : document;
   }
   readonly lastAreaSelection = signal<AreaSelectionKind>("rectangle");
   readonly areaSelection = signal<SelectionArea | null>(null);
@@ -1214,7 +1426,7 @@ export class EditorService {
     gesture.moved ||= Math.hypot(point.x - area.start.x, point.y - area.start.y) >= 3 / this.zoom();
     if (!gesture.moved) return;
     if (gesture.anchors) { this.selectAnchorsInArea(area, gesture.shift, gesture); return; }
-    const layers = this.document().layers.filter(layer => layer.visible && !layer.guide && !this.isEffectivelyLocked(layer));
+    const layers = this.document().layers.filter(layer => this.isShown(layer) && !layer.guide && !this.isEffectivelyLocked(layer));
     const units = new Map<string, Layer[]>();
     for (const layer of layers) {
       const key = layer.groupPath?.[0] ? "group:" + layer.groupPath[0] : "layer:" + layer.id;
@@ -1423,6 +1635,7 @@ export class EditorService {
   private changed() {
     this.document.set(syncProcedurals(this.document()));
     this.synchronizeBlends();
+    this.document.set(pruneGroups(this.document()));
     this.revision.update((x) => x + 1);
     this.edits.update((x) => x + 1);
     this.renderer.prune(this.document().layers);
@@ -1444,7 +1657,7 @@ export class EditorService {
     if (!this.duplicatingDrag() || !g || !["move", "rotate", "scale", "shear"].includes(g.mode)) return [];
     const ids = new Set(g.ids?.length ? g.ids : [g.id]);
     return g.before.layers
-      .filter((layer) => ids.has(layer.id) && layer.visible && !layer.guide)
+      .filter((layer) => ids.has(layer.id) && this.isShown(layer) && !layer.guide)
       .map((layer) => ({ ...layer, id: layer.id + "__origin", locked: true }));
   }
   private synchronizeBlends() {
@@ -1534,8 +1747,11 @@ export class EditorService {
     let layer = this.selected();
     if (!layer || this.isEffectivelyLocked(layer) || layer.guide) return;
     const keys = Object.keys(patch);
-    const shared = Object.fromEntries(Object.entries(patch).filter(([key]) => SHARED_APPEARANCE.includes(key))) as Partial<Layer>;
-    let own = Object.fromEntries(Object.entries(patch).filter(([key]) => !SHARED_APPEARANCE.includes(key))) as Partial<Layer>;
+    const only = (keys: string[]) => Object.fromEntries(Object.entries(patch).filter(([key]) => keys.includes(key)));
+    const shared: Partial<Layer> = only(SHARED_APPEARANCE);
+    // A group has an opacity and a blend mode of its own, which act on it as a whole.
+    const whole: GroupPatch = only(WHOLE_APPEARANCE), units = this.selectedUnits();
+    let own = Object.fromEntries(Object.entries(patch).filter(([key]) => ![...SHARED_APPEARANCE, ...WHOLE_APPEARANCE].includes(key))) as Partial<Layer>;
     if (!keys.length) return;
     this.commitStep(this.document());
     if (Object.keys(own).length) {
@@ -1556,8 +1772,14 @@ export class EditorService {
       this.expandGeneratedForIds(ids);
       this.document.update((document) => ({
         ...document,
-        layers: document.layers.map((item) => ids.has(item.id) ? this.reflowText({ ...item, ...structuredClone(shared) }) : item),
+        layers: document.layers.map((item) => ids.has(item.id) && !item.collapsed ? this.reflowText({ ...item, ...structuredClone(shared) }) : item),
       }));
+    }
+    if (Object.keys(whole).length) {
+      const ids = new Set(units.layers.filter((item) => !this.isEffectivelyLocked(item) && !item.guide).map((item) => item.id));
+      this.expandGeneratedForIds(ids);
+      this.document.update((document) => ({ ...document, layers: document.layers.map((item) => ids.has(item.id) ? { ...item, ...whole } : item) }));
+      for (const path of units.groups) this.applyToGroup(path, whole);
     }
     this.changed();
   }
@@ -1566,7 +1788,7 @@ export class EditorService {
    * panel does: a path without its brush keeps its plain stroke.
    */
   setBrushStroke(change: Partial<BrushStroke> | null) {
-    const targets = this.selectedLayers().filter((l) => l.kind === "path" && !l.dimension && !l.procedural && !l.guide && !this.isEffectivelyLocked(l));
+    const targets = this.selectedLayers().filter((l) => l.kind === "path" && !l.collapsed && !l.dimension && !l.procedural && !l.guide && !this.isEffectivelyLocked(l));
     if (!targets.length) { this.status.set("Select the paths to brush."); return false; }
     const next = (layer: Layer): BrushStroke | undefined => {
       if (change === null) return undefined;
@@ -1619,13 +1841,17 @@ export class EditorService {
       const groups = new Set(selected.map((l) => l.groupPath?.[0] ?? "layer:" + l.id));
       targets = layers.filter((l) => !l.guide && !groups.has(l.groupPath?.[0] ?? "layer:" + l.id));
     }
-    targets = targets.filter((l) => (key === "locked" ? !l.locked : l.visible));
+    targets = targets.filter((l) => (key === "locked" ? !this.isEffectivelyLocked(l) : this.isShown(l)));
     if (!targets.length) { this.status.set("There is nothing more to change."); return 0; }
     const changed = new Set(targets.map((l) => l.id));
+    // A group selected whole is locked or hidden itself, so its objects keep their own marks.
+    const units = scope === "selection" ? this.selectedUnits() : { groups: [], layers: targets };
+    const own = new Set(units.layers.map((l) => l.id));
     this.commitStep(this.document());
+    for (const path of units.groups) this.applyToGroup(path, key === "locked" ? { locked: true } : { visible: false });
     this.document.update((d) => ({
       ...d,
-      layers: d.layers.map((l) => (changed.has(l.id) ? (key === "locked" ? { ...l, locked: true } : { ...l, visible: false }) : l)),
+      layers: d.layers.map((l) => (changed.has(l.id) && own.has(l.id) ? (key === "locked" ? { ...l, locked: true } : { ...l, visible: false }) : l)),
     }));
     // What was locked or hidden cannot stay selected.
     const kept = this.selectedIds().filter((id) => !changed.has(id));
@@ -1641,16 +1867,18 @@ export class EditorService {
    * and those are what is selected afterwards.
    */
   unlockOrShowAll(key: "locked" | "hidden"): number {
-    const targets = this.document().layers.filter((l) => !l.guide && (key === "locked" ? l.locked : !l.visible));
+    const marks = this.groupMarks()[key];
+    const targets = this.document().layers.filter((l) => !l.guide && ((key === "locked" ? l.locked : !l.visible) || l.groupPath?.some((id) => marks.has(id))));
     if (!targets.length) { this.status.set(key === "locked" ? "There are no locked objects." : "There are no hidden objects."); return 0; }
     const changed = new Set(targets.map((l) => l.id));
     this.commitStep(this.document());
     this.document.update((d) => ({
       ...d,
       layers: d.layers.map((l) => (changed.has(l.id) ? (key === "locked" ? { ...l, locked: false } : { ...l, visible: true }) : l)),
+      ...(d.groups ? { groups: d.groups.map((group) => ({ ...group, ...(key === "locked" ? { locked: false } : { visible: true }) })) } : {}),
     }));
     // The objects that come back are selected, unless they are still hidden or locked.
-    const selectable = this.document().layers.filter((l) => changed.has(l.id) && l.visible && !l.locked).map((l) => l.id);
+    const selectable = this.document().layers.filter((l) => changed.has(l.id) && this.isShown(l) && !this.isEffectivelyLocked(l)).map((l) => l.id);
     this.selectedIds.set(selectable);
     this.selectedId.set(selectable.at(-1) ?? null);
     this.activeNodes.set([]);
@@ -1821,14 +2049,17 @@ export class EditorService {
     this.changed();
   }
   moveOrder(delta: number) {
-    const layers = this.document().layers, id = this.selectedId();
-    const source = layers.find((layer) => layer.id === id);
-    if (!source || !delta) return;
-    const root = source.groupPath?.[0];
-    const selected = new Set(this.selectedLayers().map((layer) => layer.id));
-    const members = layers.map((layer, index) => selected.has(layer.id) || (root && layer.groupPath?.[0] === root) ? index : -1).filter((index) => index >= 0);
-    const target = layers[delta < 0 ? members[0] - 1 : members.at(-1)! + 1];
-    if (target) this.reorderLayer(source.id, target.id, delta < 0 ? "before" : "after");
+    const layers = this.document().layers, units = this.selectedUnits();
+    const items: StackItem[] = [...units.groups.map((group) => ({ group })), ...units.layers.map((layer) => ({ layerId: layer.id }))];
+    if (!items.length || !delta) return;
+    // One step among what shares the group that holds the whole selection.
+    const paths = items.map((item) => this.holders(item)), parent = [...paths[0]];
+    while (parent.length && !paths.every((path) => parent.every((id, index) => path[index] === id))) parent.pop();
+    const entry = (layer: Layer): StackItem => layer.groupPath?.[parent.length] ? { group: layer.groupPath.slice(0, parent.length + 1) } : { layerId: layer.id };
+    const ids = new Set(this.selectedLayers().map((layer) => layer.id)), moving = new Map(layers.filter((layer) => ids.has(layer.id)).map((layer) => [JSON.stringify(entry(layer)), entry(layer)]));
+    const siblings = layers.filter((layer) => inGroup(layer, parent)), held = siblings.flatMap((layer, index) => moving.has(JSON.stringify(entry(layer))) ? [index] : []);
+    const target = siblings[delta < 0 ? held[0] - 1 : held.at(-1)! + 1];
+    if (target) this.moveItems([...moving.values()], entry(target), delta < 0 ? "below" : "above");
   }
   remove() {
     if (this.meshNode() && this.selectedMeshLayer() && this.deleteMeshLines()) return;
@@ -1853,12 +2084,15 @@ export class EditorService {
    * pasted back as layers, which a text clipboard cannot carry faithfully.
    */
   private clipboard: Layer[] = [];
+  /** What the copied groups had of their own when they were copied. */
+  private clipboardGroups: LayerGroup[] = [];
   readonly canPaste = computed(() => { this.revision(); return this.clipboard.length > 0; });
   copySelection(): boolean {
     const layers = this.selectedLayers().filter((layer) => !layer.guide);
     if (!layers.length) return false;
     // The clipboard keeps only the groups selected whole: a member copied alone leaves its group.
-    this.clipboard = clipboardLayers(this.document().layers, layers);
+    this.clipboard = clipboardLayers(this.freeOr(this.document().layers, new Set(layers.map((layer) => layer.id))), layers);
+    this.clipboardGroups = structuredClone(this.document().groups ?? []);
     this.status.set(`Copied ${layers.length} object${layers.length > 1 ? "s" : ""}.`);
     this.revision.update((x) => x + 1);
     return true;
@@ -1885,7 +2119,8 @@ export class EditorService {
     const target = where === "front" && indexes.length ? document.layers[Math.max(...indexes)]
       : where === "back" && indexes.length ? document.layers[Math.min(...indexes)] : null;
     const prefix = target ? contextPath(document.layers, selected, target) : [];
-    const copies = detachedCopies(this.clipboard, this.clipboard, () => crypto.randomUUID(), prefix).copies
+    const detached = detachedCopies(this.clipboard, this.clipboard, () => crypto.randomUUID(), prefix);
+    const copies = detached.copies
       .map((layer) => ({ ...layer, x: layer.x + offset, y: layer.y + offset }));
     // Without a selection the artwork goes to the front, which is where a plain paste lands.
     const at = where === "front"
@@ -1894,7 +2129,7 @@ export class EditorService {
         ? (indexes.length ? Math.min(...indexes) : 0)
         : document.layers.length;
     this.commitStep(document);
-    this.document.set({ ...document, layers: [...document.layers.slice(0, at), ...copies, ...document.layers.slice(at)] });
+    this.document.set(this.withGroups({ ...document, layers: [...document.layers.slice(0, at), ...copies, ...document.layers.slice(at)] }, copiedGroups(this.clipboardGroups, detached.groups)));
     this.selectedIds.set(copies.map((layer) => layer.id));
     this.selectedId.set(copies[0].id);
     this.activeNodes.set([]);
@@ -1946,8 +2181,8 @@ export class EditorService {
     let selection = [...ids];
     if (options.copy) {
       if (before.layers.length + mapped.length > MAX_LAYERS) { this.status.set("The document cannot hold more layers."); return false; }
-      const copies = detachedCopies(before.layers, mapped, () => crypto.randomUUID(), [], ids).copies;
-      next = { ...before, layers: [...before.layers, ...copies] };
+      const { copies, records } = this.copiesOf(before.layers, mapped);
+      next = this.withGroups({ ...before, layers: [...before.layers, ...copies] }, records);
       selection = copies.map((layer) => layer.id);
     } else {
       const byId = new Map(mapped.map((layer) => [layer.id, layer]));
@@ -2004,8 +2239,8 @@ export class EditorService {
     let selection = [...ids];
     if (options.copy) {
       if (before.layers.length + mapped.length > MAX_LAYERS) { this.status.set("The document cannot hold more layers."); return false; }
-      const copies = detachedCopies(before.layers, mapped, () => crypto.randomUUID(), [], ids).copies;
-      next = { ...before, layers: [...before.layers, ...copies] };
+      const { copies, records } = this.copiesOf(before.layers, mapped);
+      next = this.withGroups({ ...before, layers: [...before.layers, ...copies] }, records);
       selection = copies.map((layer) => layer.id);
     } else {
       const byId = new Map(mapped.map((layer) => [layer.id, layer]));
@@ -2202,7 +2437,7 @@ export class EditorService {
   private startLiquify(tool: LiquifyTool, point: Point, modifiers: { shift?: boolean; alt?: boolean }) {
     if (modifiers.alt) { this.liquifyGesture = { before: this.document(), tool, ids: new Set(), curves: new Map(), last: point, resize: { start: point, circle: !!modifiers.shift }, changed: false }; return; }
     const selected = this.selectedLayers().filter((layer) => !layer.guide);
-    const pool = selected.length ? selected : this.document().layers.filter((layer) => layer.visible && !layer.guide);
+    const pool = selected.length ? selected : this.document().layers.filter((layer) => this.isShown(layer) && !layer.guide);
     const targets = pool.filter((layer) => distortable(layer) && !this.isEffectivelyLocked(layer));
     if (!targets.length) { this.status.set("Liquify tools reshape unlocked paths and shapes; text, pictures and symbols are left alone."); return; }
     const curves = new Map(targets.map((layer) => [layer.id, worldCurves(layer) ?? []]));
@@ -2283,7 +2518,7 @@ export class EditorService {
     if (!selected.length) return "Select the objects to put in an envelope.";
     if (selected.some((layer) => this.isEffectivelyLocked(layer))) return "Unlock the objects to put them in an envelope.";
     if (selected.some((layer) => layer.kind === "text")) return "Create outlines of the text first (Ctrl+Shift+O), then make the envelope.";
-    if (selected.some((layer) => !distortable(layer) || layer.envelope)) return "Envelopes hold paths and shapes; pictures, symbols, dimensions, floor-plan objects and envelopes are left out.";
+    if (selected.some((layer) => !distortable(layer) || layer.envelope || layer.collapsed)) return "Envelopes hold paths and shapes; pictures, symbols, dimensions, floor-plan objects and envelopes are left out.";
     let contents = selected, mesh: EnvelopeMesh | null = null;
     const top = selected[selected.length - 1];
     if (kind === "object") {
@@ -2589,7 +2824,7 @@ export class EditorService {
     if (!layer || this.isEffectivelyLocked(layer)) return false;
     if (layer.kind === "text") { this.status.set("Create outlines of the text first (Ctrl+Shift+O), then make the mesh."); return false; }
     const closed = worldCurves(layer)?.filter((path) => path.closed) ?? [];
-    if (!distortable(layer) || layer.envelope || layer.gradientMesh || closed.length !== 1) { this.status.set("A gradient mesh is made from one closed path or shape, not from a compound path, text or a picture."); return false; }
+    if (!distortable(layer) || layer.envelope || layer.collapsed || layer.gradientMesh || closed.length !== 1) { this.status.set("A gradient mesh is made from one closed path or shape, not from a compound path, text or a picture."); return false; }
     if (![options.rows, options.columns].every((n) => Number.isInteger(n) && n >= 1 && n <= 50) || !(options.highlight >= 0 && options.highlight <= 100)) return false;
     const base = layer.fill === "none" ? this.fill() : layer.fill;
     const world = gradientMeshFor(layer, options.rows, options.columns, options.appearance, options.highlight, base === "none" ? "#000000" : base);
@@ -2642,8 +2877,8 @@ export class EditorService {
     let next: StudioDocument;
     let selection: string[];
     if (last.duplicate) {
-      const copies = layers.map((layer) => repeat(layer, crypto.randomUUID()));
-      next = { ...document, layers: [...document.layers, ...copies] };
+      const detached = this.copiesOf(document.layers, layers), copies = detached.copies.map((copy) => repeat(copy, copy.id));
+      next = this.withGroups({ ...document, layers: [...document.layers, ...copies] }, detached.records);
       selection = copies.map((layer) => layer.id);
     } else {
       next = { ...document, layers: document.layers.map((layer) => ids.has(layer.id) ? repeat(layer, layer.id) : layer) };
@@ -2784,9 +3019,14 @@ export class EditorService {
     if (!steps.length) return false;
     const document = this.document();
     if (document.layers.length + steps.length * layers.length > MAX_LAYERS) { this.status.set("The document cannot hold more layers."); return false; }
-    const copies = steps.flatMap((step) => layers.map((layer) => copyLayer(layer, step, centre, crypto.randomUUID())));
+    // Every copy of a group is a group of its own.
+    const series = steps.map((step) => {
+      const detached = this.copiesOf(document.layers, layers);
+      return { copies: detached.copies.map((copy) => copyLayer(copy, step, centre, copy.id)), records: detached.records };
+    });
+    const copies = series.flatMap((part) => part.copies);
     this.commitStep(document);
-    this.document.set({ ...document, layers: [...document.layers, ...copies] });
+    this.document.set(this.withGroups({ ...document, layers: [...document.layers, ...copies] }, series.flatMap((part) => part.records)));
     this.selectedIds.set(copies.map((layer) => layer.id));
     this.selectedId.set(copies[0].id);
     this.activeNodes.set([]);
@@ -2804,7 +3044,7 @@ export class EditorService {
     this.recordTransform({ dx: 20, dy: 20, duplicate: true });
     this.commitStep(this.document());
     // A duplicate keeps only the groups selected whole, renamed; it leaves the groups it was a member of.
-    const detached = detachedCopies(this.document().layers, layers, () => crypto.randomUUID());
+    const detached = this.copiesOf(this.document().layers, layers);
     const groups = detached.groups;
     const copies = detached.copies.map((copy, index) => ({ ...copy, name: layers[index].name + " copy", x: layers[index].x + 20, y: layers[index].y + 20 }));
     const copyIds = new Map(layers.map((layer, index) => [layer.id, copies[index].id]));
@@ -2815,7 +3055,7 @@ export class EditorService {
       const depth = item.groupPath!.indexOf(blend.groupId);
       item.groupPath = [...item.groupPath!.slice(0, depth + 1), step[0]];
     }
-    this.document.update((d) => ({ ...d, layers: [...d.layers, ...copies], ...(blends?.length ? { blends: [...(d.blends ?? []), ...blends] } : {}) }));
+    this.document.update((d) => ({ ...this.withGroups(d, detached.records), layers: [...d.layers, ...copies], ...(blends?.length ? { blends: [...(d.blends ?? []), ...blends] } : {}) }));
     this.selectedIds.set(copies.map((l) => l.id));
     this.selectedId.set(copies.at(-1)!.id);
     this.carryPivot(placed);
@@ -2904,7 +3144,7 @@ export class EditorService {
     if (this.isLiquifyTool(tool)) { this.startLiquify(tool, point, modifiers); return; }
     if (tool === "mesh") {
       // The Mesh tool takes what it clicks on, as Illustrator's does, without selecting it first.
-      const target = pick(this.document().layers.filter((layer) => layer.visible && !layer.guide), point);
+      const target = pick(this.actingLayers().filter((layer) => this.isShown(layer) && !layer.guide), point);
       if (target && !this.isEffectivelyLocked(target) && this.selectedMeshLayer()?.id !== target.id) {
         if (this.meshOf(target)) { this.selectedIds.set([target.id]); this.selectedId.set(target.id); this.meshNode.set(null); }
         else {
@@ -2996,7 +3236,7 @@ export class EditorService {
       return;
     }
     if (tool === "text") {
-      const existing = pick(this.document().layers.filter(layer=>!layer.dimension || this.dimensionsVisible()), point);
+      const existing = pick(this.actingLayers().filter(layer=>!layer.dimension || this.dimensionsVisible()), point);
       if (existing?.kind === "text") {
         this.selectedId.set(existing.id);
         return;
@@ -3008,7 +3248,7 @@ export class EditorService {
       this.selectedLayers().length === 1 &&
       selectedPath?.curves && !selectedPath.dimension && !selectedPath.procedural &&
       !this.isEffectivelyLocked(selectedPath) &&
-      selectedPath.visible &&
+      this.isShown(selectedPath) &&
       this.findCurveNode(selectedPath, point)
     ) {
       this.startPathEdit(point, before, modifiers, "direct");
@@ -3016,7 +3256,7 @@ export class EditorService {
     }
     if (tool === "select" || tool === "rotate") {
       const active = this.selectionLayer();
-      if (active && !this.selectedLayers().some((layer) => this.isEffectivelyLocked(layer)) && active.visible && !active.guide) {
+      if (active && !this.selectedLayers().some((layer) => this.isEffectivelyLocked(layer)) && this.isShown(active) && !active.guide) {
         const p = localPoint(active, point);
         if (
           tool === "rotate" ||
@@ -3062,7 +3302,7 @@ export class EditorService {
           return;
         }
       }
-      const layer = pick(this.document().layers.filter(layer=>!layer.dimension || this.dimensionsVisible()), point);
+      const layer = pick(this.actingLayers().filter(layer=>!layer.dimension || this.dimensionsVisible()), point);
       if (layer && this.isEffectivelyLocked(layer)) return;
       if (layer) {
         if (
@@ -3104,7 +3344,7 @@ export class EditorService {
     }
     if (tool === "brush" || tool === "eraser") {
       let layer = this.selected();
-      if (layer?.locked) {
+      if (layer && this.isEffectivelyLocked(layer)) {
         this.status.set("Unlock the layer first");
         return;
       }
@@ -3502,8 +3742,8 @@ export class EditorService {
     if (!duplicate || !after.length) { this.commitStep(g.before, pivotAtStart); return; }
     const placed = this.pivotMoved() ? this.pivot() : null;
     // A copy left by a drag with Alt leaves the groups its original was only a member of.
-    const copies = detachedCopies(g.before.layers, after, () => crypto.randomUUID(), [], new Set(after.map((layer) => layer.id))).copies;
-    const next = { ...g.before, layers: [...g.before.layers, ...copies] };
+    const { copies, records } = this.copiesOf(g.before.layers, after);
+    const next = this.withGroups({ ...g.before, layers: [...g.before.layers, ...copies] }, records);
     try { parseDocument(JSON.stringify(next)); } catch { this.commitStep(g.before, pivotAtStart); return; }
     this.commitStep(g.before, pivotAtStart);
     this.document.set(next);
@@ -3604,13 +3844,13 @@ export class EditorService {
   }
   selectLayer(id: string, add = false) {
     const layer = this.document().layers.find((l) => l.id === id);
-    if (!layer || this.isEffectivelyLocked(layer) || !layer.visible) return;
+    if (!layer || this.isEffectivelyLocked(layer) || !this.isShown(layer)) return;
     const root = layer.groupPath?.[0],
       members = this.document()
         .layers.filter(
           (l) =>
             (root ? l.groupPath?.[0] === root : l.id === id) &&
-            l.visible &&
+            this.isShown(l) &&
             !this.isEffectivelyLocked(l),
         )
         .map((l) => l.id);
@@ -3635,7 +3875,7 @@ export class EditorService {
   selectAll() {
     this.activeNodes.set([]);
     const ids = this.document()
-      .layers.filter((l) => l.visible && !this.isEffectivelyLocked(l) && !l.guide)
+      .layers.filter((l) => this.isShown(l) && !this.isEffectivelyLocked(l) && !l.guide)
       .map((l) => l.id);
     this.selectedIds.set(ids);
     this.selectedId.set(ids.at(-1) ?? null);
@@ -3680,7 +3920,7 @@ export class EditorService {
   }
   group(ungroup = false, prefix?: string[]) {
     const depth = prefix?.length ? prefix.length - 1 : 0;
-    const layers = prefix?.length ? this.document().layers.filter((layer) => this.inGroup(layer, prefix) && !layer.guide) : this.groupingMembers(this.selectedLayers(), ungroup);
+    const layers = prefix?.length ? this.document().layers.filter((layer) => inGroup(layer, prefix) && !layer.guide) : this.groupingMembers(this.selectedLayers(), ungroup);
     if (!layers.length || layers.some((layer) => this.isEffectivelyLocked(layer)) || (!ungroup && layers.length < 2)) return;
     if (!ungroup && layers.some((layer) => (layer.groupPath?.length ?? 0) >= 16)) return;
     this.commitStep(this.document());
@@ -3688,7 +3928,8 @@ export class EditorService {
     this.document.update((doc) => ({
       ...doc,
       blends: ungroup ? doc.blends?.filter((blend) => !layers.some((layer) => layer.groupPath?.[depth] === blend.groupId)) : doc.blends,
-      layers: doc.layers.map((layer) => ids.has(layer.id) ? {
+      // The objects of a new group come together where the topmost of them is, as in Illustrator.
+      layers: (ungroup ? doc.layers : gatherLayers(doc.layers, ids)).map((layer) => ids.has(layer.id) ? {
         ...layer,
         regroupPath: ungroup ? [...layer.groupPath!] : undefined,
         groupPath: ungroup ? layer.groupPath!.filter((_, index) => index !== depth) : [...(layer.groupPath ?? []).slice(0, depth), group, ...(layer.groupPath ?? []).slice(depth)],
@@ -3921,7 +4162,7 @@ export class EditorService {
   penContinuation(point: Point): { layer: Layer; atStart: boolean } | null {
     const radius = 10 / this.zoom();
     for (const layer of [...this.document().layers].reverse()) {
-      if (layer.guide || layer.dimension || layer.procedural || !layer.visible || this.isEffectivelyLocked(layer)) continue;
+      if (layer.guide || layer.dimension || layer.procedural || !this.isShown(layer) || this.isEffectivelyLocked(layer)) continue;
       const path = layer.curves?.[0];
       if (!path || path.closed || path.nodes.length < 1 || layer.curves!.length !== 1) continue;
       const ends = [{ node: path.nodes[0], atStart: true }, { node: path.nodes.at(-1)!, atStart: false }];
@@ -3935,14 +4176,14 @@ export class EditorService {
   /** The path the Pen is drawing, while it is still one this editor may change. */
   private drawingLayer(): Layer | undefined {
     const layer = this.document().layers.find((l) => l.id === this.penId());
-    if (!layer || this.isEffectivelyLocked(layer) || !layer.visible || layer.guide || !layer.curves?.length) return undefined;
+    if (!layer || this.isEffectivelyLocked(layer) || !this.isShown(layer) || layer.guide || !layer.curves?.length) return undefined;
     return layer;
   }
   /** The open path, other than the one being drawn, with an endpoint under the pointer. */
   private penJoinTarget(point: Point, drawingId: string): { layer: Layer; atStart: boolean } | null {
     const radius = 9 / this.zoom();
     for (const layer of [...this.document().layers].reverse()) {
-      if (layer.id === drawingId || layer.guide || layer.dimension || layer.procedural || !layer.visible || this.isEffectivelyLocked(layer)) continue;
+      if (layer.id === drawingId || layer.guide || layer.dimension || layer.procedural || !this.isShown(layer) || this.isEffectivelyLocked(layer)) continue;
       const path = layer.curves?.[0];
       if (!path || path.closed || path.nodes.length < 1 || layer.curves!.length !== 1) continue;
       for (const end of [{ node: path.nodes[0], atStart: true }, { node: path.nodes.at(-1)!, atStart: false }]) {
@@ -3962,7 +4203,7 @@ export class EditorService {
     | { kind: "add"; layer: Layer; path: number; segment: number; t: number }
     | null {
     for (const layer of [...this.selectedLayers()].reverse()) {
-      if (!layer.curves?.length || layer.kind !== "path" || layer.dimension || layer.procedural || layer.guide || !layer.visible || this.isEffectivelyLocked(layer)) continue;
+      if (!layer.curves?.length || layer.kind !== "path" || layer.dimension || layer.procedural || layer.guide || !this.isShown(layer) || this.isEffectivelyLocked(layer)) continue;
       const radius = 9 / this.zoom();
       for (let pi = 0; pi < layer.curves.length; pi++) {
         const path = layer.curves[pi];
@@ -4177,9 +4418,9 @@ export class EditorService {
    */
   private startConvert(point: Point, before: StudioDocument): boolean {
     const mirrored = this.mirroredLayer();
-    const candidates = mirrored ? [mirrored] : [this.drawingLayer(), ...this.selectedLayers(), pick(this.document().layers, point)];
+    const candidates = mirrored ? [mirrored] : [this.drawingLayer(), ...this.selectedLayers(), pick(this.actingLayers(), point)];
     for (const candidate of candidates) {
-      if (!candidate || this.isEffectivelyLocked(candidate) || !candidate.visible || candidate.guide || candidate.dimension || candidate.procedural) continue;
+      if (!candidate || this.isEffectivelyLocked(candidate) || !this.isShown(candidate) || candidate.guide || candidate.dimension || candidate.procedural) continue;
       if (!["path", "rectangle", "ellipse"].includes(candidate.kind)) continue;
       const layer: Layer = candidate.curves ? candidate : { ...candidate, kind: "path", curves: this.editableCurves(candidate) };
       const hit = this.findCurveNode(layer, point);
@@ -4212,14 +4453,14 @@ export class EditorService {
   }
   /** Whether a press here lands on an object or on an anchor or handle of a selected path. */
   private pointHitsArtwork(point: Point): boolean {
-    if (pick(this.document().layers.filter((layer) => !layer.dimension || this.dimensionsVisible()), point)) return true;
+    if (pick(this.actingLayers().filter((layer) => !layer.dimension || this.dimensionsVisible()), point)) return true;
     return this.selectedLayers().some((layer) => !!layer.curves && !!this.findCurveNode(layer, point));
   }
   /** The Add and Delete Anchor tools: a click on a segment adds, a click on an anchor deletes. */
   private anchorToolClick(point: Point, before: StudioDocument, kind: "add" | "delete") {
-    const candidates = [...this.selectedLayers(), pick(this.document().layers, point)];
+    const candidates = [...this.selectedLayers(), pick(this.actingLayers(), point)];
     for (const candidate of candidates) {
-      if (!candidate || this.isEffectivelyLocked(candidate) || !candidate.visible || candidate.guide || candidate.dimension || candidate.procedural) continue;
+      if (!candidate || this.isEffectivelyLocked(candidate) || !this.isShown(candidate) || candidate.guide || candidate.dimension || candidate.procedural) continue;
       if (!["path", "rectangle", "ellipse"].includes(candidate.kind)) continue;
       const layer: Layer = candidate.curves ? candidate : { ...candidate, kind: "path", curves: this.editableCurves(candidate) };
       if (kind === "delete") {
@@ -4326,7 +4567,7 @@ export class EditorService {
     if (!options.editSelected) return null;
     const radius = options.within / this.zoom();
     for (const layer of [...this.selectedLayers()].reverse()) {
-      if (layer.kind !== "path" || layer.dimension || layer.procedural || layer.guide || !layer.visible || this.isEffectivelyLocked(layer)) continue;
+      if (layer.kind !== "path" || layer.dimension || layer.procedural || layer.guide || !this.isShown(layer) || this.isEffectivelyLocked(layer)) continue;
       if (tool === "paintbrush" && !layer.brushStroke) continue;
       const curves = this.editableCurves(layer);
       const local = localPoint(layer, point);
@@ -4462,8 +4703,8 @@ export class EditorService {
    * over, with the fidelity and smoothness of its options, and leaves the rest alone.
    */
   private startSmoothDrag(point: Point, before: StudioDocument) {
-    const layer = this.selectedLayers().find((l) => l.kind === "path" && !l.dimension && !l.procedural && !l.guide && l.visible && !this.isEffectivelyLocked(l))
-      ?? pick(this.document().layers, point);
+    const layer = this.selectedLayers().find((l) => l.kind === "path" && !l.dimension && !l.procedural && !l.guide && this.isShown(l) && !this.isEffectivelyLocked(l))
+      ?? pick(this.actingLayers(), point);
     if (!layer || layer.kind !== "path" || this.isEffectivelyLocked(layer) || layer.dimension || layer.procedural) { this.status.set("Select a path to smooth."); return; }
     const withCurves = { ...layer, curves: this.editableCurves(layer) };
     this.selectedId.set(layer.id);
@@ -4614,7 +4855,7 @@ export class EditorService {
     const inside = (p: Point) => pointInPolygon(p, polygon);
     const found = new Map<string, string[]>();
     for (const layer of this.document().layers) {
-      if (!layer.visible || layer.guide || layer.dimension || layer.procedural || this.isEffectivelyLocked(layer) || !["path", "rectangle", "ellipse"].includes(layer.kind)) continue;
+      if (!this.isShown(layer) || layer.guide || layer.dimension || layer.procedural || this.isEffectivelyLocked(layer) || !["path", "rectangle", "ellipse"].includes(layer.kind)) continue;
       const curves = this.editableCurves(layer);
       const keys: string[] = [];
       curves.forEach((path, pi) => path.nodes.forEach((node, ni) => { if (inside(worldPoint(layer, node.point))) keys.push(`${pi}:${ni}`); }));
@@ -4651,7 +4892,7 @@ export class EditorService {
   private startReshape(point: Point, before: StudioDocument, modifiers: { shift?: boolean }) {
     let layer = this.selected();
     if (!layer || !["path", "rectangle", "ellipse"].includes(layer.kind) || this.isEffectivelyLocked(layer) || layer.dimension || layer.procedural) {
-      const picked = pick(this.document().layers, point);
+      const picked = pick(this.actingLayers(), point);
       if (!picked || !["path", "rectangle", "ellipse"].includes(picked.kind) || this.isEffectivelyLocked(picked)) { this.status.set("Select the path to reshape."); return; }
       this.selectedIds.set([picked.id]);
       this.selectedId.set(picked.id);
@@ -4706,7 +4947,7 @@ export class EditorService {
    * to the outermost one. Shift adds to what is selected.
    */
   private groupSelectClick(point: Point, before: StudioDocument, modifiers: { shift?: boolean }) {
-    const layer = pick(this.document().layers.filter((l) => !l.dimension || this.dimensionsVisible()), point);
+    const layer = pick(this.actingLayers().filter((l) => !l.dimension || this.dimensionsVisible()), point);
     if (!layer || this.isEffectivelyLocked(layer)) {
       if (!modifiers.shift) { this.selectedIds.set([]); this.selectedId.set(null); }
       this.groupLevel = null;
@@ -4727,6 +4968,7 @@ export class EditorService {
     this.selectedId.set(layer.id);
     this.activeNodes.set([]);
     this.otherAnchors.set({});
+    if (!modifiers.shift) this.focusGroup(level === 0 ? null : groups.slice(0, groups.length - level + 1));
     const active = this.selectionLayer();
     if (active) this.gesture = { before, start: point, last: point, id: active.id, points: [], original: structuredClone(active), mode: "move", ids: this.selectedLayers().filter((l) => !l.guide).map((l) => l.id) };
   }
@@ -4792,9 +5034,9 @@ export class EditorService {
   }
   /** The path under the pointer, in a shape this editor can cut. */
   private cuttableLayer(point: Point): Layer | null {
-    const candidates = [this.selected(), pick(this.document().layers, point)];
+    const candidates = [this.selected(), pick(this.actingLayers(), point)];
     for (const candidate of candidates) {
-      if (!candidate || this.isEffectivelyLocked(candidate) || !candidate.visible || candidate.guide) continue;
+      if (!candidate || this.isEffectivelyLocked(candidate) || !this.isShown(candidate) || candidate.guide) continue;
       if (candidate.dimension || candidate.procedural || ["image", "text"].includes(candidate.kind)) continue;
       const curves = this.editableCurves(candidate);
       if (!curves.length) continue;
@@ -4847,7 +5089,7 @@ export class EditorService {
     this.clearCut();
     // The frontmost object the line divides is the one that is cut.
     const targets = [...(this.selectedLayers().length ? this.selectedLayers() : this.document().layers)].reverse().filter(
-      (layer) => !this.isEffectivelyLocked(layer) && layer.visible && !layer.guide && !layer.dimension
+      (layer) => !this.isEffectivelyLocked(layer) && this.isShown(layer) && !layer.guide && !layer.dimension
         && !layer.procedural && layer.kind !== "text");
     for (const layer of targets) {
       if (layer.kind === "image") {
@@ -4909,7 +5151,7 @@ export class EditorService {
   /** Reads and writes pictures; it needs nothing injected, so the editor owns its own. */
   pictures: Pick<AgentPixelsService, "read" | "write"> = new AgentPixelsService();
   private editablePicture(layer: Layer | null | undefined): layer is Layer {
-    return layer?.kind === "image" && layer.visible && !layer.guide && !this.isEffectivelyLocked(layer);
+    return layer?.kind === "image" && this.isShown(layer) && !layer.guide && !this.isEffectivelyLocked(layer);
   }
   /** A picture of a blend keeps its steps in place, so it is not divided. */
   private cuttablePicture(layer: Layer | null | undefined): layer is Layer {
@@ -4917,7 +5159,7 @@ export class EditorService {
       && !this.document().blends?.some((blend) => [...blend.backIds, ...blend.frontIds, ...blend.stepIds.flat()].includes(layer.id));
   }
   private pictureEdgeAt(point: Point): { layer: Layer; point: Point } | null {
-    for (const layer of [this.selected(), pick(this.document().layers, point)]) {
+    for (const layer of [this.selected(), pick(this.actingLayers(), point)]) {
       if (!this.cuttablePicture(layer)) continue;
       const near = nearestEdge(layer, localPoint(layer, point));
       if (near.distance <= 12 / this.zoom()) return { layer, point: worldPoint(layer, near.point) };
@@ -4995,7 +5237,7 @@ export class EditorService {
     const handle = frame?.handles.map((item) => ({ id: item.id, distance: Math.hypot(item.x - point.x, item.y - point.y) }))
       .filter((item) => item.distance <= reach).sort((a, b) => a.distance - b.distance)[0];
     if (!handle) {
-      const inside = frame && hitTest(frame.layer, point), other = inside ? undefined : pick(this.document().layers.filter((layer) => layer.kind === "image"), point);
+      const inside = frame && hitTest(frame.layer, point), other = inside ? undefined : pick(this.actingLayers().filter((layer) => layer.kind === "image"), point);
       if (!inside && this.editablePicture(other) && other.id !== frame?.layer.id) {
         this.selectedIds.set([other.id]);
         this.selectedId.set(other.id);
@@ -5069,7 +5311,7 @@ export class EditorService {
     tool = this.tool(),
   ) {
     const editable = (candidate: Layer | null | undefined): Layer | null => {
-      if (!candidate || this.isEffectivelyLocked(candidate) || !candidate.visible || candidate.guide || candidate.dimension || candidate.procedural) return null;
+      if (!candidate || this.isEffectivelyLocked(candidate) || !this.isShown(candidate) || candidate.guide || candidate.dimension || candidate.procedural) return null;
       if (!["path", "rectangle", "ellipse"].includes(candidate.kind)) return null;
       return candidate.curves ? candidate : { ...candidate, kind: "path", curves: this.editableCurves(candidate) };
     };
@@ -5089,7 +5331,7 @@ export class EditorService {
         if (segment) { layer = candidate; break; }
       }
     }
-    const picked = !layer ? pick(this.document().layers.filter((l) => !l.dimension || this.dimensionsVisible()), point) ?? null : null;
+    const picked = !layer ? pick(this.actingLayers().filter((l) => !l.dimension || this.dimensionsVisible()), point) ?? null : null;
     if (!layer && picked) {
       layer = editable(picked);
       if (layer) {
@@ -5427,7 +5669,7 @@ export class EditorService {
   }
   /** Select > Object > Stray Points: paths made of a single anchor. */
   selectStrayPoints(): number {
-    const stray = this.document().layers.filter((l) => l.kind === "path" && !l.guide && !l.dimension && !l.procedural && l.visible && !this.isEffectivelyLocked(l)
+    const stray = this.document().layers.filter((l) => l.kind === "path" && !l.guide && !l.dimension && !l.procedural && this.isShown(l) && !this.isEffectivelyLocked(l)
       && ((l.curves && l.curves.every((c) => c.nodes.length <= 1)) || (!l.curves && l.points.length <= 1)));
     this.selectedIds.set(stray.map((l) => l.id));
     this.selectedId.set(stray.at(-1)?.id ?? null);
@@ -5726,7 +5968,7 @@ export class EditorService {
   private eraserMarquee = false;
   /** The layers the Eraser works on: the selected ones, or every one when nothing is selected. */
   private eraserLayers(): Layer[] {
-    const vector = (l: Layer) => l.visible && !l.guide && !l.dimension && !l.procedural && !this.isEffectivelyLocked(l) && ["path", "rectangle", "ellipse"].includes(l.kind);
+    const vector = (l: Layer) => this.isShown(l) && !l.guide && !l.dimension && !l.procedural && !this.isEffectivelyLocked(l) && ["path", "rectangle", "ellipse"].includes(l.kind);
     const selected = this.selectedLayers();
     return (selected.length ? selected : this.document().layers).filter(vector);
   }
@@ -5820,6 +6062,7 @@ export class EditorService {
   defineSymbol() {
     const layer = this.selected();
     if (!layer || this.isEffectivelyLocked(layer) || layer.guide || layer.dimension || layer.procedural) return;
+    if (layer.collapsed) { this.status.set("A group collapsed into a single object cannot be a symbol."); return; }
     const symbols = this.document().symbols ?? [];
     if (symbols.length >= 100) return;
     this.commitStep(this.document());
@@ -5930,7 +6173,7 @@ export class EditorService {
       this.document.update((d) => ({ ...d, symbols: [...d.symbols!, copy] }));
       this.activeSymbol.set(copy.id);
     }
-    if (action === "redefine" && symbol) {
+    if (action === "redefine" && symbol && !layer.collapsed) {
       const template = structuredClone(layer);
       delete template.symbolId;
       delete template.groupPath;
@@ -6026,7 +6269,7 @@ export class EditorService {
           ...d,
           layers: d.layers.filter(
             (l) =>
-              l.locked ||
+              this.isEffectivelyLocked(l) ||
               l.symbolId !== this.activeSymbol() ||
               Math.hypot(
                 l.x + l.width / 2 - point.x,
@@ -6042,7 +6285,7 @@ export class EditorService {
         layers: d.layers.map((l) =>
           l.symbolId === this.activeSymbol() &&
           !this.isEffectivelyLocked(l) &&
-          l.visible &&
+          this.isShown(l) &&
           Math.hypot(
             l.x + l.width / 2 - point.x,
             l.y + l.height / 2 - point.y,
@@ -6186,9 +6429,8 @@ export class EditorService {
    * document. The AI Tools use it for the previews they attach. Returns null, with the
    * reason in the status line, when nothing would be drawn or the image is too large.
    */
-  async rasterizePng(options: RasterOptions = DEFAULT_RASTER_OPTIONS, selectedIds = this.selectedLayers().map((layer) => layer.id)) {
+  async rasterizePng(options: RasterOptions = DEFAULT_RASTER_OPTIONS, selectedIds = this.selectedLayers().map((layer) => layer.id), document = this.document()) {
     if (!validRasterOptions(options)) { this.status.set("Choose a resolution and a margin within their limits."); return null; }
-    const document = this.document();
     const target = rasterTarget(document, selectedIds);
     if (!target) { this.status.set("There is nothing visible to convert."); return null; }
     const scale = rasterScale(options.ppi);
@@ -6245,7 +6487,7 @@ export class EditorService {
    * there is nothing to send.
    */
   async agentContext(scope: "selection" | "document", ppi = 144, vector = false): Promise<{ selectionPng?: string; documentPng?: string; selectionData?: string; selectionSvg?: string; frame: Frame; count: number } | null> {
-    const selected = this.selectedLayers().filter((layer) => !layer.guide && layer.visible);
+    const selected = this.selectedLayers().filter((layer) => !layer.guide && this.isShown(layer));
     if (scope === "selection" && !selected.length) { this.status.set("Select objects, or choose the whole document as the context."); return null; }
     const document = await this.rasterizePng({ ppi: 96, antialias: "art", margin: 0 }, []);
     if (scope === "document") {
@@ -6254,12 +6496,12 @@ export class EditorService {
       const frame = { x: 0, y: 0, width: page.width, height: page.height };
       // A vector request also carries the drawing itself as SVG, so the model edits real geometry.
       // Pictures travel in the PNG only; the model traces them from there.
-      const selectionSvg = vector ? contextSvg(svgExport({ ...page, layers: page.layers.filter((layer) => layer.source === "") }), frame, true) : undefined;
+      const selectionSvg = vector ? contextSvg(svgExport({ ...page, layers: page.layers.filter((layer) => !hasPicture(layer)) }), frame, true) : undefined;
       return { documentPng: document.source, frame, count: 0, ...(selectionSvg ? { selectionSvg } : {}) };
     }
     const selection = await this.rasterizePng({ ppi, antialias: "art", margin: 0 }, selected.map((layer) => layer.id));
     if (!selection) return null;
-    const shapes = selected.filter((layer) => layer.source === "");
+    const shapes = selected.filter((layer) => !hasPicture(layer));
     const selectionSvg = vector && shapes.length ? contextSvg(svgExport({ ...this.document(), layers: shapes }), selection.frame, false) : undefined;
     return { selectionPng: selection.source, documentPng: document?.source, selectionData: contextData(selected), frame: selection.frame, count: selected.length,
       ...(selectionSvg ? { selectionSvg } : {}) };
@@ -6299,7 +6541,7 @@ export class EditorService {
   }
   /** The objects a request of the agent tools is about: the selected ones or all, when they are drawn. */
   agentLayers(scope: "selection" | "document"): Layer[] {
-    return (scope === "selection" ? this.selectedLayers() : this.document().layers).filter((layer) => !layer.guide && layer.visible);
+    return (scope === "selection" ? this.selectedLayers() : this.document().layers).filter((layer) => !layer.guide && this.isShown(layer));
   }
   /** Where a result goes: above the topmost selected object, outside its groups, or at the top. */
   private agentInsertIndex(layers: readonly Layer[], over: readonly string[] = this.selectedLayers().map((layer) => layer.id)): number {
@@ -6320,12 +6562,12 @@ export class EditorService {
     const at = under >= 0 ? under : this.agentInsertIndex(layers, place.over);
     return this.insertAgentLayers(created, "The result was inserted as a new object.", at, place.select ?? true) ? created.map((layer) => layer.id) : null;
   }
-  private insertAgentLayers(created: Layer[], status: string, at?: number, select = true): boolean {
+  private insertAgentLayers(created: Layer[], status: string, at?: number, select = true, groups: LayerGroup[] = []): boolean {
     const before = this.document();
     if (before.layers.length + created.length > MAX_LAYERS) { this.status.set("The document cannot hold more layers."); return false; }
     const layers = [...before.layers];
     layers.splice(at ?? this.agentInsertIndex(before.layers), 0, ...created);
-    const next = { ...before, layers };
+    const next = this.withGroups({ ...before, layers }, groups);
     try { parseDocument(JSON.stringify(next)); } catch { this.status.set("The result cannot be placed in this document."); return false; }
     this.commitStep(before);
     this.document.set(next);
@@ -6349,9 +6591,9 @@ export class EditorService {
     let imported;
     try { imported = importSvg(svg, { name: name.slice(0, 80) }); } catch { this.status.set("The drawing the model returned cannot be read."); return false; }
     if (!imported.layers.length) { this.status.set("The drawing the model returned is empty."); return false; }
-    const { layers, left } = placeDrawing(imported.layers, frame);
+    const placed = placeDrawing(imported.layers, frame), left = placed.left, { layers, groups } = namedGroups(placed.layers, () => crypto.randomUUID());
     if (!layers.length) { this.status.set("The drawing the model returned cannot be read."); return false; }
-    return this.insertAgentLayers(layers, left ? "The result was inserted as editable paths, without the parts that could not be read." : "The result was inserted as editable paths.");
+    return this.insertAgentLayers(layers, left ? "The result was inserted as editable paths, without the parts that could not be read." : "The result was inserted as editable paths.", undefined, true, groups);
   }
   /**
    * Imports a drawing or an image. The file is data: vector readers parse it in the domain,
@@ -6417,7 +6659,8 @@ export class EditorService {
     if (!result.layers.length) throw new Error("The drawing has no content this editor can place.");
     const document = this.document();
     if (document.layers.length + result.layers.length > MAX_LAYERS) throw new Error("The document cannot hold more layers.");
-    const next = { ...document, layers: [...document.layers, ...result.layers] };
+    const placed = namedGroups(result.layers, () => crypto.randomUUID());
+    const next = this.withGroups({ ...document, layers: [...document.layers, ...placed.layers] }, placed.groups);
     parseDocument(JSON.stringify(next));
     this.commitStep(document);
     this.document.set(next);
@@ -6522,7 +6765,7 @@ export class EditorService {
    */
   private async pdfImages(document: StudioDocument): Promise<Record<string, PdfImage>> {
     const images: Record<string, PdfImage> = {};
-    for (const layer of document.layers) {
+    for (const layer of resolveGroups(materializeCollapsed(document)).layers) {
       if (layer.kind !== "image" || !layer.source || !layer.visible) continue;
       try {
         // The source is decoded by an image element, which needs no network API and is

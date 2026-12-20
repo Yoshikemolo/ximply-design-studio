@@ -518,14 +518,14 @@ describe('expired access tokens', () => {
 });
 
 describe('tier colours', () => {
-  it('gives the header badge the tone of the tier, Pro blue for the super administrator, and no red to any tier', async () => {
+  it('gives the header badge the tone of the tier, its own for an administrator without a licence, and no red to any tier', async () => {
     const { AppComponent } = await import('../src/app/app.component');
     const { signal } = await import('@angular/core');
     const badge = (licensed: boolean, tier: string | null, admin: boolean) => Object.assign(Object.create(AppComponent.prototype), {
       session: { licensed: () => licensed, isAdmin: () => admin, session: () => ({ licence: { tier } }) }, locale: signal('en'),
     });
     expect(badge(false, null, false).modeTone()).toBe('demo');
-    expect(badge(true, null, true).modeTone()).toBe('pro');
+    expect(badge(true, null, true).modeTone()).toBe('admin');
     expect(badge(true, 'studio', false).modeTone()).toBe('studio');
     const styles = readFileSync('packages/design-system/styles/studio.scss', 'utf-8');
     const tones = [...styles.matchAll(/\[data-tone="(\w+)"\] \{ --tone: (#[0-9a-f]{6}); \}/g)].map(([, name, colour]) => [name, colour]);

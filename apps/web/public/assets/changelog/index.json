@@ -1,11 +1,88 @@
 {
-  "currentVersion": "0.19.3",
+  "currentVersion": "0.20.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "b6f77aae5f066cc5f5e8aa54699d8dcc84a96387007299d30cb78a4f3f7fd6ae"
   },
   "entries": [
+    {
+      "version": "0.20.0",
+      "date": "2026-12-20",
+      "summary": "Groups open and close in the Layers panel, have their own name and transparency, and collapse into one object or an image",
+      "breakingChanges": [
+        "Documents with groups that have a name, transparency, a lock or hiding of their own, or with a group collapsed into a single object, are not fully readable by 0.19.3 and earlier: their API refuses them, and their editor leaves those properties out and shows nothing for the single object (ADR-0042, proposed). Migration: to use such a document in an earlier version, turn single objects back into groups, show and unlock the groups, and set their opacity and blend mode on the objects. Documents from earlier versions open as they were."
+      ],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Groups are rows of the Layers panel that open and close, with the groups inside them."
+        },
+        {
+          "type": "Feature",
+          "description": "A group has its own name. Double-click its row, or choose Rename in its menu. Objects can be renamed the same way."
+        },
+        {
+          "type": "Feature",
+          "description": "A group has its own opacity and blend mode, which act on it as a whole: its objects do not show through each other. Select the group and change them in Properties."
+        },
+        {
+          "type": "Feature",
+          "description": "Hide or lock a whole group. When you show or unlock it, each object is as you left it."
+        },
+        {
+          "type": "Feature",
+          "description": "Drag a group to another place in the stack, or drag objects into it and out of it."
+        },
+        {
+          "type": "Feature",
+          "description": "Collapse into a single object, in the menu of a group: it looks the same, stays sharp at any size, and Turn back into a group undoes it whenever you want."
+        },
+        {
+          "type": "Feature",
+          "description": "Collapse into an image, in the same menu: a picture with a transparent background takes the place of the group."
+        },
+        {
+          "type": "Improvement",
+          "description": "Clicking an object inside a group, in the Layers panel, selects that object alone."
+        },
+        {
+          "type": "Improvement",
+          "description": "The objects of a new group come together in the stack, where the topmost of them was."
+        },
+        {
+          "type": "Improvement",
+          "description": "Drawings you import keep the names of their groups, and you can change them."
+        },
+        {
+          "type": "Improvement",
+          "description": "Duplicating a group in series makes each copy a separate group."
+        },
+        {
+          "type": "Improvement",
+          "description": "Bring forward and Send backward move an object of a group within its group."
+        },
+        {
+          "type": "Improvement",
+          "description": "The badge beside the logo says Admin, instead of Pro, for an administrator without a licence."
+        },
+        {
+          "type": "Fix",
+          "description": "The menu of a row in the Layers panel no longer closes by itself when the panel moves."
+        },
+        {
+          "type": "Security",
+          "description": "The server checks the properties of groups and the contents of single objects as strictly as the rest of a document."
+        },
+        {
+          "type": "Engineering",
+          "description": "Canvas, PNG, SVG, PDF and converted pictures draw from the same derived document. PDF uses transparency groups."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.20.0.md",
+      "source": "doc/changelog/0.20.0.md"
+    },
     {
       "version": "0.19.3",
       "date": "2026-12-20",

@@ -13,13 +13,16 @@ const DRAWING = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100
   + '<circle cx="70" cy="70" r="10" fill="url(#missing)"/></svg>';
 
 beforeEach(() => localStorage.clear());
+/** The names of the groups the first object is in, outermost first. */
+const groupNames = (e: EditorService) => e.document().layers[0].groupPath!.map((id) => e.document().groups?.find((group) => group.id === id)?.name);
+
 describe('vector import', () => {
   it('places an imported drawing as one undoable step and selects it', async () => {
     const e = new EditorService();
     await e.importFile(file('Plan.svg', DRAWING, 'image/svg+xml'));
     expect(e.document().layers).toHaveLength(2);
     expect(e.selectedLayers().map((layer) => layer.kind)).toEqual(['path', 'path']);
-    expect(e.document().layers[0].groupPath?.[0]).toBe('Plan.svg');
+    expect(groupNames(e)[0]).toBe('Plan.svg');
     const rectangle = e.document().layers[0];
     expect([rectangle.x, rectangle.y, rectangle.width, rectangle.height]).toEqual([10, 10, 30, 20]);
     expect(rectangle.fill).toBe('#112233');
@@ -52,7 +55,7 @@ describe('vector import', () => {
     const [placed] = fresh.document().layers;
     expect([Math.round(placed.x), Math.round(placed.y)]).toEqual([10, 20]);
     expect(placed.fill).toBe('#00ff00');
-    expect(placed.groupPath).toEqual(['Art.ai']);
+    expect(groupNames(fresh)).toEqual(['Art.ai']);
   });
 
   it('refuses the formats it cannot read and keeps the document untouched', async () => {
@@ -74,7 +77,7 @@ describe('vector import', () => {
       '10', '0', '20', '0', '11', '80', '21', '60', '0', 'ENDSEC', '0', 'EOF'].join(String.fromCharCode(10));
     await e.importFile(file('House.dxf', drawing));
     expect(e.document().layers).toHaveLength(1);
-    expect(e.document().layers[0].groupPath).toEqual(['House.dxf', 'walls']);
+    expect(groupNames(e)).toEqual(['House.dxf', 'walls']);
     expect(e.status()).toContain('Imported 1 objects');
     expect(() => parseDocument(JSON.stringify(e.document()))).not.toThrow();
     e.undo();
@@ -90,7 +93,7 @@ describe('vector import', () => {
     expect(e.document().layers).toHaveLength(1);
     const [placed] = e.document().layers;
     expect(placed.fill).toBe('#ff0000');
-    expect(placed.groupPath).toEqual(['Logo.eps']);
+    expect(groupNames(e)).toEqual(['Logo.eps']);
     expect(() => parseDocument(JSON.stringify(e.document()))).not.toThrow();
   });
 

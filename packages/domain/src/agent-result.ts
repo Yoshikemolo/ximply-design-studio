@@ -1,5 +1,6 @@
 import { Affine, affineLayers } from "./affine";
 import { selectionBounds } from "./arrange";
+import { heldLayers } from "./collapsed-group";
 import { blankDocument, Layer, MIN_LAYER_SIZE, parseDocument } from "./document";
 
 /** The context and results of the agent tools (FEAT-0029): pure pieces the editor composes. */
@@ -52,12 +53,9 @@ export function placeDrawing(drawing: readonly Layer[], frame: Frame): { layers:
  * pictures, which travel as images, and within a size the request can carry.
  */
 export function contextData(layers: readonly Layer[], limit = 200_000): string {
-  const light = layers.map((layer) => {
-    const copy: Record<string, unknown> = { ...layer };
-    if (layer.source) copy["source"] = "[picture sent as an image]";
-    return copy;
-  });
-  const text = JSON.stringify(light);
+  const light = (layer: Layer): Record<string, unknown> => ({ ...layer, ...(layer.source ? { source: "[picture sent as an image]" } : {}),
+    ...(layer.collapsed ? { collapsed: { ...layer.collapsed, layers: layer.collapsed.layers.map(light) } } : {}) });
+  const text = JSON.stringify(layers.map(light));
   return text.length <= limit ? text : text.slice(0, limit);
 }
 
@@ -77,8 +75,10 @@ export function pngSize(dataUrl: string): { width: number; height: number } | nu
 
 /** Whether a context holds pictures: a vector result would then mean tracing them, which is not offered yet. */
 export function hasPictures(layers: readonly Layer[]): boolean {
-  return layers.some((layer) => layer.visible && !layer.guide && layer.source !== "");
+  return layers.some((layer) => layer.visible && !layer.guide && hasPicture(layer));
 }
+/** Whether an object is a picture, or a collapsed group that holds one. */
+export const hasPicture = (layer: Layer): boolean => heldLayers([layer]).some((item) => item.source !== "");
 
 /**
  * The source SVG sent with a vector request: the exported drawing framed on the context, without

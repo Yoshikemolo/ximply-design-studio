@@ -45,3 +45,4 @@
 | [Git operations executed by the API service](ADR-0039.md) |
 | [GitHub access through the Keycloak identity](ADR-0040.md) |
 | [Demo and advanced modes with licences kept in Keycloak](ADR-0041.md) |
+| [Group records and collapsed groups in the native format](ADR-0042.md) |

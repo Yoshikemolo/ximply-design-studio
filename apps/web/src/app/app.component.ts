@@ -53,6 +53,7 @@ import type { SpatialPreview } from "./spatial";
 /** The commands a text field keeps for itself, because they edit the text it holds. */
 const FIELD_COMMANDS = ["undo", "redo", "copy", "cut", "paste", "pasteInFront", "pasteInBack", "selectAll", "remove", "finish", "cancel", "panHold"];
 import { EditorService, ContextAction, ContextTarget } from "./editor.service";
+import { groupTitle, inGroup, stackRows, type LayerGroup, type StackItem, type StackPlace, type StackRow } from "../../../../packages/domain/src/groups";
 import { ContextMenuComponent, ContextMenuEntry } from "./context-menu.component";
 import { SmartTableComponent } from "./smart-table.component";
 import { TOOLS, ToolId, TOOL_FAMILIES, ToolFamily } from "./tools";
@@ -180,7 +181,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     { key: "paragraphSpacing", label: "Paragraph spacing", icon: "text-paragraph-spacing", min: 0, max: 2000, hint: "Extra space after an explicit line break." },
     { key: "baselineShift", label: "Baseline shift", icon: "text-baseline-shift", min: -1000, max: 1000, hint: "Positive values raise the text baseline." },
   ] as const;
-  readonly contextMenu = signal<{ target: ContextTarget; x: number; y: number } | null>(null);
+  readonly contextMenu = signal<{ target: ContextTarget; x: number; y: number; row?: string } | null>(null);
   readonly units = measurementUnits;
   readonly fontUnits = measurementUnits;
   readonly styleScopes = [
@@ -396,7 +397,10 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   readonly symbolName = signal("");
   private spaceHeld = false;
   private panKey = "";
+  private contextOpenedAt = 0;
   private readonly contextScrollHandler = (event: Event) => {
+    // Opening a menu selects what it is about, and the properties that then show move the panel under it.
+    if (event.timeStamp - this.contextOpenedAt < 250) return;
     if (!(event.target instanceof Element) || !event.target.closest("xds-context-menu")) this.dismissContext();
   };
   private readonly wheelHandler = (event: WheelEvent) =>
@@ -537,17 +541,25 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     if (this.nativeEditingTarget(event)) return;
     event.preventDefault();
     event.stopPropagation();
-    this.showContext(this.editor.contextForLayer(id, false), event);
+    this.showContext(this.editor.contextForLayer(id, false), event, id);
+  }
+  openGroupContext(event: MouseEvent, row: Extract<StackRow, { kind: "group" }>) {
+    if (this.nativeEditingTarget(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.showContext(this.editor.contextForGroup(row.path), event, row.key);
   }
   private nativeEditingTarget(event: MouseEvent) {
     return event.target instanceof Element && !!event.target.closest('input,textarea,select,[contenteditable="true"]');
   }
-  private showContext(target: ContextTarget | null, event: MouseEvent) {
+  /** `row` is the row of the Layers panel the menu was opened from, where a name can be typed. */
+  private showContext(target: ContextTarget | null, event: MouseEvent, row?: string) {
     this.dismissMenus();
     this.flyout.set(null);
     this.paintPicker.set(null);
     this.cursorPoint.set(null);
-    this.contextMenu.set(target ? { target, x: event.clientX, y: event.clientY } : null);
+    this.contextOpenedAt = event.timeStamp;
+    this.contextMenu.set(target ? { target, x: event.clientX, y: event.clientY, ...(row ? { row } : {}) } : null);
   }
   contextEntries(): ContextMenuEntry[] {
     const context = this.contextMenu();
@@ -566,6 +578,10 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       group: { label: "Group", section: "group", command: "group" },
       ungroup: { label: "Ungroup", section: "group", command: "ungroup" },
       regroup: { label: "Regroup", section: "group", command: "regroup" },
+      collapseObject: { label: "Collapse into a single object", section: "collapse" },
+      collapseImage: { label: "Collapse into an image", section: "collapse" },
+      restoreGroup: { label: "Turn back into a group", section: "collapse" },
+      rename: { label: "Rename", section: "name" },
       hide: { label: "Hide", section: "visibility" },
       show: { label: "Show", section: "visibility" },
       backward: { label: "Send backward", section: "order" },
@@ -581,7 +597,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       expandOutgoing: { label: "Extend outgoing handle", section: "handles" },
       deleteNode: { label: "Delete anchor", section: "edit" },
     };
-    return this.editor.contextActions(context.target).map(action => {
+    return this.editor.contextActions(context.target).filter(action => action.id !== "rename" || context.row).map(action => {
       const definition = definitions[action.id];
       return { id: action.id, label: this.t(definition.label), section: definition.section, disabled: !action.enabled, shortcut: definition.command ? this.shortcut(definition.command) : undefined,
         destructive: action.id === "delete" || action.id === "deleteNode" };
@@ -591,6 +607,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     const context = this.contextMenu();
     const enabled = context && this.contextEntries().some(entry => entry.id === action && !entry.disabled);
     this.dismissContext();
+    if (context?.row && enabled && action === "rename") { this.startRename(context.row); return; }
     if (context && enabled && action === "duplicateSeries") { this.openArrayDialog(); return; }
     if (context && enabled && (action === "displacement" || action === "rotation")) { this.openTransformDialog(action); return; }
     if (context && enabled) this.editor.runContextAction(context.target, action as ContextAction);
@@ -1227,13 +1244,13 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   /** The colour of the badge after the logo, the same as the tier badges of administration. */
   modeTone() {
     if (!this.session.licensed()) return "demo";
-    // The super administrator without a licence shows Pro, in its blue; red never marks a tier.
-    return this.session.session()?.licence.tier ?? "pro";
+    return this.session.session()?.licence.tier ?? "admin";
   }
-  /** The badge after the logo: the tier of a valid licence, Pro for the super administrator, or Demo. */
+  /** The badge after the logo: the tier of a valid licence, Admin for an administrator without one, or Demo. */
   modeBadge() {
     if (!this.session.licensed()) return this.t("Demo");
-    return this.tierLabel(this.session.session()?.licence.tier ?? "pro");
+    const tier = this.session.session()?.licence.tier;
+    return tier ? this.tierLabel(tier) : this.t("Admin");
   }
   readonly licenceMenuOpen = signal(false);
   licenceMenuToggled(open: boolean, popover: HTMLElement) {
@@ -1694,7 +1711,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   }
   strokeAlignmentAvailable() {
     if (this.usesStyleDefaults()) return true;
-    const layers = this.editor.selectedLayers().filter(layer => !layer.guide && !layer.locked);
+    const layers = this.editor.selectedLayers().filter(layer => !layer.guide && !this.editor.isEffectivelyLocked(layer));
     return !layers.length || layers.some(layer => layer.kind === "rectangle" || layer.kind === "ellipse" || layer.curves?.some(path => path.closed));
   }
   setStrokeOption(key: keyof StrokeStyle, value: string) {
@@ -1933,13 +1950,93 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     this.draggingGuideId.set(null);
     if (drag?.element.hasPointerCapture(drag.pointerId)) drag.element.releasePointerCapture(drag.pointerId);
   }
-  dragLayer(event: DragEvent, id: string) { event.stopPropagation(); event.dataTransfer?.setData("text/x-xds-layer", id); }
-  dropLayer(event: DragEvent, id: string) {
+  /** Rows of the Layers panel: the stack from the top, with the content of the groups that are open. */
+  private readonly openGroups = signal<ReadonlySet<string>>(new Set());
+  readonly layerRows = computed(() => stackRows(this.editor.document(), this.openGroups()));
+  /** What of each row is selected: all of it, or something a closed or open group holds. */
+  private readonly selectedRows = computed(() => {
+    const ids = new Set(this.editor.selectedLayers().map(layer => layer.id)), marks = new Map<string, "whole" | "part">();
+    if (!ids.size) return marks;
+    const taken = this.editor.selectedGroup()?.path;
+    for (const row of this.layerRows()) {
+      if (row.kind === "layer") { if (ids.has(row.layer.id)) marks.set(row.key, "whole"); continue; }
+      const held = row.members.filter(layer => ids.has(layer.id)).length;
+      const free = row.members.filter(layer => this.editor.isShown(layer) && !this.editor.isEffectivelyLocked(layer)).length;
+      // A group inside the one that is selected, or the only thing in it, is not the one the click took.
+      const above = !!taken && row.path.length < taken.length;
+      if (held) marks.set(row.key, held >= (free || row.members.length) && !above ? "whole" : "part");
+    }
+    return marks;
+  });
+  rowSelection(row: StackRow) { return this.selectedRows().get(row.key) ?? null; }
+  /** Enter and Space press the button in focus here, instead of finishing a path or holding the hand. */
+  pressRow(event: KeyboardEvent) {
+    if ((event.key === "Enter" || event.key === " ") && !event.ctrlKey && !event.metaKey && event.target instanceof HTMLButtonElement) event.stopPropagation();
+  }
+  toggleGroupRow(path: readonly string[]) {
+    const key = path.join("/");
+    this.openGroups.update(open => { const next = new Set(open); if (!next.delete(key)) next.add(key); return next; });
+  }
+  groupLabel(group: LayerGroup, members: readonly Layer[] = []): string {
+    const doc = this.editor.document();
+    if (group.name) return group.name;
+    if (doc.blends?.some(blend => blend.groupId === group.id)) return this.t("Blend objects");
+    if (doc.blends?.some(blend => blend.stepIds.some(step => step[0] === group.id))) return members[0]?.name ?? this.t("Blend objects");
+    if (doc.layers.some(layer => layer.envelope?.editing === "contents" && layer.envelope.group === group.id)) return this.t("Envelope contents");
+    return groupTitle(group) || this.t("Object group");
+  }
+  /** A click takes the object of the row by itself; a generated step of a blend takes its blend. */
+  selectLayerRow(layer: Layer, add: boolean) {
+    if (this.isGeneratedBlendLayer(layer.id)) this.editor.selectLayer(layer.id, add);
+    else this.editor.selectLayerExact(layer.id, add);
+  }
+  readonly renaming = signal<string | null>(null);
+  startRename(key: string) {
+    this.renaming.set(key);
+    requestAnimationFrame(() => {
+      const input = document.querySelector<HTMLInputElement>(".layer-name-input");
+      input?.focus();
+      input?.select();
+    });
+  }
+  /** Ends the typing of a name; the field also closes when it loses the focus, which must not save it twice. */
+  endRename(row: StackRow, name: string | null) {
+    if (this.renaming() !== row.key) return;
+    this.renaming.set(null);
+    if (name === null) return;
+    if (row.kind === "layer") this.editor.renameLayer(row.layer.id, name);
+    else if (name.trim() !== this.groupLabel(row.group, row.members)) this.editor.renameGroup(row.path, name);
+  }
+  renameKey(event: KeyboardEvent, row: StackRow) {
+    event.stopPropagation();
+    if (event.key === "Enter") { event.preventDefault(); this.endRename(row, (event.target as HTMLInputElement).value); }
+    if (event.key === "Escape") { event.preventDefault(); this.endRename(row, null); }
+  }
+  private static entry(target: string | readonly string[]): StackItem { return typeof target === "string" ? { layerId: target } : { group: target }; }
+  /** Drags an object, by its identifier, or a group, by its path. */
+  dragLayer(event: DragEvent, target: string | readonly string[]) {
+    event.stopPropagation();
+    if (typeof target === "string") event.dataTransfer?.setData("text/x-xds-layer", target);
+    else event.dataTransfer?.setData("text/x-xds-group", JSON.stringify(target));
+  }
+  /** Where a drop would go: beside the row, or into a group by the middle of its row. */
+  readonly dropMark = signal<{ key: string; place: StackPlace } | null>(null);
+  private dropPlace(event: DragEvent, target: string | readonly string[]): StackPlace {
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect(), at = (event.clientY - rect.top) / rect.height;
+    if (typeof target !== "string") return at < 0.25 ? "above" : at > 0.75 ? "below" : "inside";
+    return at < 0.5 ? "above" : "below";
+  }
+  overLayer(event: DragEvent, row: StackRow) {
+    event.preventDefault();
+    const place = this.dropPlace(event, row.kind === "group" ? row.path : row.layer.id), mark = this.dropMark();
+    if (mark?.key !== row.key || mark.place !== place) this.dropMark.set({ key: row.key, place });
+  }
+  dropLayer(event: DragEvent, target: string | readonly string[]) {
     event.preventDefault(); event.stopPropagation();
-    const source = event.dataTransfer?.getData("text/x-xds-layer");
-    if (!source) return;
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    this.editor.reorderLayer(source, id, event.clientY < rect.top + rect.height / 2 ? "after" : "before");
+    this.dropMark?.set(null);
+    const layer = event.dataTransfer?.getData("text/x-xds-layer"), group = event.dataTransfer?.getData("text/x-xds-group");
+    if (!layer && !group) return;
+    this.editor.moveEntry(AppComponent.entry(group ? JSON.parse(group) as string[] : layer!), AppComponent.entry(target), this.dropPlace(event, target));
   }
   clampSize(value: number) {
     return Number.isFinite(value) ? Math.max(1, Math.min(200, value)) : 4;
@@ -2559,7 +2656,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   }
   editText() {
     const layer = this.editor.selected();
-    if (!layer || layer.kind !== "text" || layer.locked) return;
+    if (!layer || layer.kind !== "text" || this.editor.isEffectivelyLocked(layer)) return;
     this.textEditing.set(layer.id);
     this.textDraft.set(layer.text);
     requestAnimationFrame(() => {
@@ -2578,7 +2675,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     if (!id) return;
     this.textEditing.set(null);
     const layer = this.editor.document().layers.find((l) => l.id === id);
-    if (layer && !layer.locked && layer.text !== this.textDraft()) {
+    if (layer && !this.editor.isEffectivelyLocked(layer) && layer.text !== this.textDraft()) {
       this.editor.selectedId.set(id);
       const text = this.textDraft().slice(0, 2000);
       this.editor.updateLayer({ text });
@@ -2722,7 +2819,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     const blend = this.editor.selectedBlend();
     if (!blend) return false;
     const ids = new Set([...blend.backIds, ...blend.frontIds, ...blend.stepIds.flat()]);
-    return this.editor.document().layers.some(layer => ids.has(layer.id) && layer.locked);
+    return this.editor.document().layers.some(layer => ids.has(layer.id) && this.editor.isEffectivelyLocked(layer));
   }
   setBlendSteps(event: Event) {
     const value = this.number(event), limit = this.blendStepLimit();
@@ -2742,23 +2839,23 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     if (id === "expandBlend" || id === "releaseBlend") return !!this.editor.selectedBlend() && !this.blendIsLocked();
     // The clipboard actions say what they need: something selected, or something copied.
     if (["copy", "cut", "duplicate", "duplicateSeries", "outlineStroke"].includes(id)) return this.editor.selectedLayers().length > 0;
-    if (id === "rasterize") return this.editor.document().layers.some((layer) => layer.visible && !layer.guide);
+    if (id === "rasterize") return this.editor.document().layers.some((layer) => this.editor.isShown(layer) && !layer.guide);
     if (id === "outlineText") return this.editor.selectedLayers().some((layer) => layer.kind === "text");
     if (["lockSelection", "lockAbove", "lockOthers", "hideSelection", "hideAbove", "hideOthers"].includes(id)) return this.editor.selectedLayers().some((layer) => !layer.guide);
-    if (id === "unlockAll") return this.editor.document().layers.some((layer) => layer.locked && !layer.guide);
+    if (id === "unlockAll") return this.editor.document().layers.some((layer) => layer.locked && !layer.guide) || !!this.editor.document().groups?.some((group) => group.locked);
     if (id === "definePattern") return this.editor.selectedLayers().length > 0 && this.editor.selectedLayers().every((layer) => ["rectangle", "ellipse", "path"].includes(layer.kind) && !layer.guide && !layer.dimension && !layer.procedural && !layer.symbolId && !layer.fillPaint);
-    if (id === "showAll") return this.editor.document().layers.some((layer) => !layer.visible && !layer.guide);
+    if (id === "showAll") return this.editor.document().layers.some((layer) => !this.editor.isShown(layer) && !layer.guide);
     const paths = this.editor.selectedLayers().some((layer) => layer.kind === "path" && !!layer.curves);
     if (["joinPaths", "simplifyPath"].includes(id)) return paths;
     if (["averageAnchors", "convertCorner", "convertSmooth", "removeAnchors", "cutAtAnchors"].includes(id))
       return this.editor.selectedLayers().some((layer) => this.editor.anchorKeysOf(layer.id).length > 0);
     if (id === "transformAgain") return this.editor.selectedLayers().length > 0 && !!this.editor.lastTransform();
-    if (["envelopeWarp", "envelopeMesh"].includes(id)) return this.editor.selectedLayers().some((layer) => !layer.guide && !layer.envelope);
+    if (["envelopeWarp", "envelopeMesh"].includes(id)) return this.editor.selectedLayers().some((layer) => !layer.guide && !layer.envelope && !layer.collapsed);
     if (id === "envelopeTop") return this.editor.selectedLayers().length > 1;
-    if (id === "createGradientMesh") return this.editor.selectedLayers().length === 1 && !this.editor.selectedLayers()[0].gradientMesh && !this.editor.selectedLayers()[0].envelope;
+    if (id === "createGradientMesh") return this.editor.selectedLayers().length === 1 && !this.editor.selectedLayers()[0].gradientMesh && !this.editor.selectedLayers()[0].envelope && !this.editor.selectedLayers()[0].collapsed;
     if (["envelopeRelease", "envelopeExpand", "envelopeResetWarp", "envelopeResetMesh"].includes(id)) return this.editor.selectedEnvelope()?.envelope?.editing === "envelope";
     if (["envelopeOptions", "envelopeEdit"].includes(id)) return !!this.editor.selectedEnvelope();
-    if (["scaleDialog", "shearDialog", "transformEach"].includes(id)) return this.editor.selectedLayers().some((layer) => !layer.guide && !layer.locked);
+    if (["scaleDialog", "shearDialog", "transformEach"].includes(id)) return this.editor.selectedLayers().some((layer) => !layer.guide && !this.editor.isEffectivelyLocked(layer));
     if (["paste", "pasteInFront", "pasteInBack"].includes(id)) return this.editor.canPaste();
     return true;
   }

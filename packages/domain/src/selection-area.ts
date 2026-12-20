@@ -29,7 +29,7 @@ function ellipsePoints(center: Point, rx: number, ry: number): Point[] {
 function layerContours(layer: Layer): {points:Point[];closed:boolean}[] {
   let contours: {points:Point[];closed:boolean}[];
   if (layer.curves) contours = layer.curves.map(path => ({points:flatten(path),closed:path.closed}));
-  else if (layer.kind === "path") contours = [{points:layer.points,closed:false}];
+  else if (layer.kind === "path" && !layer.collapsed) contours = [{points:layer.points,closed:false}];
   else if (layer.kind === "ellipse") contours = [{points:ellipsePoints({x:layer.width/2,y:layer.height/2},layer.width/2,layer.height/2),closed:true}];
   else contours = [{points:[{x:0,y:0},{x:layer.width,y:0},{x:layer.width,y:layer.height},{x:0,y:layer.height}],closed:true}];
   return contours.map(contour => ({...contour,points:contour.points.map(p=>worldPoint(layer,p))}));
