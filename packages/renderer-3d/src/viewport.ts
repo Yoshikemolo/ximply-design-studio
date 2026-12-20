@@ -31,6 +31,13 @@ export interface ViewportOptions {
   plainWires: boolean;
   /** Edges of one piece being chosen for a fillet or a chamfer, by points on them in the coordinates of its shape. */
   edgePick?: { id: string; points: readonly number[] } | null;
+  /** A face of this piece is being chosen. */
+  facePick?: string | null;
+  /**
+   * A sketch on a plane of a piece: what is drawn, as segments in the coordinates of its shape,
+   * and whether presses draw (the left button then draws instead of turning the view).
+   */
+  sketch?: { id: string; origin: Vec3; normal: Vec3; lines: readonly number[]; drawing: boolean } | null;
   background: string;
   gridColor: string;
   accent: string;
@@ -43,6 +50,10 @@ export interface ViewportEvents {
   view(view: Pick<View3D, 'position' | 'target'>): void;
   /** While edges are being chosen: a press on an edge of the piece, at a point in the coordinates of its shape. */
   edge?(point: Vec3): void;
+  /** While a face is being chosen: a press on the piece, with the point and the direction of its face in the coordinates of its shape. */
+  face?(point: Vec3, normal: Vec3): void;
+  /** While sketching: a press, a move or a release on the plane of the sketch, in the coordinates of the shape. */
+  sketch?(phase: 'down' | 'move' | 'up', point: Vec3): void;
 }
 
 /** The interactive view of a scene: turning around it, choosing pieces and moving them. */
@@ -93,7 +104,10 @@ export class Viewport {
     this.orbit.zoomToCursor = true;
     this.orbit.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
     this.orbit.addEventListener('change', () => this.draw());
-    this.orbit.addEventListener('end', () => this.events.view(this.where()));
+    // Only a view that really moved is kept: a plain press must not undo a view set meanwhile.
+    this.orbit.addEventListener('start', () => { this.turned = false; });
+    this.orbit.addEventListener('change', () => { this.turned = true; });
+    this.orbit.addEventListener('end', () => { if (this.turned) this.events.view(this.where()); this.turned = false; });
     this.handles = new TransformControls(this.camera, canvas);
     this.handles.addEventListener('change', () => this.draw());
     this.handles.addEventListener('mouseDown', () => {
@@ -115,6 +129,7 @@ export class Viewport {
     };
     canvas.addEventListener('pointermove', watch);
     canvas.addEventListener('pointerdown', watch);
+    canvas.addEventListener('pointermove', (event) => { if (this.sketching || this.options?.sketch?.drawing) { const point = this.onSketch(event.clientX, event.clientY); if (point) this.events.sketch?.('move', point); } });
     host.ownerDocument.addEventListener('keydown', watch);
     host.ownerDocument.addEventListener('keyup', watch);
     this.unwatch = () => { host.ownerDocument.removeEventListener('keydown', watch); host.ownerDocument.removeEventListener('keyup', watch); };
@@ -193,14 +208,23 @@ export class Viewport {
     this.hold.updateMatrixWorld();
     return this.hold.matrixWorld.clone().multiply(this.start).toArray();
   }
+  private sketching = false;
+  private turned = false;
   private readonly down = (event: PointerEvent) => {
+    if (event.button === 0 && this.options?.sketch?.drawing) {
+      const point = this.onSketch(event.clientX, event.clientY);
+      if (point) { this.sketching = true; this.orbit.enabled = false; this.events.sketch?.('down', point); }
+    }
     if (event.button === 0 && event.isPrimary) this.press = { x: event.clientX, y: event.clientY, add: event.shiftKey || event.ctrlKey || event.metaKey };
   };
   /** A press that did not move chooses; one that moved turned the view or dragged the handles. */
   private readonly up = (event: PointerEvent) => {
     const press = this.press;
     this.press = undefined;
+    // A drawing drag ends wherever it ends; everything else below is a press that did not move.
+    if (this.sketching) { this.sketching = false; this.orbit.enabled = true; const point = this.onSketch(event.clientX, event.clientY); if (point) this.events.sketch?.('up', point); return; }
     if (!press || this.dragging || this.handles.axis || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) return;
+    if (this.options?.facePick) { const face = this.faceAt(event.clientX, event.clientY); if (face) this.events.face?.(face.point, face.normal); return; }
     // Choosing edges takes the presses: one on an edge of the piece chooses it, others do nothing.
     if (this.options?.edgePick) { const point = this.edgeAt(event.clientX, event.clientY); if (point) this.events.edge?.(point); return; }
     this.events.pick(this.at(event.clientX, event.clientY), press.add);
@@ -273,6 +297,58 @@ export class Viewport {
     object.add(this.picked);
   }
   private picked?: LineSegments2;
+  /** The world placement of the shape of a piece: its place, with its insertion point set aside. */
+  private shapeMatrix(id: string): THREE.Matrix4 | null {
+    const object = this.stage.object(id), node = nodeOf(this.scene!, id);
+    if (!object || !node) return null;
+    object.updateWorldMatrix(true, false);
+    return object.matrixWorld.clone().multiply(new THREE.Matrix4().makeTranslation(-node.pivot[0], -node.pivot[1], -node.pivot[2]));
+  }
+  /** Where a point of the screen meets the plane of the sketch, in the coordinates of the shape. */
+  private onSketch(clientX: number, clientY: number): Vec3 | null {
+    const sketch = this.options?.sketch, place = sketch && this.shapeMatrix(sketch.id);
+    if (!sketch || !place) return null;
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(...sketch.normal), new THREE.Vector3(...sketch.origin)).applyMatrix4(place);
+    this.cast(clientX, clientY, []);
+    const hit = this.ray.ray.intersectPlane(plane, new THREE.Vector3());
+    return hit ? (hit.applyMatrix4(place.clone().invert()).toArray() as Vec3) : null;
+  }
+  /** The face of the piece being worked on under a point of the screen: a point of it and its direction. */
+  private faceAt(clientX: number, clientY: number): { point: Vec3; normal: Vec3 } | null {
+    const id = this.options?.facePick, object = id ? this.stage.object(id) : undefined, place = id ? this.shapeMatrix(id) : null;
+    if (!(object instanceof THREE.Mesh) || !place) return null;
+    const hit = this.cast(clientX, clientY, [object]).find((item) => item.object === object && item.face);
+    if (!hit?.face) return null;
+    const point = hit.point.clone().applyMatrix4(place.clone().invert());
+    const normal = hit.face.normal.clone().transformDirection(new THREE.Matrix4().extractRotation(object.matrixWorld)).transformDirection(new THREE.Matrix4().extractRotation(place).invert());
+    return { point: point.toArray() as Vec3, normal: normal.toArray() as Vec3 };
+  }
+  /** A view that looks straight at a plane of a piece, as a CAD program does when a sketch opens on it. */
+  faceView(id: string, origin: Vec3, normal: Vec3): Pick<View3D, 'position' | 'target'> | null {
+    const place = this.shapeMatrix(id);
+    if (!place) return null;
+    const target = new THREE.Vector3(...origin).applyMatrix4(place), facing = new THREE.Vector3(...normal).transformDirection(place);
+    const distance = Math.max(0.5, this.camera.position.distanceTo(this.orbit.target));
+    // Straight down or up, the eye leans a hair so that the up of the screen stays defined.
+    if (Math.abs(facing.y) > 0.999) facing.z += 1e-4;
+    return { position: target.clone().addScaledVector(facing.normalize(), distance).toArray(), target: target.toArray() };
+  }
+  private sketchLines?: LineSegments2;
+  private readonly sketchInk = new LineMaterial({ color: 0x5b92ff, linewidth: 2, depthTest: false, transparent: true });
+  /** The shapes of the sketch drawn on its plane, over the piece. */
+  private drawSketch(): void {
+    const sketch = this.options?.sketch, key = sketch ? sketch.id + ':' + sketch.lines.length + ':' + sketch.lines.slice(-6).join(',') : '';
+    if (this.sketchLines?.userData['key'] === key) return;
+    if (this.sketchLines) { this.sketchLines.geometry.dispose(); this.sketchLines.removeFromParent(); this.sketchLines = undefined; }
+    const object = sketch && this.stage.object(sketch.id), node = sketch && nodeOf(this.scene!, sketch.id);
+    if (!sketch || !object || !node || sketch.lines.length < 6) return;
+    const values = sketch.lines.map((value, i) => value - node.pivot[i % 3]);
+    this.sketchLines = new LineSegments2(new LineSegmentsGeometry().setPositions(values), this.sketchInk);
+    this.sketchLines.raycast = () => undefined;
+    this.sketchLines.renderOrder = 7;
+    this.sketchLines.userData['key'] = key;
+    object.add(this.sketchLines);
+  }
   /** Whether two points of a piece lie on the same edge, so that a second press on it takes it back. */
   sameEdge(id: string, a: Vec3, b: Vec3): boolean {
     const values = this.edgeSegments(id);
@@ -484,6 +560,8 @@ export class Viewport {
     this.follow();
     this.sizeBadges();
     this.pickedInk.resolution.set(this.host.clientWidth, this.host.clientHeight);
+    this.sketchInk.resolution.set(this.host.clientWidth, this.host.clientHeight);
+    this.drawSketch();
     this.partEdges();
     this.pickedEdges();
     const edges = options.shading === 'solid' || options.shading === 'material';
@@ -545,6 +623,7 @@ export class Viewport {
     this.flat.dispose();
     this.wires.dispose();
     this.edgeInk.dispose();
+    this.sketchInk.dispose();
     this.pickedInk.dispose();
     this.edgeLines.dispose();
     this.stage.root.traverse((item) => { const lines = item.userData['edges'] as THREE.LineSegments | undefined; lines?.geometry.dispose(); });

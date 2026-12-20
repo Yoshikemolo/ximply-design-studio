@@ -10,7 +10,8 @@ import { EditorService } from "./editor.service";
 import { translate } from "./i18n";
 import { ViewGizmoComponent } from "./view-gizmo.component";
 import type { Combine } from "../../../../packages/domain/src/combine3d";
-import type { Feature3D } from "../../../../packages/domain/src/part3d";
+import type { Feature3D, Operation, SketchPlane } from "../../../../packages/domain/src/part3d";
+import { Ring, circle, facePlane, fromPlane, polygon, rectangle, sketchOutlines, toPlane, usable } from "../../../../packages/domain/src/sketch3d";
 import { LIGHT_NAMES, MATERIAL_PRESETS, ModelingService, PRIMITIVE_NAMES } from "./modeling.service";
 
 interface Row { node: Node3D; depth: number; children: boolean; open: boolean }
@@ -117,12 +118,13 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
 
   constructor(readonly modeling: ModelingService, readonly editor: EditorService) {
     effect(() => {
-      const tool = this.edgeTool(), alive = this.alive(), scene = modeling.scene(), layout = modeling.layout(), chosen = modeling.selection(), settings = modeling.settings(), gizmo = modeling.gizmo(), local = modeling.local(), dark = this.theme() !== "light";
+      const tool = this.edgeTool(), sketch = this.sketch(), lines = this.sketchLines(), alive = this.alive(), scene = modeling.scene(), layout = modeling.layout(), chosen = modeling.selection(), settings = modeling.settings(), gizmo = modeling.gizmo(), local = modeling.local(), dark = this.theme() !== "light";
       modeling.layer();
       if (!alive) return;
       untracked(() => {
         const options = {
-          shading: settings.shading, gizmo: tool ? "select" as Gizmo : gizmo, local, edgePick: tool ? { id: tool.id, points: tool.points } : null, grid: settings.grid, helpers: settings.helpers, plainWires: settings.plainWires, accent: dark ? "#5b92ff" : "#0d59f2", background: dark ? "#1b1f28" : "#dfe4ec", gridColor: dark ? "#8fa3c4" : "#4b5a73",
+          shading: settings.shading, gizmo: tool || sketch ? "select" as Gizmo : gizmo, local, edgePick: tool ? { id: tool.id, points: tool.points } : null,
+          facePick: sketch?.stage === "face" ? sketch.id : null, sketch: sketch?.plane ? { id: sketch.id, origin: sketch.plane.origin, normal: sketch.plane.normal, lines, drawing: sketch.stage === "draw" } : null, grid: settings.grid, helpers: settings.helpers, plainWires: settings.plainWires, accent: dark ? "#5b92ff" : "#0d59f2", background: dark ? "#1b1f28" : "#dfe4ec", gridColor: dark ? "#8fa3c4" : "#4b5a73",
           snap: settings.snap ? { move: settings.snapMove, turn: settings.snapTurn, size: settings.snapSize } : { move: 0, turn: 0, size: 0 },
         };
         // The main view shows what the page shows, a camera of the scene included.
@@ -145,6 +147,8 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
       this.views = (this.paneHosts?.toArray() ?? []).map((host, index) => new Viewport(host.nativeElement, {
         pick: (id, add) => { this.activePane.set(index); this.sceneChosen.set(false); this.modeling.pick(id, add); }, drag: (delta, done, copy) => this.modeling.drag(delta, done, copy),
         edge: (point) => { this.activePane.set(index); this.chooseEdge(point); },
+        face: (point, normal) => { this.activePane.set(index); this.chooseFace(point, normal); },
+        sketch: (phase, point) => { this.activePane.set(index); this.sketchAt(phase, point); },
         view: (view) => { const layout = this.modeling.layout(); if (!(index === layout.main ? this.modeling.scene().view : layout.panes[index]?.view)?.camera) this.modeling.paneView(index, view); },
       }));
       if (this.activePane() >= this.views.length) this.activePane.set(this.modeling.layout().main);
@@ -171,6 +175,8 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   key(event: KeyboardEvent): boolean {
     if (this.dialog()) { if (event.key === "Escape") { this.dialog.set(null); return true; } return false; }
     if (this.edgeTool() && event.key === "Escape") { this.edgeTool.set(null); return true; }
+    if (this.sketch() && event.key === "Escape") { const sketch = this.sketch()!; this.sketch.set(sketch.stage === "extrude" || sketch.stage === "revolve" ? { ...sketch, stage: "draw" } : null); return true; }
+    if (this.sketch() && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && this.sketch()!.rings.length) { this.undoSketchShape(); return true; }
     if (this.edgeTool() && event.key === "Enter" && !(event.target as HTMLElement | null)?.closest?.("button")) { this.applyEdges(); return true; }
     if (this.menu() && event.key === "Escape") { this.menu.set(null); return true; }
     const target = event.target as HTMLElement | null;
@@ -248,6 +254,87 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     this.sceneChosen.set(false);
     this.edgeTool.set({ type: kind, id: node.id, points: [] });
   }
+  // ---- Sketches on faces, extruded or revolved (SC-0177) ------------------------------------------
+  /**
+   * A sketch as a CAD program opens one: a face is chosen, the view looks straight at it, shapes
+   * are drawn on its plane, and the sketch is extruded out to add, in to cut, or revolved.
+   */
+  readonly sketch = signal<{ id: string; stage: "face" | "draw" | "extrude" | "revolve"; plane: SketchPlane | null; rings: Ring[]; draft: Ring | null; start: [number, number] | null } | null>(null);
+  readonly sketchShape = signal<"rectangle" | "circle" | "polygon">("rectangle");
+  readonly polygonSides = signal(6);
+  readonly extrudeDepth = signal(0.2);
+  readonly extrudeHow = signal<"add" | "cut" | "intersect" | "new">("add");
+  readonly throughAll = signal(false);
+  readonly symmetric = signal(false);
+  readonly revolveAxis = signal<"x" | "y">("y");
+  readonly revolveAngle = signal(360);
+  readonly sketchShapes: readonly { id: "rectangle" | "circle" | "polygon"; label: string }[] = [{ id: "rectangle", label: "Rectangle" }, { id: "circle", label: "Circle" }, { id: "polygon", label: "Polygon" }];
+  readonly extrudeKinds: readonly { id: "add" | "cut" | "intersect" | "new"; label: string }[] = [{ id: "add", label: "Add" }, { id: "cut", label: "Cut" }, { id: "intersect", label: "Intersect" }, { id: "new", label: "New part" }];
+  openSketch() {
+    const node = this.modeling.active();
+    if (!node?.shape) return;
+    this.edgeTool.set(null);
+    this.menu.set(null);
+    this.modeling.message.set("");
+    this.sceneChosen.set(false);
+    this.extrudeDepth.set(+(0.2 * this.unitScale()).toFixed(4));
+    this.sketch.set({ id: node.id, stage: "face", plane: null, rings: [], draft: null, start: null });
+  }
+  /** A face was pressed: the sketch opens on its plane and the view looks straight at it, without perspective. */
+  chooseFace(point: Vec3, normal: Vec3) {
+    const sketch = this.sketch();
+    if (!sketch || sketch.stage !== "face") return;
+    const plane = facePlane(point, normal);
+    this.sketch.set({ ...sketch, stage: "draw", plane });
+    const view = this.view?.faceView(sketch.id, plane.origin, plane.normal);
+    if (view) this.modeling.paneView(this.activePane(), { ...view, camera: null, orthographic: true });
+  }
+  /** Drawing on the plane: a press starts a shape, moving shapes it and the release keeps it. */
+  sketchAt(phase: "down" | "move" | "up", point: Vec3) {
+    const sketch = this.sketch();
+    if (!sketch?.plane || sketch.stage !== "draw") return;
+    const at = toPlane(sketch.plane, point);
+    if (phase === "down") { this.sketch.set({ ...sketch, start: at, draft: null }); return; }
+    if (!sketch.start) return;
+    const shape = this.sketchShape(), start = sketch.start;
+    const ring = shape === "rectangle" ? rectangle(start, at) : shape === "circle" ? circle(start, Math.hypot(at[0] - start[0], at[1] - start[1])) : polygon(start, at, this.polygonSides());
+    if (phase === "move") { this.sketch.set({ ...sketch, draft: ring }); return; }
+    this.sketch.set({ ...sketch, start: null, draft: null, rings: usable(ring) ? [...sketch.rings, ring] : sketch.rings });
+  }
+  /** The sketch as segments in the coordinates of the shape, for the view to draw. */
+  sketchLines(): number[] {
+    const sketch = this.sketch();
+    if (!sketch?.plane) return [];
+    const out: number[] = [];
+    for (const ring of [...sketch.rings, ...(sketch.draft ? [sketch.draft] : [])]) for (let i = 0; i < ring.length; i += 2) {
+      const j = (i + 2) % ring.length;
+      out.push(...fromPlane(sketch.plane, ring[i], ring[i + 1]), ...fromPlane(sketch.plane, ring[j], ring[j + 1]));
+    }
+    return out;
+  }
+  undoSketchShape() { const sketch = this.sketch(); if (sketch) this.sketch.set({ ...sketch, rings: sketch.rings.slice(0, -1) }); }
+  /** Extrudes the sketch: out of the face to add, into it to cut, or both ways alike. */
+  async applyExtrude() {
+    const sketch = this.sketch(), depth = this.extrudeDepth() / this.unitScale();
+    if (!sketch?.plane || !sketch.rings.length || !(depth > 0)) return;
+    const how = this.extrudeHow(), box = this.view?.bounds(sketch.id), size = box ? Math.hypot(...box.max.map((value, axis) => value - box.min[axis])) : 10;
+    const all = this.throughAll() && how === "cut", reach = all ? size * 2 + 1 : depth;
+    const operation: Operation = how === "add" ? "add" : how === "cut" ? "remove" : how;
+    const inward = how === "cut" || how === "intersect";
+    const feature: Feature3D = { id: crypto.randomUUID(), name: how === "cut" ? "Cut" : "Extrude", suppressed: false, type: "extrude", plane: sketch.plane, profile: sketchOutlines(sketch.rings),
+      depth: this.symmetric() ? reach : inward ? 0 : reach, back: this.symmetric() ? 0 : inward ? reach : 0, symmetric: this.symmetric(), draft: 0, operation };
+    if (!feature.profile.length) return;
+    this.sketch.set(null);
+    await this.modeling.addFeature(sketch.id, feature);
+  }
+  async applyRevolve() {
+    const sketch = this.sketch(), angle = this.revolveAngle();
+    if (!sketch?.plane || !sketch.rings.length || !(angle > 0)) return;
+    const how = this.extrudeHow(), operation: Operation = how === "add" ? "add" : how === "cut" ? "remove" : how;
+    const feature: Feature3D = { id: crypto.randomUUID(), name: "Revolve", suppressed: false, type: "revolve", plane: sketch.plane, profile: sketchOutlines(sketch.rings), axis: this.revolveAxis(), angle: Math.min(360, angle), operation };
+    this.sketch.set(null);
+    await this.modeling.addFeature(sketch.id, feature);
+  }
   chooseEdge(point: Vec3) {
     const tool = this.edgeTool();
     if (!tool) return;
@@ -264,7 +351,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   featureIcon(feature: Feature3D) { return { body: "cube", fillet: "fillet", chamfer: "chamfer", extrude: "extrude", revolve: "rotate-3d", shell: "cube", mirror: "mirror", pattern: "duplicate" }[feature.type] ?? "cube"; }
   featureSize(feature: Feature3D): { label: string; value: number } | null {
     return feature.type === "fillet" ? { label: "Radius", value: feature.radius } : feature.type === "chamfer" ? { label: "Distance", value: feature.distance }
-      : feature.type === "extrude" ? { label: "Depth", value: feature.depth } : feature.type === "shell" ? { label: "Thickness", value: feature.thickness } : null;
+      : feature.type === "extrude" ? { label: "Depth", value: Math.max(feature.depth, feature.back) } : feature.type === "shell" ? { label: "Thickness", value: feature.thickness } : null;
   }
   featureError(id: string, feature: string): string | null {
     const error = this.modeling.partErrors()[id]?.find((item) => item.feature === feature);
@@ -275,7 +362,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     const features = this.features(id), value = this.typed(event, 0, 1e6);
     if (!features || value === null || !(value > 0)) return;
     const metres = value / this.unitScale(), feature = features[at];
-    features[at] = feature.type === "fillet" ? { ...feature, radius: metres } : feature.type === "chamfer" ? { ...feature, distance: metres } : feature.type === "extrude" ? { ...feature, depth: metres } : feature.type === "shell" ? { ...feature, thickness: metres } : feature;
+    features[at] = feature.type === "fillet" ? { ...feature, radius: metres } : feature.type === "chamfer" ? { ...feature, distance: metres } : feature.type === "extrude" ? (feature.back > feature.depth && !feature.symmetric ? { ...feature, back: metres } : { ...feature, depth: metres }) : feature.type === "shell" ? { ...feature, thickness: metres } : feature;
     void this.modeling.editPart(id, features);
   }
   toggleFeature(id: string, at: number) { const features = this.features(id); if (features && at > 0) { features[at] = { ...features[at], suppressed: !features[at].suppressed }; void this.modeling.editPart(id, features); } }

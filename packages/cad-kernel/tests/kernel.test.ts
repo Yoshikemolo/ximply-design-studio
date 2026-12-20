@@ -248,3 +248,18 @@ describe('STEP', () => {
     await expect(exportStepNow([], {})).rejects.toThrow();
   });
 });
+
+describe("circles drawn in sketches", () => {
+  it("are recognised from their regular polygon, and other rings are not", async () => {
+    const { roundRing } = await import("../src/kernel");
+    const ring = (n: number, r: number, cx = 0.2, cy = -0.1) => Array.from({ length: n }, (_, i) => [cx + Math.cos((i / n) * Math.PI * 2) * r, cy + Math.sin((i / n) * Math.PI * 2) * r]).flat();
+    const circle = roundRing(ring(96, 0.15))!;
+    expect(circle.radius).toBeCloseTo(0.15, 12);
+    expect(circle.centre[0]).toBeCloseTo(0.2, 12);
+    expect(roundRing(ring(12, 0.15))).toBeNull();
+    const bent = ring(96, 0.15);
+    bent[10] += 0.001;
+    expect(roundRing(bent)).toBeNull();
+    expect(roundRing([0, 0, 1, 0, 1, 1, 0, 1])).toBeNull();
+  });
+});

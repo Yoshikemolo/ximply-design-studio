@@ -80,11 +80,36 @@ function polygon(frame: Frame, values: readonly number[], lift: number): R.Face 
   const lifted = add(frame.origin, times(frame.normal, lift));
   return R.makePolygon(corners(values).map(([u, v]) => add(add(lifted, times(frame.x, u)), times(frame.y, v))));
 }
+/**
+ * A ring drawn as a circle: a regular polygon of 24 corners or more, all at one distance from
+ * its middle and one step apart. Sketches draw circles that way, and a CAD program keeps them
+ * round, so the kernel builds the true circle instead of its facets.
+ */
+export function roundRing(values: readonly number[]): { centre: [number, number]; radius: number } | null {
+  const ring = corners(values);
+  if (ring.length < 24) return null;
+  const centre: [number, number] = [ring.reduce((sum, [u]) => sum + u, 0) / ring.length, ring.reduce((sum, [, v]) => sum + v, 0) / ring.length];
+  const radius = ring.reduce((sum, [u, v]) => sum + Math.hypot(u - centre[0], v - centre[1]), 0) / ring.length;
+  const step = 2 * radius * Math.sin(Math.PI / ring.length), close = (a: number, b: number) => Math.abs(a - b) <= 1e-7 * Math.max(1, radius);
+  if (!(radius > EPSILON)) return null;
+  for (let i = 0; i < ring.length; i++) {
+    const [u, v] = ring[i], [nu, nv] = ring[(i + 1) % ring.length];
+    if (!close(Math.hypot(u - centre[0], v - centre[1]), radius) || !close(Math.hypot(nu - u, nv - v), step)) return null;
+  }
+  return { centre, radius };
+}
+/** The face of a ring: a true circle when it is one, its polygon otherwise. */
+function ringFace(frame: Frame, values: readonly number[], lift: number): R.Face {
+  const round = roundRing(values);
+  if (!round) return polygon(frame, values, lift);
+  const lifted = add(frame.origin, times(frame.normal, lift)), centre = add(add(lifted, times(frame.x, round.centre[0])), times(frame.y, round.centre[1]));
+  return R.makeFace(R.assembleWire([R.makeCircle(round.radius, centre, frame.normal)]));
+}
 /** The faces of a profile on its plane, moved along the normal by lift. */
 function profileFaces(frame: Frame, profile: readonly Outline3D[], lift: number): R.Face[] {
   return profile.map((outline) => {
-    const face = polygon(frame, outline.points, lift);
-    return outline.holes.length ? R.addHolesInFace(face, outline.holes.map((hole) => polygon(frame, hole, lift).outerWire())) : face;
+    const face = ringFace(frame, outline.points, lift);
+    return outline.holes.length ? R.addHolesInFace(face, outline.holes.map((hole) => ringFace(frame, hole, lift).outerWire())) : face;
   });
 }
 function fuseAll(shapes: Solid3D[]): Solid3D {

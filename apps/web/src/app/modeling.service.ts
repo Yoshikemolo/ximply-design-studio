@@ -386,6 +386,15 @@ export class ModelingService {
     const features = [...part.features, feature];
     await this.buildParts(scene, [{ id: node.id, part: { ...part, features, rollback: features.length } }], meshes, [node.id]);
   }
+  /** Adds a feature to a piece, which becomes a part if it was not one, and builds it (a sketch extruded or revolved, for one). */
+  async addFeature(id: string, feature: Feature3D): Promise<boolean> {
+    const scene = this.layer()?.scene3d, node = nodeOf(scene ?? emptyScene(), id);
+    if (!scene || !node?.shape) { this.message.set("Choose a solid piece first."); return false; }
+    const { meshes, meshOf } = await this.meshesFor(scene, [id]), part = asPart(node, newId, meshOf, "pending");
+    if (!part) { this.message.set("A plane or an open cylinder has no inside: it cannot be combined."); return false; }
+    const named = { ...feature, name: freeName(part.features, feature.name) }, features = [...part.features, named];
+    return this.buildParts(scene, [{ id, part: { ...part, features, rollback: features.length } }], meshes, [id]);
+  }
   /** Changes the features of a part, as its list in the properties does, and builds it again. */
   async editPart(id: string, features: readonly Feature3D[], rollback = features.length): Promise<void> {
     const scene = this.layer()?.scene3d, node = nodeOf(scene ?? emptyScene(), id);
