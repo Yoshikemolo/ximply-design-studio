@@ -44,6 +44,12 @@ export type Feature3D = Base & (
   | { type: "body"; shape: BodyShape; matrix: number[]; operation: Operation }
   | { type: "mirror"; plane: SketchPlane }
   | { type: "pattern"; /** Linear along a direction, or circular about an axis through a point. */ mode: "linear" | "circular"; direction: Vec3; point: Vec3; count: number; /** Step in metres, or the whole angle in degrees. */ step: number }
+  /**
+   * A 60 degree metric screw thread cut along a round face. The one picked point names a circular
+   * edge: the rim of a cylinder for an external thread, as on a screw, or of a hole for an internal
+   * one, as in a nut. The thread starts at that rim and runs length into the material.
+   */
+  | { type: "thread"; edges: { kind: "picked"; points: number[] }; pitch: number; length: number; /** Radial depth; by default the ISO metric one, see threadDepth. */ depth?: number; external: boolean; turn: "right" | "left" }
 );
 export type FeatureType = Feature3D["type"];
 export interface Part3D {
@@ -55,6 +61,13 @@ export interface Part3D {
   mesh: string;
 }
 export const MAX_FEATURES = 200;
+/**
+ * The ISO metric depth of a thread of a pitch (ISO 68-1): 17/24 of the height H of the 60 degree
+ * fundamental triangle, 0.6134 P, on a screw, and 5/8 H, 0.5413 P, in a nut.
+ */
+export function threadDepth(pitch: number, external: boolean): number {
+  return (external ? 0.6134 : 0.5413) * pitch;
+}
 export const XY_PLANE: SketchPlane = { origin: [0, 0, 0], normal: [0, 0, 1], xAxis: [1, 0, 0] };
 export const FLOOR_PLANE: SketchPlane = { origin: [0, 0, 0], normal: [0, 1, 0], xAxis: [1, 0, 0] };
 export const SIDE_PLANE: SketchPlane = { origin: [0, 0, 0], normal: [1, 0, 0], xAxis: [0, 0, -1] };

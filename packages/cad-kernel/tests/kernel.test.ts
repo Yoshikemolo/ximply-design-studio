@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import opencascade from 'replicad-opencascadejs';
 import type { Feature3D, Operation, SketchPlane } from '../../domain/src/part3d';
-import { FLOOR_PLANE, IDENTITY_MATRIX, XY_PLANE } from '../../domain/src/part3d';
+import { FLOOR_PLANE, IDENTITY_MATRIX, XY_PLANE, threadDepth } from '../../domain/src/part3d';
+import { gearFeature, gearOutline } from '../../domain/src/gear3d';
 import type { Mesh3D } from '../../domain/src/scene3d';
 import { packNumbers, unpackFloats, unpackIndices } from '../../domain/src/space3d';
 import { buildPartNow, evaluateFeatures, exportStepNow, useOpenCascade } from '../src/kernel';
@@ -217,6 +218,119 @@ describe('copies', () => {
     const circular: Feature3D = { id: id(), name: 'Pattern', suppressed: false, type: 'pattern', mode: 'circular', direction: [0, 0, 1], point: [0, 0, 0], count: 6, step: 360 };
     expect(evaluateFeatures([away, circular], {}, FINE).shape?.solids.length).toBe(6);
     expect(volume(build([away, circular]))).toBeCloseTo(6 * 0.008, 6);
+  });
+});
+
+describe('gears', () => {
+  it('extrudes the outline of a gear into a solid of its area by its width, the bore a true circle', () => {
+    const outline = gearOutline({ teeth: 20, module: 0.002, bore: 0.005 }), p = outline.points;
+    let area = 0;
+    for (let i = 0; i < p.length; i += 2) { const j = (i + 2) % p.length; area += (p[i] * p[j + 1] - p[j] * p[i + 1]) / 2; }
+    const mesh = build([gearFeature({ id: id(), name: 'Gear', teeth: 20, module: 0.002, bore: 0.005, width: 0.01 })], {}, { tolerance: 1e-6, angularTolerance: 0.02 });
+    expect(mesh.errors).toEqual([]);
+    // The meshed bore is a polygon inside its circle: it may leave a few millionths more.
+    const expected = (area - Math.PI * 0.005 ** 2) * 0.01;
+    expect(Math.abs(volume(mesh) - expected) / expected).toBeLessThan(1e-5);
+    near(box(mesh)[1].slice(2), [0.01], 9);
+    expect(box(mesh)[1][0]).toBeCloseTo(0.022, 9);
+  });
+});
+
+/**
+ * Threads against Pappus: a planar section moved by a screw motion about an axis in its plane
+ * sweeps, per turn, its area times the circle of its centroid, whatever the pitch, as long as the
+ * turns do not overlap. Every height of the groove meets the same area, so the part of the groove
+ * within the material from the rim to where its middle stops, length - w / 2, is that rate times
+ * this height, with w = 2 d / sqrt(3) the width of the V of depth d at the surface. The V within
+ * the material is a triangle of area d^2 / sqrt(3) with its centroid d / 3 from the surface.
+ */
+describe('threads', () => {
+  const ACCURATE: BuildOptions = { tolerance: 1e-6, angularTolerance: 0.02 };
+  const thread = (points: number[], pitch: number, length: number, extra: Partial<Extract<Feature3D, { type: 'thread' }>> = {}): Feature3D =>
+    ({ id: id(), name: 'Thread', suppressed: false, type: 'thread', edges: { kind: 'picked', points }, pitch, length, external: true, turn: 'right', ...extra });
+  const grooves = (radius: number, depth: number, pitch: number, length: number, external: boolean) =>
+    (depth * depth / Math.sqrt(3)) * 2 * Math.PI * (external ? radius - depth / 3 : radius + depth / 3) * (length - depth / Math.sqrt(3)) / pitch;
+  /** Distance from the Y axis and height of every vertex. */
+  const cylindrical = (mesh: PartMesh) => {
+    const p = unpackFloats(mesh.positions), out: { radius: number; y: number; angle: number }[] = [];
+    // The angle turns right-handed about +Y: a quarter turn takes +X to -Z.
+    for (let i = 0; i < p.length; i += 3) out.push({ radius: Math.hypot(p[i], p[i + 2]), y: p[i + 1], angle: Math.atan2(-p[i + 2], p[i]) });
+    return out;
+  };
+  /** How well points follow one helix of a hand: 1 when height less pitch times turns is the same for all. */
+  const follows = (points: { y: number; angle: number }[], pitch: number, hand: 1 | -1) => {
+    let c = 0, s = 0;
+    for (const { y, angle } of points) { const phase = (2 * Math.PI * y) / pitch - hand * angle; c += Math.cos(phase); s += Math.sin(phase); }
+    return Math.hypot(c, s) / points.length;
+  };
+  const r = 0.01, height = 0.03, pitch = 0.0015, length = 0.015, d = threadDepth(pitch, true);
+  const rod = () => body({ type: 'cylinder', radius: r, height }, 'new');
+  const top = [r, height / 2, 0];
+
+  it('cuts a right-hand external thread with the volume of its grooves, keeping the crest radius', () => {
+    const plain = volume(build([rod()], {}, ACCURATE)), mesh = build([rod(), thread(top, pitch, length)], {}, ACCURATE);
+    expect(mesh.errors).toEqual([]);
+    const removed = plain - volume(mesh), expected = grooves(r, d, pitch, length, true);
+    expect(d).toBeCloseTo(0.6134 * pitch, 12);
+    // Pappus gives 0.2871 cm3 here; the mesh follows it within a thousandth.
+    expect(Math.abs(removed - expected) / expected).toBeLessThan(1e-3);
+    expect(volume(mesh)).toBeLessThan(plain);
+    expect(volume(mesh)).toBeGreaterThan(plain - Math.PI * (r * r - (r - d) ** 2) * length);
+    near(box(mesh)[0], [-r, -height / 2, -r], 6);
+    near(box(mesh)[1], [r, height / 2, r], 6);
+    const points = cylindrical(mesh);
+    // The crest stays at the radius of the rod, within the tenth of a micrometre the curves where
+    // the grooves meet the cylinder are approximated to.
+    expect(Math.abs(Math.max(...points.map((point) => point.radius)) - r)).toBeLessThan(1e-7);
+    // The roots reach the core radius, r - d, along the length from the rim, and nowhere lower.
+    const roots = points.filter((point) => point.radius < r - d + 1e-6);
+    expect(Math.min(...roots.map((point) => point.radius))).toBeGreaterThan(r - d - 1e-6);
+    expect(Math.min(...roots.map((point) => point.y))).toBeGreaterThan(height / 2 - length - 1e-6);
+    expect(roots.length).toBeGreaterThan(100);
+    expect(follows(roots, pitch, 1)).toBeGreaterThan(0.99);
+    expect(follows(roots, pitch, -1)).toBeLessThan(0.2);
+  }, 60_000);
+
+  it('cuts a left-hand thread as the mirror image of the right-hand one', () => {
+    const right = build([rod(), thread(top, pitch, length)], {}, ACCURATE), left = build([rod(), thread(top, pitch, length, { turn: 'left' })], {}, ACCURATE);
+    expect(left.errors).toEqual([]);
+    expect(Math.abs(volume(left) - volume(right)) / volume(right)).toBeLessThan(1e-6);
+    const roots = cylindrical(left).filter((point) => point.radius < r - d + 1e-6);
+    expect(follows(roots, pitch, -1)).toBeGreaterThan(0.99);
+    expect(follows(roots, pitch, 1)).toBeLessThan(0.2);
+  }, 60_000);
+
+  it('taps an internal thread into a hole: the hole keeps its radius and loses the grooves', () => {
+    const hole = 0.008, fine = 0.00125, deep = 0.02, depth = threadDepth(fine, false);
+    const block = () => [body({ type: 'box', size: [0.04, 0.03, 0.04] }, 'new'), body({ type: 'cylinder', radius: hole, height: 0.05 }, 'remove')];
+    const plain = volume(build(block(), {}, ACCURATE)), mesh = build([...block(), thread([hole, 0.015, 0], fine, deep, { external: false })], {}, ACCURATE);
+    expect(mesh.errors).toEqual([]);
+    expect(depth).toBeCloseTo(0.5413 * fine, 12);
+    const removed = plain - volume(mesh), expected = grooves(hole, depth, fine, deep, false);
+    expect(Math.abs(removed - expected) / expected).toBeLessThan(1e-3);
+    const inner = cylindrical(mesh).filter((point) => point.radius < 0.015);
+    expect(Math.min(...inner.map((point) => point.radius))).toBeGreaterThan(hole - 1e-6);
+    expect(Math.max(...inner.map((point) => point.radius))).toBeCloseTo(hole + depth, 6);
+  }, 60_000);
+
+  it('refuses a thread it cannot cut and goes on with the rest', () => {
+    const hole = () => body({ type: 'cylinder', radius: 0.004, height: 0.05 }, 'remove');
+    const block = () => body({ type: 'box', size: [0.04, 0.03, 0.04] }, 'new');
+    const cases: [Feature3D[], Feature3D, string][] = [
+      [[rod()], thread([0.5, 0.5, 0.5], pitch, length), 'no-edges'],
+      [[block(), hole()], thread([0.004, 0.015, 0], 0.001, 0.01), 'invalid-input'],
+      [[rod()], thread(top, pitch, length, { external: false }), 'invalid-input'],
+      [[rod()], thread(top, pitch, pitch / 2), 'invalid-input'],
+      [[rod()], thread(top, pitch, height * 1.5), 'invalid-input'],
+      [[rod()], thread(top, pitch, length, { depth: 0.8 * pitch }), 'invalid-input'],
+      [[body({ type: 'cylinder', radius: 0.001, height }, 'new')], thread([0.001, height / 2, 0], 0.002, 0.01), 'invalid-input'],
+    ];
+    for (const [before, feature, code] of cases) {
+      const after = body({ type: 'box', size: [0.01, 0.01, 0.01] }, 'add', translation(0.1, 0, 0));
+      const mesh = build([...before, feature, after], {}, FINE);
+      expect(mesh.errors.map((error) => [error.feature, error.code]), code).toEqual([[feature.id, code]]);
+      expect(box(mesh)[1][0]).toBeCloseTo(0.105, 6);
+    }
   });
 });
 
