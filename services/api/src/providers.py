@@ -60,11 +60,14 @@ ANTHROPIC_MAX_TOKENS = 64_000
 
 # The pools tried in order when an account cannot use a model (owner request of 2026-09-24): the
 # current models first, then others that most accounts can use. Each has a setting that replaces it.
-IMAGE_MODELS = ('gpt-image-2.5-flare', 'gpt-image-2.5-sunburst', 'gpt-image-2', 'gpt-image-1.5', 'gpt-image-1')
+# Sunburst edits with more precision and Flare answers sooner, as OpenAI describes them (SC-0168).
+IMAGE_MODELS = ('gpt-image-2.6-sunburst', 'gpt-image-2.5-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2.5-flare', 'gpt-image-2')
+FAST_IMAGE_MODELS = ('gpt-image-2.6-flare', 'gpt-image-2.5-flare', 'gpt-image-2.6-sunburst', 'gpt-image-2.5-sunburst', 'gpt-image-2')
 TEXT_MODELS = ('gpt-6-sol', 'gpt-6-luna', 'gpt-6-astra', 'gpt-4.1')
 ANTHROPIC_TEXT_MODELS = ('claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5')
 # The last one is there for the private policy, under which OpenRouter lists no endpoint of the others.
-OPENROUTER_IMAGE_MODELS = ('openai/gpt-image-2.5-flare', 'openai/gpt-image-2.6-flare', 'openai/gpt-image-2.5-sunburst', 'google/gemini-nano-banana-3')
+OPENROUTER_IMAGE_MODELS = (*('openai/' + model for model in IMAGE_MODELS[:4]), 'google/gemini-nano-banana-3')
+FAST_OPENROUTER_IMAGE_MODELS = (*('openai/' + model for model in FAST_IMAGE_MODELS[:4]), 'google/gemini-nano-banana-3')
 OPENROUTER_TEXT_MODELS = ('openai/gpt-6-sol', 'anthropic/claude-opus-5.5', 'anthropic/claude-sonnet-5.5')
 UNAVAILABLE = ('does not have access to model', 'must be verified', 'does not exist or you do not have access', 'model_not_found')
 
@@ -72,6 +75,9 @@ OnModel = Callable[[str], None]
 # The surfaces every image model of the pools paints: a larger picture is made of several, so that
 # it does not depend on which model the account may use (SC-0162).
 Surface = Literal['1024x1024', '1536x1024', '1024x1536']
+# What the panel offers, and the quality each choice asks the model for.
+Quality = Literal['fast', 'balanced', 'best']
+QUALITIES: dict[str, str] = {'fast': 'low', 'balanced': 'medium', 'best': 'high'}
 MAX_PLANNED = 60
 ASPECTS = {'1024x1024': '1:1', '1536x1024': '3:2', '1024x1536': '2:3'}
 
@@ -110,7 +116,7 @@ class ModelUnavailable(IdentityError):
 
 
 class Provider(Protocol):
-    def edit_image(self, token: str, images: list[bytes], prompt: str, transparent: bool, on_model: OnModel | None = None, size: Surface | None = None) -> bytes: ...
+    def edit_image(self, token: str, images: list[bytes], prompt: str, transparent: bool, on_model: OnModel | None = None, size: Surface | None = None, quality: Quality = 'balanced') -> bytes: ...
     def vectorize(self, token: str, image: bytes, prompt: str, temperature: float, on_model: OnModel | None = None) -> str: ...
     def plan(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict: ...
 
@@ -143,6 +149,13 @@ def required_models(provider: str = 'openai') -> dict[str, tuple[str, ...]]:
         return {'image': model_pool('XDS_OPENROUTER_IMAGE_MODEL', OPENROUTER_IMAGE_MODELS),
                 'text': model_pool('XDS_OPENROUTER_TEXT_MODEL', OPENROUTER_TEXT_MODELS)}
     return {'image': model_pool('XDS_OPENAI_IMAGE_MODEL', IMAGE_MODELS), 'text': model_pool('XDS_OPENAI_TEXT_MODEL', TEXT_MODELS)}
+
+
+def fast_image_models(provider: str) -> tuple[str, ...]:
+    """The image models to try for a fast result. A pool set on the server serves every quality."""
+    if provider == 'openrouter':
+        return model_pool('XDS_OPENROUTER_IMAGE_MODEL', FAST_OPENROUTER_IMAGE_MODELS)
+    return model_pool('XDS_OPENAI_IMAGE_MODEL', FAST_IMAGE_MODELS) if provider == 'openai' else ()
 
 
 def model_unavailable(reason: str) -> bool:
@@ -268,6 +281,7 @@ class HttpProvider:
     def __init__(self, image_model: str | None = None, text_model: str | None = None, timeout: float | None = None):
         pools = required_models(self.id)
         self.image_models = tuple(model.strip() for model in image_model.split(',')) if image_model else pools.get('image', ())
+        self.fast_image_models = self.image_models if image_model else fast_image_models(self.id)
         self.text_models = tuple(model.strip() for model in text_model.split(',')) if text_model else pools['text']
         self.timeout = model_timeout() if timeout is None else timeout
         # The model that last worked for each token, by digest, tried first next time.
@@ -287,6 +301,11 @@ class HttpProvider:
 
     def _no_model(self, refused: list[str]) -> str:
         return f'{self.name} offers this token none of these models: ' + ', '.join(refused)
+
+    def _painted(self, kind: str, token: str, quality: Quality, call: Callable[[str], Any], on_model: OnModel | None) -> Any:
+        """Calls the pool of a quality; the model that worked for one is not taken for the other."""
+        fast = quality == 'fast'
+        return self._pooled(kind + (':fast' if fast else ''), token, self.fast_image_models if fast else self.image_models, call, on_model)
 
     def _pooled(self, kind: str, token: str, models: tuple[str, ...], call: Callable[[str], Any], on_model: OnModel | None = None) -> Any:
         """Calls each model of the pool in turn while the account cannot use it, until one answers."""
@@ -366,13 +385,13 @@ class OpenAiProvider(HttpProvider):
         return ('The OpenAI project of this token cannot use any of these models: ' + ', '.join(refused)
                 + '. Allow one of them in the limits of the OpenAI project, or verify the organization')
 
-    def edit_image(self, token: str, images: list[bytes], prompt: str, transparent: bool, on_model: OnModel | None = None, size: Surface | None = None) -> bytes:
-        return self._pooled('image', token, self.image_models, lambda model: self._edit_image(model, token, images, prompt, transparent, size), on_model)
+    def edit_image(self, token: str, images: list[bytes], prompt: str, transparent: bool, on_model: OnModel | None = None, size: Surface | None = None, quality: Quality = 'balanced') -> bytes:
+        return self._painted('image', token, quality, lambda model: self._edit_image(model, token, images, prompt, transparent, size, quality), on_model)
 
-    def _edit_image(self, model: str, token: str, images: list[bytes], prompt: str, transparent: bool, size: Surface | None) -> bytes:
+    def _edit_image(self, model: str, token: str, images: list[bytes], prompt: str, transparent: bool, size: Surface | None, quality: Quality) -> bytes:
         boundary = 'xds' + uuid.uuid4().hex
         fields = [('model', model), ('prompt', prompt), ('size', size or 'auto'), ('output_format', 'png'),
-                  ('background', 'transparent' if transparent else 'auto')]
+                  ('quality', QUALITIES[quality]), ('background', 'transparent' if transparent else 'auto')]
         body = b''
         for name, value in fields:
             body += f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
@@ -419,7 +438,7 @@ class AnthropicProvider(HttpProvider):
     def _refusal(self, error: urllib.error.HTTPError) -> IdentityError:
         return anthropic_refusal(error)
 
-    def edit_image(self, token: str, images: list[bytes], prompt: str, transparent: bool, on_model: OnModel | None = None, size: Surface | None = None) -> bytes:
+    def edit_image(self, token: str, images: list[bytes], prompt: str, transparent: bool, on_model: OnModel | None = None, size: Surface | None = None, quality: Quality = 'balanced') -> bytes:
         raise IdentityError(422, PROVIDERS['anthropic'].no_bitmap)
 
     def vectorize(self, token: str, image: bytes, prompt: str, temperature: float, on_model: OnModel | None = None) -> str:
@@ -509,19 +528,19 @@ class OpenRouterProvider(HttpProvider):
             code = detail.get('code')
             raise openrouter_refusal(code if isinstance(code, int) else 502, detail, self.policy == 'private')
 
-    def edit_image(self, token: str, images: list[bytes], prompt: str, transparent: bool, on_model: OnModel | None = None, size: Surface | None = None) -> bytes:
+    def edit_image(self, token: str, images: list[bytes], prompt: str, transparent: bool, on_model: OnModel | None = None, size: Surface | None = None, quality: Quality = 'balanced') -> bytes:
         references = [{'type': 'image_url', 'image_url': {'url': png_url(image)}} for image in images]
 
         def call(model: str) -> bytes:
-            # The models of Google do not list an output format among what they accept.
+            # The models of Google do not list an output format or a quality among what they accept.
             google = model.startswith('google/')
-            wanted = {} if google else {'output_format': 'png'}
+            wanted = {} if google else {'output_format': 'png', 'quality': QUALITIES[quality]}
             if size:
                 # They take a shape and a tier; the others take the pixels.
                 wanted |= {'aspect_ratio': ASPECTS[size], 'resolution': '1K'} if google else {'size': size}
             return self._picture(self._ask('/images', {'model': model, 'prompt': prompt, 'input_references': references, **wanted,
                                                        'background': 'transparent' if transparent else 'auto'}, token, MAX_IMAGE_ANSWER))
-        return self._pooled('image:' + self.policy, token, self.image_models, call, on_model)
+        return self._painted('image:' + self.policy, token, quality, call, on_model)
 
     def vectorize(self, token: str, image: bytes, prompt: str, temperature: float, on_model: OnModel | None = None) -> str:
         return self._written(token, [image], prompt, svg_from, on_model)

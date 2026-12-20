@@ -181,6 +181,31 @@ class ContractTests(HostCase):
         google = json.loads(bodies[3])
         self.assertEqual(('3:2', '1K', False), (google['aspect_ratio'], google['resolution'], 'size' in google))
 
+    def test_the_quality_chooses_the_model_and_what_it_is_asked(self):
+        answer = {'data': [{'b64_json': base64.b64encode(PNG).decode()}]}
+        with mock.patch.dict(os.environ):
+            for setting in ('XDS_OPENAI_IMAGE_MODEL', 'XDS_OPENROUTER_IMAGE_MODEL'):
+                os.environ.pop(setting, None)
+            openai, router = OpenAiProvider(), OpenRouterProvider().under('account')
+        for quality, model, level in (('fast', 'gpt-image-2.6-flare', 'low'), ('balanced', 'gpt-image-2.6-sunburst', 'medium'), ('best', 'gpt-image-2.6-sunburst', 'high')):
+            self.host.then(200, answer).then(200, answer)
+            openai.edit_image(TOKENS['openai'], [PNG], 'Paint', True, quality=quality)
+            router.edit_image(TOKENS['openrouter'], [PNG], 'Paint', True, quality=quality)
+            form, body = (request['body'] for request in self.host.requests[-2:])
+            self.assertIn(f'name="model"\r\n\r\n{model}\r\n'.encode(), form)
+            self.assertIn(f'name="quality"\r\n\r\n{level}\r\n'.encode(), form)
+            self.assertEqual(('openai/' + model, level), (json.loads(body)['model'], json.loads(body)['quality']))
+
+    def test_the_model_that_worked_for_one_quality_is_not_taken_for_another(self):
+        answer = {'data': [{'b64_json': base64.b64encode(PNG).decode()}]}
+        provider = OpenAiProvider(image_model='precise,other')
+        provider.fast_image_models = ('quick', 'precise')
+        tried = []
+        self.host.then(404, {'error': {'message': 'The model `precise` does not exist or you do not have access to it.'}}).then(200, answer).then(200, answer).then(200, answer)
+        for quality in ('best', 'fast', 'balanced'):
+            provider.edit_image(TOKENS['openai'], [PNG], 'Paint', True, on_model=tried.append, quality=quality)
+        self.assertEqual(['precise', 'other', 'quick', 'other'], tried)
+
     def test_the_next_model_is_tried_and_remembered(self):
         for name, provider, says, missing in self.each():
             tried = []
@@ -316,7 +341,7 @@ class FormatTests(HostCase):
         image, chat = self.host.requests
         self.assertEqual(('/openrouter/images', '/openrouter/chat/completions'), (image['path'], chat['path']))
         reference = {'type': 'image_url', 'image_url': {'url': DATA_URL}}
-        self.assertEqual({'model': 'maker/image', 'prompt': 'Paint', 'output_format': 'png', 'background': 'transparent',
+        self.assertEqual({'model': 'maker/image', 'prompt': 'Paint', 'output_format': 'png', 'quality': 'medium', 'background': 'transparent',
                           'input_references': [reference, reference]}, json.loads(image['body']))
         self.assertEqual({'model': 'maker/text', 'messages': [{'role': 'user', 'content': [{'type': 'text', 'text': 'Draw'}, reference]}]}, json.loads(chat['body']))
 
@@ -380,7 +405,7 @@ class CheckTests(HostCase):
 
     def test_openrouter_tokens_are_checked_for_kind_and_credit(self):
         for status, body, ok, words in [
-                (200, {'data': {'limit_remaining': None}}, True, 'will use openai/gpt-image-2.5-flare and openai/gpt-6-sol'),
+                (200, {'data': {'limit_remaining': None}}, True, 'will use openai/gpt-image-2.6-sunburst and openai/gpt-6-sol'),
                 (200, {'data': {'limit_remaining': 0}}, False, 'no credit'), (200, {'data': {'is_management_key': True}}, False, 'management key'),
                 (200, b'nonsense', False, 'cannot be read'), (401, {}, False, 'refused the token'), (500, {}, False, 'answered 500')]:
             self.host.then(status, body)

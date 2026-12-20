@@ -1,11 +1,38 @@
 {
-  "currentVersion": "0.20.0",
+  "currentVersion": "0.21.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "b6f77aae5f066cc5f5e8aa54699d8dcc84a96387007299d30cb78a4f3f7fd6ae"
   },
   "entries": [
+    {
+      "version": "0.21.0",
+      "date": "2026-12-20",
+      "summary": "AI Tools use a more precise image model and let you choose the quality of a picture",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "AI Tools have a Quality choice for pictures. Fast is sooner and cheaper, for drafts; Balanced makes precise edits at a moderate cost; Best gives the most detail, takes longer and costs more. Your choice is kept in this browser."
+        },
+        {
+          "type": "Improvement",
+          "description": "With OpenAI and OpenRouter, pictures are made with GPT Image 2.6 Sunburst, the model OpenAI recommends for detail and precise edits. Before, they used a model meant for speed. Fast uses its quick version. A picture may now take longer and cost more than before in your provider."
+        },
+        {
+          "type": "Fix",
+          "description": "Models that OpenAI has already shut down are no longer tried."
+        },
+        {
+          "type": "Engineering",
+          "description": "XDS_OPENAI_IMAGE_MODEL and XDS_OPENROUTER_IMAGE_MODEL still replace the models, for every quality."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.21.0.md",
+      "source": "doc/changelog/0.21.0.md"
+    },
     {
       "version": "0.20.0",
       "date": "2026-12-20",

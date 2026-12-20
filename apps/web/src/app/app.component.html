@@ -740,6 +740,15 @@
                     </select>
                   </div>
                 }
+                @if (agent.result() === 'bitmap' && agent.action() !== 'split' && !ai.current()?.noBitmap) {
+                  <div class="agent-choice">
+                    <label for="agent-quality">{{ t("Quality") }}</label>
+                    <select id="agent-quality" aria-describedby="agent-quality-note" [disabled]="agent.busy()" (change)="agent.setQuality(agentQuality($event))">
+                      @for (item of agent.qualities; track item.quality) {<option [value]="item.quality" [selected]="item.quality === agent.quality()">{{ t(item.title) }}</option>}
+                    </select>
+                  </div>
+                  <p id="agent-quality-note" class="hint">{{ t(agent.qualityNote()) }}</p>
+                }
                 @if (agentWorkNote(); as note) {<p class="hint" aria-live="polite">{{ note }}</p>}
                 @if (ai.current()?.noBitmap; as reason) {<p class="panel-tip agent-limit"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t(reason) }}</span></p>}
               </fieldset>

@@ -171,4 +171,5 @@
 | [SC-0165 — Cutting and cropping pictures](SC-0165.md) |
 | [SC-0166 — Groups in the Layers panel](SC-0166.md) |
 | [SC-0167 — Collapsing a group into an object or an image](SC-0167.md) |
+| [SC-0168 — Quality of the pictures of the agent tools](SC-0168.md) |
 | [SC-0170 — The licence badge shows what is included](SC-0170.md) |

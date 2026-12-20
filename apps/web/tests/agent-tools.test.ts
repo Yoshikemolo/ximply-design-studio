@@ -336,6 +336,7 @@ describe('which model works (FEAT-0029, SC-0154)', () => {
     release();
     expect(await running).toBe(true);
     expect(tools.usedModel()).toBe('gpt-image-2');
+    expect(session.requests[0].quality).toBe('balanced');
   });
 
   it('describes the model being tried and the one it left', () => {

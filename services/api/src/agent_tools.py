@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .external_tokens import TokenVault
 from .identity import AuditLog, IdentityError, require_permission
 # The adapters live in providers; the names below stay importable from here.
-from .providers import (PROVIDERS, DataPolicy, OpenAiProvider, Provider, ProviderId, Surface, model_pool, provider_refusal, required_models,  # noqa: F401
+from .providers import (PROVIDERS, DataPolicy, OpenAiProvider, Provider, ProviderId, Quality, Surface, model_pool, provider_refusal, required_models,  # noqa: F401
                         svg_from)
 
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
@@ -96,6 +96,8 @@ class GenerationRequest(BaseModel):
     output: Literal['bitmap', 'vector', 'plan'] = 'bitmap'
     # The exact surface to paint; without it the model chooses.
     size: Surface | None = None
+    # How much time and cost a picture may take (SC-0168).
+    quality: Quality = 'balanced'
     part: Annotated[TilePart | ObjectPart | WholePart, Field(discriminator='kind')] | None = None
     # The same region before the change, for the pieces of a large picture.
     originalPng: Annotated[str, Field(max_length=30_000_000)] | None = None
@@ -361,7 +363,7 @@ def agent_router(session: Callable, vault: TokenVault, prompts: PromptStore, aud
             elif vector:
                 result = {'kind': 'svg', 'svg': provider.vectorize(token, images[0], text, round(0.2 + body.creativity * 0.8, 2), on_model=announce)}
             else:
-                data = provider.edit_image(token, images, text, transparent, on_model=announce, **({'size': body.size} if body.size else {}))
+                data = provider.edit_image(token, images, text, transparent, on_model=announce, quality=body.quality, **({'size': body.size} if body.size else {}))
                 if not data.startswith(PNG_SIGNATURE) or len(data) > MAX_IMAGE_BYTES:
                     raise IdentityError(502, f'{info.name} answered with an image that is not a PNG under 20 MB')
                 result = {'kind': 'image', 'png': 'data:image/png;base64,' + base64.b64encode(data).decode()}
@@ -373,7 +375,7 @@ def agent_router(session: Callable, vault: TokenVault, prompts: PromptStore, aud
         def record(outcome: str) -> None:
             # The audit keeps what was asked of whom, never the prompt or the pixels.
             audit.record(current['subject'], current['subject'], 'agent-request',
-                         {'provider': chosen, **({'dataPolicy': policy} if policy else {}), 'action': body.action, 'scope': body.scope, 'output': kind, **({'part': body.part.kind} if body.part else {}), 'images': len(images),
+                         {'provider': chosen, **({'dataPolicy': policy} if policy else {}), 'action': body.action, 'scope': body.scope, 'output': kind, **({'quality': body.quality} if kind == 'bitmap' else {}), **({'part': body.part.kind} if body.part else {}), 'images': len(images),
                           'bytes': sum(len(image) for image in images), 'outcome': outcome}, clock())
 
         async def finish(outcome: str, refused: IdentityError | None = None) -> None:
