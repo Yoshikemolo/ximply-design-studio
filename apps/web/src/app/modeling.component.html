@@ -25,7 +25,8 @@
       <button class="family-primary" [disabled]="counts().chosen < 2 || !!modeling.busy()" [title]="t(item.label) + ' · ' + t('The first piece chosen stays; the others act on it.')" [attr.aria-label]="t(item.label)" (click)="modeling.combine(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.id + '.svg)'"></span></button>
     }
     <button class="family-primary" [class.active]="!!sketch()" [disabled]="!modeling.active()?.shape || !!modeling.busy()" [title]="t('Sketch on a face')" [attr.aria-label]="t('Sketch on a face')" (click)="openSketch()"><span class="tool-mask" style="--icon-file: url(/assets/icons/sketch-3d.svg)"></span></button>
-    @for (item of [['shell', 'Hollow out', 'shell-3d'], ['mirror', 'Mirror', 'mirror-3d'], ['pattern', 'Repeat', 'pattern-3d']]; track item[0]) {
+    <button class="family-primary" [class.active]="featureTool()?.kind === 'gear'" [disabled]="!!modeling.busy()" [title]="t('Gear')" [attr.aria-label]="t('Gear')" (click)="openTool('gear')"><span class="tool-mask" style="--icon-file: url(/assets/icons/gear-3d.svg)"></span></button>
+    @for (item of [['shell', 'Hollow out', 'shell-3d'], ['mirror', 'Mirror', 'mirror-3d'], ['pattern', 'Repeat', 'pattern-3d'], ['thread', 'Thread', 'thread-3d']]; track item[0]) {
       <button class="family-primary" [class.active]="featureTool()?.kind === item[0]" [disabled]="!modeling.active()?.shape || !!modeling.busy()" [title]="t(item[1])" [attr.aria-label]="t(item[1])" (click)="openTool($any(item[0]))"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item[2] + '.svg)'"></span></button>
     }
     <button class="family-primary" [disabled]="!modeling.active()?.shape || !!modeling.busy()" [title]="t('Round the edges')" [attr.aria-label]="t('Round the edges')" (click)="openEdges('fillet')"><span class="tool-mask" style="--icon-file: url(/assets/icons/fillet.svg)"></span></button>
@@ -170,8 +171,29 @@
       </section>
     } @else if (featureTool(); as tl) {
       <section class="feature-tool" [attr.aria-label]="t(tl.kind === 'shell' ? 'Hollow out' : tl.kind === 'mirror' ? 'Mirror' : 'Repeat')">
-        <div class="selected-kind"><span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + tl.kind + '-3d.svg)'"></span>{{ t(tl.kind === "shell" ? "Hollow out" : tl.kind === "mirror" ? "Mirror" : "Repeat") }}</div>
+        <div class="selected-kind"><span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + tl.kind + '-3d.svg)'"></span>{{ t(tl.kind === "shell" ? "Hollow out" : tl.kind === "mirror" ? "Mirror" : tl.kind === "gear" ? "Gear" : tl.kind === "thread" ? "Thread" : "Repeat") }}</div>
         @switch (tl.kind) {
+          @case ("gear") {
+            <p class="hint">{{ t("A spur gear with involute teeth, lying on the floor; gears of the same module mesh.") }}</p>
+            <div class="property-grid">
+              <label>{{ t("Teeth") }}<input type="number" min="6" max="300" step="1" [value]="$any(tl).teeth" (input)="patchTool({ teeth: +text($event) })" /></label>
+              <label>{{ t("Module") }}<input type="number" min="0" step="any" [value]="$any(tl).module" (input)="patchTool({ module: +text($event) })" /></label>
+              <label>{{ t("Pressure angle") }} °<input type="number" min="14.5" max="30" step="0.5" [value]="$any(tl).pressureAngle" (input)="patchTool({ pressureAngle: +text($event) })" /></label>
+              <label>{{ t("Thickness") }}<input type="number" min="0" step="any" [value]="$any(tl).width" (input)="patchTool({ width: +text($event) })" /></label>
+              <label>{{ t("Bore") }} Ø<input type="number" min="0" step="any" [value]="$any(tl).bore" (input)="patchTool({ bore: +text($event) })" /></label>
+            </div>
+            <p class="feature-count">{{ t("Pitch diameter") }}: {{ shown($any(tl).module * $any(tl).teeth, 1) }} {{ modeling.settings().unit }}</p>
+          }
+          @case ("thread") {
+            <p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Press the round rim where the thread starts: the edge of a cylinder for a screw, or of a hole for a nut.") }}</span></p>
+            <p class="feature-count">{{ t($any(tl).points.length ? "Rim chosen" : "No rim chosen yet") }}</p>
+            <div class="segmented" role="radiogroup" [attr.aria-label]="t('Kind')"><button type="button" role="radio" [attr.aria-checked]="$any(tl).external" [class.active]="$any(tl).external" (click)="patchTool({ external: true })">{{ t("Screw (outside)") }}</button><button type="button" role="radio" [attr.aria-checked]="!$any(tl).external" [class.active]="!$any(tl).external" (click)="patchTool({ external: false })">{{ t("Nut (inside)") }}</button></div>
+            <div class="segmented" role="radiogroup" [attr.aria-label]="t('Hand')"><button type="button" role="radio" [attr.aria-checked]="$any(tl).turn === 'right'" [class.active]="$any(tl).turn === 'right'" (click)="patchTool({ turn: 'right' })">{{ t("Right hand") }}</button><button type="button" role="radio" [attr.aria-checked]="$any(tl).turn === 'left'" [class.active]="$any(tl).turn === 'left'" (click)="patchTool({ turn: 'left' })">{{ t("Left hand") }}</button></div>
+            <div class="property-grid">
+              <label>{{ t("Pitch") }}<input type="number" min="0" step="any" [value]="$any(tl).pitch" (input)="patchTool({ pitch: +text($event) })" /></label>
+              <label>{{ t("Length") }}<input type="number" min="0" step="any" [value]="$any(tl).length" (input)="patchTool({ length: +text($event) })" /></label>
+            </div>
+          }
           @case ("shell") {
             <p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Press the faces to leave open; a second press closes one again. The walls keep the thickness below.") }}</span></p>
             <p class="feature-count">{{ t("Open faces") }}: {{ $any(tl).points.length / 3 }}</p>
@@ -189,7 +211,7 @@
             <label class="wide-label">{{ t($any(tl).mode === "linear" ? "Distance between copies" : "Whole angle") }} ({{ $any(tl).mode === "linear" ? modeling.settings().unit : "°" }})<input type="number" step="any" [value]="$any(tl).step" (input)="patchTool({ step: +text($event) })" /></label>
           }
         }
-        <div class="panel-buttons"><button type="button" (click)="featureTool.set(null)">{{ t("Cancel") }}</button><button type="button" class="primary" [disabled]="!!modeling.busy() || (tl.kind === 'shell' && !$any(tl).points.length) || (tl.kind === 'mirror' && $any(tl).plane === 'face' && !$any(tl).face)" (click)="applyTool()">{{ t("Apply") }}</button></div>
+        <div class="panel-buttons"><button type="button" (click)="featureTool.set(null)">{{ t("Cancel") }}</button><button type="button" class="primary" [disabled]="!!modeling.busy() || ((tl.kind === 'shell' || tl.kind === 'thread') && !$any(tl).points.length) || (tl.kind === 'mirror' && $any(tl).plane === 'face' && !$any(tl).face)" (click)="applyTool()">{{ t("Apply") }}</button></div>
       </section>
     } @else if (edgeTool(); as tool) {
       <section class="feature-tool" [attr.aria-label]="t(tool.type === 'fillet' ? 'Round the edges' : 'Bevel the edges')">
@@ -372,6 +394,7 @@
       } @else if (kind === "export") {
         <div class="format-list" role="radiogroup" [attr.aria-label]="t('Format')">
           @for (item of formats; track item.id) {<label [class.active]="exportFormat() === item.id"><input type="radio" name="format-3d" [value]="item.id" [checked]="exportFormat() === item.id" (change)="exportFormat.set(item.id)" /><span><strong>{{ t(item.label) }}</strong><small>{{ t(item.note) }}</small></span></label>}
+          @if (hasParts()) {<label [class.active]="exportFormat() === $any('step')"><input type="radio" name="format-3d" value="step" [checked]="exportFormat() === $any('step')" (change)="exportFormat.set($any('step'))" /><span><strong>STEP</strong><small>{{ t("The chosen part, exact, in millimetres, for CAD programs such as Onshape, FreeCAD or Fusion.") }}</small></span></label>}
         </div>
         @if (counts().chosen) {<label class="wide-label toggle-row">{{ t("Only what is chosen") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="exportChosen()" (change)="exportChosen.set(checked($event))" /></label>}
       } @else {

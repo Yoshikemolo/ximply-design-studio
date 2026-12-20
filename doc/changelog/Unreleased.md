@@ -25,8 +25,9 @@ None.
 ## New features
 
 - The picture of a 3D object on the page is drawn the way its main view is: rendered, material preview, solid, wireframe or outlines. Every look but the rendered one lets the page show through, and objects made before keep the rendered look.
-- Parts can be made into spur gears in the solid kernel: a standard involute spur gear of 6 to 300 teeth, drawn from its number of teeth, module, pressure angle (14.5 to 30 degrees, 20 by default), bore and backlash and extruded by its face width; two gears of one module mesh at m (z1 + z2) / 2. The gear has no root fillet, as its flank runs straight to the root below the base circle, and undercut is not modelled. The modeling workspace offers gears once their interface is added.
-- Parts can be given screw threads in the solid kernel: a 60 degree metric thread started from a picked rim, outside a cylinder as on a screw or inside a hole as in a nut, right or left hand, with a pitch, a length and the ISO metric depth unless another one is given. Stored parts and the API accept the new thread feature. The thread has a sharp V root, ends abruptly at its length, does not change the diameter of the cylinder or hole it is cut into, and takes a few seconds to build. The modeling workspace offers threads once their interface is added.
+- Gear in the Model group: a spur gear with involute teeth from its number of teeth, module, pressure angle, thickness and bore, lying on the floor as a new part; gears of the same module mesh.
+- Thread in the Model group: press the round rim where it starts, outside a cylinder for a screw or inside a hole for a nut, and give its pitch, length and hand; a 60 degree metric thread is cut into the part as a step of its list.
+- Export in 3D offers STEP when the scene has a part: the chosen part, exact, in millimetres, for CAD programs.
 
 ## Improvements
 

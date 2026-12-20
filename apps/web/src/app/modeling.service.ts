@@ -407,6 +407,25 @@ export class ModelingService {
     const named = { ...feature, name: freeName(part.features, feature.name) }, features = [...part.features, named];
     return this.buildParts(scene, [{ id, part: { ...part, features, rollback: features.length } }], meshes, [id]);
   }
+  /** A new part made of features alone, such as a gear, standing on the floor and chosen. */
+  async addPart(name: string, features: Feature3D[], position: Vec3 = [0, 0, 0]): Promise<boolean> {
+    const scene = this.layer()?.scene3d ?? emptyScene(), id = newId(), first = !scene.materials.length;
+    const material = first ? newMaterial(newId(), "Material") : scene.materials.find((item) => item.id === this.material()?.id) ?? scene.materials[0];
+    const part: Part3D = { type: "part", features, rollback: features.length, mesh: "pending" };
+    const node = newNode(id, freeName(scene.nodes, name), { shape: part, material: material.id, position });
+    return this.buildParts({ ...scene, materials: first ? [...scene.materials, material] : scene.materials, nodes: [...scene.nodes, node] }, [{ id, part }], [], [id]);
+  }
+  /** The chosen part, or the only one, as a STEP file in millimetres for other CAD programs. */
+  async exportStep(): Promise<void> {
+    const scene = this.scene(), parts = scene.nodes.filter((node) => node.shape?.type === "part"), node = parts.find((item) => this.selection().includes(item.id)) ?? (parts.length === 1 ? parts[0] : undefined);
+    if (!node || node.shape?.type !== "part") { this.message.set("Choose a part to export as STEP."); return; }
+    this.busy.set("Writing the 3D file…");
+    try {
+      const kernel = await this.solid(), bodies = Object.fromEntries(scene.meshes.map((mesh) => [mesh.id, mesh]));
+      const data = await kernel.exportStep(node.shape.features.slice(0, node.shape.rollback), bodies);
+      this.editor.download(new Blob([data], { type: "model/step" }), `${node.name}.step`);
+    } catch { this.message.set("The 3D file cannot be written."); } finally { this.busy.set(""); }
+  }
   /** Changes the features of a part, as its list in the properties does, and builds it again. */
   async editPart(id: string, features: readonly Feature3D[], rollback = features.length): Promise<void> {
     const scene = this.layer()?.scene3d, node = nodeOf(scene ?? emptyScene(), id);
