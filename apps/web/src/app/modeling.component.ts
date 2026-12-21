@@ -7,8 +7,10 @@ import { gearFeature } from "../../../../packages/domain/src/gear3d";
 import { FLOOR_PLANE } from "../../../../packages/domain/src/part3d";
 import { EXPORTS, ExportFormat, IMPORTS } from "../../../../packages/renderer-3d/src/exchange";
 import { Gizmo, Shading, Viewport } from "../../../../packages/renderer-3d/src/viewport";
+import type { PartKind, PickArea, PickWhat } from "../../../../packages/domain/src/select3d";
 import { cameraOf } from "../../../../packages/renderer-3d/src/stage";
 import { EditorService } from "./editor.service";
+import { PreferencesService } from "./preferences.service";
 import { translate } from "./i18n";
 import { ViewGizmoComponent } from "./view-gizmo.component";
 import type { Combine } from "../../../../packages/domain/src/combine3d";
@@ -111,6 +113,25 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   readonly gizmos: readonly { id: Gizmo; label: string; icon: string; key: string }[] = [
     { id: "select", label: "Select", icon: "select", key: "Q" }, { id: "move", label: "Move", icon: "move-3d", key: "G" }, { id: "turn", label: "Rotate", icon: "rotate-3d", key: "R" }, { id: "size", label: "Scale", icon: "scale", key: "S" },
   ];
+  /**
+   * The Select and Direct selection families of the toolbar, with the very tools, icons and names
+   * of Drawing (SC-0185); the parts a direct selection takes are chosen in its menu.
+   */
+  readonly selectTools: readonly { id: PickArea; label: string; icon: string }[] = [{ id: "click", label: "Select", icon: "select" }, { id: "rectangle", label: "Rectangular selection", icon: "select-rectangle" }, { id: "ellipse", label: "Circular selection", icon: "select-circle" }, { id: "lasso", label: "Freehand selection", icon: "select-lasso" }];
+  readonly directTools: readonly { id: "part" | "group"; label: string; icon: string }[] = [{ id: "part", label: "Direct selection", icon: "direct" }, { id: "group", label: "Group selection", icon: "groupSelect" }];
+  readonly partKinds: readonly { id: PartKind; label: string; icon: string }[] = [{ id: "vertex", label: "Corners", icon: "pick-vertex" }, { id: "edge", label: "Edges", icon: "pick-edge" }, { id: "face", label: "Faces", icon: "pick-face" }];
+  /** The tool each family shows: the one used last. */
+  readonly selectTool = computed(() => this.selectTools.find((item) => item.id === this.modeling.settings().pickArea)!);
+  private readonly lastDirect = signal<"part" | "group">(this.modeling.settings().pickWhat === "group" ? "group" : "part");
+  readonly directTool = computed(() => this.directTools.find((item) => item.id === this.lastDirect())!);
+  readonly selecting = computed(() => this.modeling.gizmo() === "select" && this.modeling.settings().pickWhat === "object");
+  readonly directing = computed(() => this.modeling.gizmo() === "select" && this.modeling.settings().pickWhat !== "object");
+  /** A tool of the Select family: whole linked sets, by a press or by an area. */
+  chooseSelect(area: PickArea) { this.modeling.set({ pickWhat: "object", pickArea: area }); this.modeling.gizmo.set("select"); this.menu.set(null); }
+  /** A tool of the Direct selection family: parts of pieces, or one level of links per press. */
+  chooseDirect(what: "part" | "group") { this.lastDirect.set(what); this.modeling.set({ pickWhat: what }); this.modeling.gizmo.set("select"); this.menu.set(null); }
+  /** The handles move whole pieces: moving, turning or scaling goes back to choosing pieces. */
+  setGizmo(gizmo: Gizmo) { if (gizmo !== "select" && this.modeling.settings().pickWhat === "part") this.modeling.set({ pickWhat: "object" }); this.modeling.gizmo.set(gizmo); }
   readonly shadings: readonly { id: Shading; label: string; icon: string }[] = [
     { id: "wire", label: "Wireframe", icon: "shade-wire" }, { id: "outline", label: "Outlines: edges and silhouettes, hidden lines left out", icon: "shade-outline" }, { id: "solid", label: "Solid", icon: "shade-solid" }, { id: "material", label: "Material preview", icon: "shade-material" }, { id: "rendered", label: "Rendered, as on the page", icon: "shade-rendered" },
   ];
@@ -131,15 +152,17 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   readonly shapeFields = computed(() => SHAPE_FIELDS[this.modeling.active()?.shape?.type ?? ""] ?? []);
   readonly counts = computed(() => { const { nodes } = this.modeling.scene(); return { pieces: nodes.length, chosen: this.modeling.selection().length }; });
 
-  constructor(readonly modeling: ModelingService, readonly editor: EditorService) {
+  constructor(readonly modeling: ModelingService, readonly editor: EditorService, readonly preferences: PreferencesService) {
     effect(() => {
-      const tool = this.edgeTool(), other = this.featureTool(), sketch = this.sketch(), lines = this.sketchLines(), mark = this.snapMark(), extrude = this.extrudePreview(), alive = this.alive(), scene = modeling.scene(), layout = modeling.layout(), chosen = modeling.selection(), settings = modeling.settings(), gizmo = modeling.gizmo(), local = modeling.local(), dark = this.theme() !== "light";
+      const tool = this.edgeTool(), other = this.featureTool(), sketch = this.sketch(), lines = this.sketchLines(), mark = this.snapMark(), extrude = this.extrudePreview(), alive = this.alive(), scene = modeling.scene(), layout = modeling.layout(), chosen = modeling.selection(), settings = modeling.settings(), gizmo = modeling.gizmo(), local = modeling.local(), dark = this.theme() !== "light", areaMode = this.preferences.areaSelectionMode(), parts = modeling.parts();
       modeling.layer();
       if (!alive) return;
       untracked(() => {
         const options = {
-          shading: settings.shading, gizmo: tool || sketch || other ? "select" as Gizmo : gizmo, local, edgePick: tool ? { id: tool.id, points: tool.points } : other?.kind === "thread" ? { id: other.id, points: other.points } : null,
+          shading: settings.shading, gizmo: tool || sketch || other || settings.pickWhat === "part" ? "select" as Gizmo : gizmo, local, edgePick: tool ? { id: tool.id, points: tool.points } : other?.kind === "thread" ? { id: other.id, points: other.points } : null,
           facePick: sketch?.stage === "face" ? sketch.id : other?.kind === "shell" || (other?.kind === "mirror" && other.plane === "face") ? other.id : null, sketch: sketch?.plane ? { id: sketch.id, origin: sketch.plane.origin, normal: sketch.plane.normal, lines, drawing: sketch.stage === "draw", snap: mark, labels: this.sketchLabels() } : null, extrude, grid: settings.grid, helpers: settings.helpers, plainWires: settings.plainWires, accent: dark ? "#5b92ff" : "#0d59f2", background: dark ? "#1b1f28" : "#dfe4ec", gridColor: dark ? "#8fa3c4" : "#4b5a73",
+          // Areas belong to the tools of choosing; with the handles a press chooses.
+          pickWhat: settings.pickWhat, pickArea: gizmo === "select" ? settings.pickArea : "click" as const, partKind: settings.partKind, areaMode, parts,
           snap: settings.snap ? { move: settings.snapMove, turn: settings.snapTurn, size: settings.snapSize } : { move: 0, turn: 0, size: 0 },
         };
         // The main view shows what the page shows, a camera of the scene included.
@@ -160,7 +183,9 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     this.views = [];
     try {
       this.views = (this.paneHosts?.toArray() ?? []).map((host, index) => new Viewport(host.nativeElement, {
-        pick: (id, add) => { this.activePane.set(index); this.sceneChosen.set(false); this.modeling.pick(id, add); }, drag: (delta, done, copy) => this.modeling.drag(delta, done, copy),
+        pick: (id, add) => { this.activePane.set(index); this.sceneChosen.set(false); this.modeling.pickAt(id, add); },
+        pickMany: (ids, mode) => { this.activePane.set(index); this.sceneChosen.set(false); this.modeling.pickMany(ids, mode); },
+        pickParts: (parts, mode) => { this.activePane.set(index); this.sceneChosen.set(false); this.modeling.pickParts(parts, mode); }, drag: (delta, done, copy) => this.modeling.drag(delta, done, copy),
         edge: (point) => { this.activePane.set(index); const tool = this.featureTool(); if (tool?.kind === "thread") this.featureTool.set({ ...tool, points: [...point] }); else this.chooseEdge(point); },
         face: (point, normal) => { this.activePane.set(index); if (this.featureTool()) this.toolFace(point, normal); else this.chooseFace(point, normal); },
         sketch: (phase, point, shift) => { this.activePane.set(index); this.sketchAt(phase, point, shift); },
@@ -214,15 +239,15 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     if (event.shiftKey) return letter === "d" ? run(() => modeling.duplicate()) : false;
     switch (letter) {
       case "q": case "w": return run(() => modeling.gizmo.set("select"));
-      case "g": return run(() => modeling.gizmo.set("move"));
-      case "r": return run(() => modeling.gizmo.set("turn"));
-      case "s": return run(() => modeling.gizmo.set("size"));
+      case "g": return run(() => this.setGizmo("move"));
+      case "r": return run(() => this.setGizmo("turn"));
+      case "s": return run(() => this.setGizmo("size"));
       case "a": return run(() => modeling.pickAll());
       case "x": case "delete": case "backspace": return run(() => modeling.remove());
       case "h": return run(() => modeling.toggle("visible"));
       case "f": case ".": return run(() => this.frame());
       case "z": return run(() => this.nextShading());
-      case "escape": return run(() => modeling.pick(null));
+      case "escape": return run(() => modeling.partCount() ? modeling.pickParts([], "set") : modeling.pick(null));
       case "f2": return run(() => { const id = modeling.active()?.id; if (id) this.startRename(id); });
       default: return false;
     }

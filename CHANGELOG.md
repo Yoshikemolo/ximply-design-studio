@@ -5,6 +5,7 @@ Application data and bundled Markdown are generated; do not edit them.
 
 [Unreleased](doc/changelog/Unreleased.md)
 
+- [0.29.0 — Groups, parts of pieces, areas and lasso in 3D Modeling, with the tools and switch of Drawing](doc/changelog/0.29.0.md)
 - [0.28.2 — Generate 3D object waits up to 20 minutes for the model](doc/changelog/0.28.2.md)
 - [0.28.1 — The choices of the Thread, Mirror and Pattern tools show their labels and tooltips](doc/changelog/0.28.1.md)
 - [0.28.0 — Generate 3D object builds parametric parts with the solid kernel](doc/changelog/0.28.0.md)
