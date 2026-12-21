@@ -14,6 +14,7 @@ import type { BuiltPart } from "../../../../packages/domain/src/scene3d-generati
 import type { SceneCamera } from "../../../../packages/renderer-3d/src/stage";
 import type { ExportFormat } from "../../../../packages/renderer-3d/src/exchange";
 import type { Gizmo, Shading } from "../../../../packages/renderer-3d/src/viewport";
+import { Lattice3D, LatticeKind, newLattice } from "../../../../packages/domain/src/ffd3d";
 import { PartKind, PartPick, PickArea, PickMode, PickWhat, climb, combine, combineParts, resolvePicks, topOf } from "../../../../packages/domain/src/select3d";
 import { EditorService } from "./editor.service";
 
@@ -131,7 +132,7 @@ export class ModelingService {
     else if (!this.layer()) this.open(this.objects().at(-1)?.id ?? null);
   }
   open(id: string | null): void {
-    if (id !== this.layerId()) { this.picked.set([]); this.partsPicked.set([]); this.draft.set(null); }
+    if (id !== this.layerId()) { this.picked.set([]); this.partsPicked.set([]); this.draft.set(null); this.editLattice(null); }
     this.layerId.set(id);
   }
   /** The page must show the last change before anybody sees it again. */
@@ -438,11 +439,60 @@ export class ModelingService {
     }
     return { meshes: [...made.values()], meshOf: (id) => made.get(id)!.id };
   }
+  // ---- Free-form deformation (SC-0186) ---------------------------------------------------------
+  /** The piece whose box of points is being edited, and the points chosen in it. */
+  readonly latticeId = signal<string | null>(null);
+  private readonly latticePoints = signal<readonly number[]>([]);
+  readonly latticeNode = computed(() => { const id = this.latticeId(), node = id ? nodeOf(this.scene(), id) : undefined; return node?.deform ? node : undefined; });
+  readonly latticeChosen = computed(() => { const node = this.latticeNode(); if (!node?.deform) return []; const total = node.deform.points.length / 3; return this.latticePoints().filter((i) => i < total); });
+  private setDeform(id: string, deform: Lattice3D | undefined, done = true): boolean {
+    const scene = this.layer()?.scene3d;
+    if (!scene) return false;
+    const next = { ...scene, nodes: scene.nodes.map((node) => { if (node.id !== id) return node; const { deform: _old, ...rest } = node; return deform ? { ...rest, deform } : rest; }) };
+    if (!done) { this.draft.set(next); return true; }
+    return this.commit(next);
+  }
+  /** A box of points around the chosen piece, at rest, ready for its points to be moved. */
+  async addLattice(kind: LatticeKind): Promise<void> {
+    const node = this.active();
+    if (!node?.shape) { this.message.set("Choose a piece with a shape to deform."); return; }
+    const { buildShape } = await import("../../../../packages/renderer-3d/src/geometry");
+    const geometry = buildShape(node.shape, this.scene().meshes);
+    geometry.computeBoundingBox();
+    const box = geometry.boundingBox!;
+    geometry.dispose();
+    if (box.isEmpty()) { this.message.set("This piece has no size to deform."); return; }
+    if (this.setDeform(node.id, newLattice(kind, box.min.toArray(), box.max.toArray(), kind === "box" ? node.deform?.count : undefined))) this.editLattice(node.id);
+  }
+  editLattice(id: string | null): void { this.latticeId.set(id); this.latticePoints.set([]); }
+  pickLattice(points: readonly number[], mode: PickMode): void { this.latticePoints.set(combine(this.latticeChosen(), points, mode)); }
+  /** The chosen points where a drag of the handles leaves them; the change is one step when it ends. */
+  moveLattice(id: string, points: number[], done: boolean): void {
+    const node = nodeOf(this.layer()?.scene3d ?? NOTHING, id);
+    if (node?.deform) this.setDeform(id, { ...node.deform, points }, done);
+  }
+  changeLattice(id: string, update: (lattice: Lattice3D) => Lattice3D): void {
+    const node = nodeOf(this.scene(), id);
+    if (node?.deform) { this.setDeform(id, update(node.deform)); this.latticePoints.set([]); }
+  }
+  removeLattice(id: string): void { if (this.setDeform(id, undefined) && this.latticeId() === id) this.editLattice(null); }
+  /** The bent shape becomes the shape of the piece, a mesh; a part leaves its features behind. */
+  async applyLattice(id: string): Promise<void> {
+    const scene = this.layer()?.scene3d, node = scene && nodeOf(scene, id);
+    if (!scene || !node?.shape || !node.deform) return;
+    const { shapeGeometry, storedMesh } = await import("../../../../packages/renderer-3d/src/geometry");
+    const geometry = shapeGeometry({ shape: node.shape, deform: { ...node.deform, on: true } }, scene.meshes), mesh = storedMesh(newId(), geometry);
+    geometry.dispose();
+    const { deform: _old, ...rest } = node;
+    if (this.commit(pruneScene({ ...scene, meshes: [...scene.meshes, mesh], nodes: scene.nodes.map((item) => (item.id === id ? { ...rest, shape: { type: "mesh", mesh: mesh.id } } : item)) }))) this.editLattice(null);
+  }
   /** Union, subtract or intersect: the first chosen piece stays and the others act on it and are used up. */
   async combine(how: Combine): Promise<void> {
     const scene = this.layer()?.scene3d, ids = this.selection();
     const problem = scene ? combineProblem(scene, ids) : "Choose two pieces or more: the first one stays and the others act on it.";
     if (problem) { this.message.set(problem); return; }
+    // The solid kernel builds shapes unbent: a deformation is applied first, or it would be lost.
+    if (ids.some((id) => nodeOf(scene!, id)?.deform?.on)) { this.message.set("Apply or turn off the free-form deformation of the pieces first."); return; }
     const { meshes, meshOf } = await this.meshesFor(scene!, ids), part = combinedPart(scene!, ids, how, newId, meshOf, "pending");
     if (!part) { this.message.set("A piece placed with no size cannot be combined."); return; }
     const [target, ...tools] = ids;

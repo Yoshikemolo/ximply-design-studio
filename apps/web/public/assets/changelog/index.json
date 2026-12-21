@@ -1,11 +1,30 @@
 {
-  "currentVersion": "0.29.0",
+  "currentVersion": "0.30.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.30.0",
+      "date": "2026-12-21",
+      "summary": "FFD 2x2x2, 3x3x3, 4x4x4 and FFD Box deform the pieces of 3D Modeling",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "3D Modeling has free-form deformation (FFD), as in 3ds Max and Blender: the Deform button adds FFD 2\u00d72\u00d72, 3\u00d73\u00d73, 4\u00d74\u00d74 or FFD Box (2 to 10 points per axis) around the chosen piece. Its points are chosen with a press or the area tools and moved, turned or scaled with the handles, and the piece bends smoothly with them. The deformation is kept apart from the shape: it can be turned off, reset, applied as a mesh or removed, and it can split the triangles first so few triangles still bend smoothly (SC-0186)."
+        },
+        {
+          "type": "Engineering",
+          "description": "Stored 3D scenes accept an optional deformation on each piece; documents that use one cannot be opened by earlier versions."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.30.0.md",
+      "source": "doc/changelog/0.30.0.md"
+    },
     {
       "version": "0.29.0",
       "date": "2026-12-21",

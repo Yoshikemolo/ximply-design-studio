@@ -23,6 +23,9 @@
     <ng-container *ngTemplateOutlet="tool; context: { icon: 'light', label: 'Add a light', menu: 'lights' }" />
     <ng-container *ngTemplateOutlet="tool; context: { icon: 'camera', label: 'Cameras', menu: 'cameras' }" />
   </div>
+  <div class="tool-section" role="group" [attr.aria-label]="t('Deform')">
+    <button class="family-primary has-menu" [class.active]="!!modeling.latticeId()" [disabled]="!modeling.active()?.shape" [title]="t('Free-form deformation (FFD)')" [attr.aria-label]="t('Free-form deformation (FFD)')" aria-haspopup="menu" [attr.aria-expanded]="menu() === 'ffd'" (click)="openMenu('ffd', $event)"><span class="tool-mask" style="--icon-file: url(/assets/icons/ffd-3d.svg)"></span></button>
+  </div>
   <div class="tool-section" role="group" [attr.aria-label]="t('Arrange')">
     <button class="family-primary" [disabled]="!counts().chosen" [title]="t('Group') + ' (Ctrl+G)'" [attr.aria-label]="t('Group')" (click)="modeling.group()"><span class="tool-mask" style="--icon-file: url(/assets/icons/group.svg)"></span></button>
     <ng-container *ngTemplateOutlet="tool; context: { icon: 'link-3d', label: 'Link to another piece', menu: 'link', needs: true }" />
@@ -295,6 +298,25 @@
                 <div class="property-grid">@for (field of shapeFields(); track field.key + field.index) {<label>{{ t(field.label) }}<input type="number" [min]="field.plain ? field.min : 0" [step]="field.whole ? 1 : 'any'" [value]="shapeValue(field)" (change)="setShape(field, $event)" /></label>}</div>
               }
               @if (shape.type === "cylinder") {<label class="wide-label toggle-row">{{ t("Open ends") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="shape.open" (change)="modeling.patchShape(node.id, { open: checked($event) })" /></label>}
+              @if (node.deform; as deform) {
+                <div class="section-label">{{ t("Free-form deformation (FFD)") }}</div>
+                <label class="wide-label">{{ t("Type") }}<select (change)="setLatticeKind(node.id, $any(text($event)))">@for (kind of latticeKinds; track kind.id) {<option [value]="kind.id" [selected]="kind.id === deform.kind">{{ t(kind.label) }}</option>}</select></label>
+                @if (deform.kind === "box") {
+                  <div class="section-label">{{ t("Points on each axis") }}</div>
+                  <div class="property-grid three">@for (axis of [0, 1, 2]; track axis) {<label>{{ 'XYZ'[axis] }}<input type="number" min="2" max="10" step="1" [value]="deform.count[axis]" (change)="setLatticeCount(node.id, axis, $event)" /></label>}</div>
+                }
+                <label class="wide-label">{{ t("Subdivide first") }}<select (change)="setSubdivide(node.id, $event)">@for (item of subdivisions; track item.id) {<option [value]="item.id" [selected]="item.id === deform.subdivide">{{ t(item.label) }}</option>}</select></label>
+                <label class="wide-label toggle-row">{{ t("Deformation on") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="deform.on" (change)="latticeOn(node.id, checked($event))" /></label>
+                <div class="panel-buttons">
+                  <button type="button" [class.active]="modeling.latticeId() === node.id" [attr.aria-pressed]="modeling.latticeId() === node.id" (click)="modeling.editLattice(modeling.latticeId() === node.id ? null : node.id)">{{ t(modeling.latticeId() === node.id ? "Stop editing points" : "Edit points") }}</button>
+                  <button type="button" (click)="latticeReset(node.id)">{{ t("Reset") }}</button>
+                </div>
+                <div class="panel-buttons">
+                  <button type="button" [title]="t('The bent shape becomes a mesh; a part leaves its features behind.')" (click)="modeling.applyLattice(node.id)">{{ t("Apply") }}</button>
+                  <button type="button" class="destructive" (click)="modeling.removeLattice(node.id)">{{ t("Remove") }}</button>
+                </div>
+                @if (modeling.latticeId() === node.id) {<p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Press a point, or drag an area with the Select tools; Shift adds. Move the chosen points with the handles: G, R and S. Escape stops.") }}</span></p>}
+              }
               @if (shape.type === "part") {
                 <div class="section-label">{{ t("Features") }}</div>
                 <ol class="feature-list">
@@ -391,6 +413,7 @@
   <div class="menu-shade" (click)="menu.set(null)" aria-hidden="true"></div>
   <div class="tool-flyout modeling-menu" role="menu" [style.left.px]="menuPlace().x" [style.top.px]="menuPlace().y">
     @switch (open) {
+      @case ("ffd") {@for (kind of latticeKinds; track kind.id) {<button role="menuitem" (click)="addLattice(kind.id)">{{ t(kind.label) }}</button>}}
       @case ("select-tools") {
         @for (item of selectTools; track item.id) {<button role="menuitemradio" class="tool-item" [attr.aria-checked]="selecting() && selectTool().id === item.id" [class.active]="selecting() && selectTool().id === item.id" (click)="chooseSelect(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span><span>{{ t(item.label) }}</span></button>}
         <p class="selection-help">{{ t("Drag to select an area. Shift toggles objects in the selection.") }} {{ t("Alt takes away. The middle button turns the view and the right one moves it.") }}</p>

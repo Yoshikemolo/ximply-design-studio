@@ -188,3 +188,4 @@
 | [SC-0183 — Panorama light and smoothing of the effects](SC-0183.md) |
 | [SC-0184 — Stroke of a 3D object for its lines on the page](SC-0184.md) |
 | [SC-0185 — Selection tools of the 3D workspace: groups, parts, areas and lasso](SC-0185.md) |
+| [SC-0186 — Free-form deformation (FFD) of the pieces of the 3D workspace](SC-0186.md) |

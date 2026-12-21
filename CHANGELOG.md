@@ -5,6 +5,7 @@ Application data and bundled Markdown are generated; do not edit them.
 
 [Unreleased](doc/changelog/Unreleased.md)
 
+- [0.30.0 — FFD 2x2x2, 3x3x3, 4x4x4 and FFD Box deform the pieces of 3D Modeling](doc/changelog/0.30.0.md)
 - [0.29.0 — Groups, parts of pieces, areas and lasso in 3D Modeling, with the tools and switch of Drawing](doc/changelog/0.29.0.md)
 - [0.28.2 — Generate 3D object waits up to 20 minutes for the model](doc/changelog/0.28.2.md)
 - [0.28.1 — The choices of the Thread, Mirror and Pattern tools show their labels and tooltips](doc/changelog/0.28.1.md)

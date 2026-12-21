@@ -12,6 +12,7 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { Node3D, Scene3D, Vec3, View3D, nodeOf, withDescendants, worldMatrix } from '../../domain/src/scene3d';
 import { unpackFloats } from '../../domain/src/space3d';
+import { Lattice3D, deformPoints, movePoints } from '../../domain/src/ffd3d';
 import { SHIFT_TURN, constrainMove, constrainScale } from '../../domain/src/constrain3d';
 import type { Matrix4 } from '../../domain/src/space3d';
 import { AreaMode, PartKind, PartPick, PickArea, PickMode, PickWhat, Region, Topology, areaPolygon, nearestPoint, topology } from '../../domain/src/select3d';
@@ -55,6 +56,8 @@ export interface ViewportOptions {
   partKind?: PartKind;
   areaMode?: AreaMode;
   parts?: readonly PartPick[];
+  /** The box of points of a free-form deformation being edited, and the points chosen in it (SC-0186). */
+  lattice?: { id: string; lattice: Lattice3D; chosen: readonly number[] } | null;
 }
 export interface ViewportEvents {
   /** A press on a piece, or on nothing. */
@@ -75,6 +78,10 @@ export interface ViewportEvents {
   pickMany?(ids: string[], mode: PickMode): void;
   /** The faces, edges or corners a press or an area met. */
   pickParts?(parts: PartPick[], mode: PickMode): void;
+  /** Points of the box of a deformation met by a press or an area. */
+  latticePick?(points: number[], mode: PickMode): void;
+  /** Where a drag of the handles leaves every point of the box, in the coordinates of the shape. */
+  latticeMove?(points: number[], done: boolean): void;
 }
 
 /** The interactive view of a scene: turning around it, choosing pieces and moving them. */
@@ -161,16 +168,17 @@ export class Viewport {
       this.hold.updateMatrixWorld();
       this.start.copy(this.hold.matrixWorld).invert();
       this.startPosition.copy(this.hold.position);
+      this.latticeStart = this.options?.lattice ? [...this.options.lattice.lattice.points] : undefined;
     });
-    this.handles.addEventListener('objectChange', () => { if (this.dragging) { this.constrain(); this.events.drag(this.moved(), false, this.keys.alt); } });
-    this.handles.addEventListener('mouseUp', () => { this.dragging = false; this.orbit.enabled = true; this.events.drag(this.moved(), true, this.keys.alt); });
+    this.handles.addEventListener('objectChange', () => { if (this.dragging) { this.constrain(); this.dragged(false); } });
+    this.handles.addEventListener('mouseUp', () => { this.dragging = false; this.orbit.enabled = true; this.dragged(true); });
     // The keys of the page while dragging: Shift constrains and Alt leaves a copy behind.
     const watch = (event: KeyboardEvent | PointerEvent) => {
       const keys = { shift: event.shiftKey, alt: event.altKey };
       if (keys.shift === this.keys.shift && keys.alt === this.keys.alt) return;
       this.keys = keys;
       this.handles.setRotationSnap(keys.shift ? (SHIFT_TURN * Math.PI) / 180 : this.options?.snap.turn ? (this.options.snap.turn * Math.PI) / 180 : null);
-      if (this.dragging) { this.constrain(); this.events.drag(this.moved(), false, keys.alt); this.draw(); }
+      if (this.dragging) { this.constrain(); this.dragged(false); this.draw(); }
     };
     canvas.addEventListener('pointermove', watch);
     canvas.addEventListener('pointerdown', watch);
@@ -342,6 +350,7 @@ export class Viewport {
     if (this.options?.facePick) { const face = this.faceAt(event.clientX, event.clientY); if (face) this.events.face?.(face.point, face.normal); return; }
     // Choosing edges takes the presses: one on an edge of the piece chooses it, others do nothing.
     if (this.options?.edgePick) { const point = this.edgeAt(event.clientX, event.clientY); if (point) this.events.edge?.(point); return; }
+    if (this.options?.lattice) { const point = this.latticeAt(event.clientX, event.clientY); this.events.latticePick?.(point < 0 ? [] : [point], press.add ? 'toggle' : 'set'); return; }
     if (this.choosingParts()) { const part = this.partAt(event.clientX, event.clientY); this.events.pickParts?.(part ? [part] : [], press.add ? 'toggle' : 'set'); return; }
     this.events.pick(this.at(event.clientX, event.clientY), press.add);
   };
@@ -350,7 +359,7 @@ export class Viewport {
   private readonly areaMark: SVGSVGElement;
   /** Whether the view is choosing pieces or parts: no tool of a part is taking the presses. */
   private choosing(): boolean { const o = this.options; return !!o && !o.edgePick && !o.facePick && !o.sketch && !o.extrude; }
-  private areaPicking(): boolean { return this.choosing() && !!this.options?.pickArea && this.options.pickArea !== 'click'; }
+  private areaPicking(): boolean { return (this.choosing() || !!this.options?.lattice) && !!this.options?.pickArea && this.options.pickArea !== 'click'; }
   private choosingParts(): boolean { return this.choosing() && this.options?.pickWhat === 'part'; }
   /** A point of the screen in pixels of the view. */
   private local(clientX: number, clientY: number): Point {
@@ -382,6 +391,7 @@ export class Viewport {
   private chooseIn(area: NonNullable<Viewport['area']>): void {
     const region = new Region(this.areaOutline(area));
     if (region.empty) return;
+    if (this.options?.lattice) { this.events.latticePick?.(this.latticeIn(region), area.mode); return; }
     if (this.choosingParts()) this.events.pickParts?.(this.partsIn(region), area.mode);
     else this.events.pickMany?.(this.piecesIn(region), area.mode);
   }
@@ -685,7 +695,8 @@ export class Viewport {
     const object = this.stage.object(id), node = nodeOf(this.scene!, id);
     if (!(object instanceof THREE.Mesh) || !node?.shape) return null;
     const cached = object.userData['segments'] as { key: unknown; values: Float32Array } | undefined, shape = node.shape;
-    const key = shape.type === 'part' ? shape.mesh : object.geometry;
+    // A bent part draws its lines bent too, so they change with its geometry.
+    const key = shape.type === 'part' && !node.deform?.on ? shape.mesh : object.geometry;
     if (cached && cached.key === key) return cached.values;
     let values: Float32Array;
     if (shape.type === 'part') {
@@ -693,7 +704,8 @@ export class Viewport {
       if (!lines) return null;
       // Faceted curves (a sampled flank, an ellipse from the page) come as many edges between
       // faces that barely turn; a CAD program draws such a curve as one smooth face.
-      values = smoothEdges(Float32Array.from(unpackFloats(lines)), object.geometry, node.pivot);
+      const drawn = Float32Array.from(unpackFloats(lines));
+      values = smoothEdges(node.deform?.on ? deformPoints(node.deform, drawn) : drawn, object.geometry, node.pivot);
     } else {
       const edges = new THREE.EdgesGeometry(object.geometry, 30);
       values = Float32Array.from(edges.getAttribute('position').array as ArrayLike<number>);
@@ -960,6 +972,81 @@ export class Viewport {
   private edgeAt(clientX: number, clientY: number): Vec3 | null { return this.edgeNear(clientX, clientY)?.point ?? null; }
   /** The edge under the pointer, lit before it is pressed. */
   private hovered?: LineSegments2;
+  // ---- Free-form deformation (SC-0186) ---------------------------------------------------------
+  private latticeStart?: number[];
+  private latticeMark?: THREE.Group;
+  private latticeKey = '';
+  private readonly latticeInk = new THREE.LineBasicMaterial({ color: 0xe8a33d, transparent: true, opacity: 0.75, depthTest: false });
+  private readonly latticeDots = new THREE.PointsMaterial({ color: 0xe8a33d, size: 7, sizeAttenuation: false, depthTest: false });
+  private readonly latticeChosenDots = new THREE.PointsMaterial({ color: 0x5b92ff, size: 11, sizeAttenuation: false, depthTest: false });
+  /** A drag of the handles: the pieces, or the chosen points of a box. */
+  private dragged(done: boolean): void {
+    const edit = this.options?.lattice;
+    if (!edit) { this.events.drag(this.moved(), done, this.keys.alt); return; }
+    const place = this.shapeMatrix(edit.id);
+    if (!place || !this.latticeStart) return;
+    // The move of the handles in the world, as a move in the coordinates of the shape.
+    const local = place.clone().invert().multiply(new THREE.Matrix4().fromArray(this.moved())).multiply(place);
+    this.events.latticeMove?.(movePoints(edit.lattice, edit.chosen, local.elements, this.latticeStart).points, done);
+  }
+  /** A point of the box in the world. */
+  private latticePoint(place: THREE.Matrix4, points: readonly number[], i: number): THREE.Vector3 { return new THREE.Vector3(points[i * 3], points[i * 3 + 1], points[i * 3 + 2]).applyMatrix4(place); }
+  /** The handles stand at the middle of the chosen points, along the axes of the world or of the piece. */
+  private graspLattice(options: ViewportOptions): void {
+    const edit = options.lattice!, place = this.shapeMatrix(edit.id);
+    if (!place || !edit.chosen.length) { this.handles.detach(); return; }
+    const middle = new THREE.Vector3();
+    for (const i of edit.chosen) middle.add(this.latticePoint(place, edit.lattice.points, i));
+    this.hold.position.copy(middle.divideScalar(edit.chosen.length));
+    const turn = new THREE.Quaternion();
+    place.decompose(new THREE.Vector3(), turn, new THREE.Vector3());
+    this.hold.quaternion.copy(options.local || options.gizmo === 'size' ? turn : new THREE.Quaternion());
+    this.hold.scale.set(1, 1, 1);
+    this.hold.updateMatrixWorld();
+    if (this.handles.object !== this.hold) this.handles.attach(this.hold);
+  }
+  /** The point of the box nearest a point of the screen, within 10 pixels, or -1. */
+  private latticeAt(clientX: number, clientY: number): number {
+    const edit = this.options?.lattice, place = edit && this.shapeMatrix(edit.id);
+    if (!edit || !place) return -1;
+    const mouse = this.local(clientX, clientY);
+    let best = -1, gap = 10;
+    for (let i = 0; i < edit.lattice.points.length / 3; i++) {
+      const p = this.screenOf(this.latticePoint(place, edit.lattice.points, i)), d = p ? Math.hypot(p.x - mouse.x, p.y - mouse.y) : Infinity;
+      if (d <= gap) { gap = d; best = i; }
+    }
+    return best;
+  }
+  /** The points of the box inside an area; they are drawn over everything, so none is hidden. */
+  private latticeIn(region: Region): number[] {
+    const edit = this.options?.lattice, place = edit && this.shapeMatrix(edit.id), out: number[] = [];
+    if (!edit || !place) return out;
+    for (let i = 0; i < edit.lattice.points.length / 3; i++) { const p = this.screenOf(this.latticePoint(place, edit.lattice.points, i)); if (p && region.contains(p)) out.push(i); }
+    return out;
+  }
+  /** The box: lines between neighbouring points, its points, and the chosen ones in the accent colour. */
+  private drawLattice(): void {
+    const edit = this.options?.lattice, node = edit && nodeOf(this.scene!, edit.id);
+    const key = edit && node ? edit.id + edit.lattice.points.join() + '|' + edit.chosen.join() + node.pivot.join() + (this.options?.accent ?? '') : '';
+    if (key === this.latticeKey) return;
+    this.latticeKey = key;
+    if (this.latticeMark) { this.latticeMark.traverse((item) => (item as THREE.Mesh).geometry?.dispose()); this.detach(this.latticeMark); this.latticeMark = undefined; }
+    if (!edit || !node) return;
+    const { points, count: [nx, ny, nz] } = edit.lattice, at = (i: number, j: number, k: number) => (k * ny + j) * nx + i, lines: number[] = [];
+    const corner = (n: number) => [points[n * 3] - node.pivot[0], points[n * 3 + 1] - node.pivot[1], points[n * 3 + 2] - node.pivot[2]];
+    for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      if (i + 1 < nx) lines.push(...corner(at(i, j, k)), ...corner(at(i + 1, j, k)));
+      if (j + 1 < ny) lines.push(...corner(at(i, j, k)), ...corner(at(i, j + 1, k)));
+      if (k + 1 < nz) lines.push(...corner(at(i, j, k)), ...corner(at(i, j, k + 1)));
+    }
+    const all = Array.from({ length: points.length / 3 }, (_, n) => n), chosen = new Set(edit.chosen);
+    const group = new THREE.Group(), dots = (list: number[], ink: THREE.PointsMaterial) => new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(list.flatMap(corner), 3)), ink);
+    this.latticeChosenDots.color.set(this.options?.accent ?? '#5b92ff');
+    group.add(new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(lines, 3)), this.latticeInk), dots(all.filter((n) => !chosen.has(n)), this.latticeDots), dots(edit.chosen.slice(), this.latticeChosenDots));
+    group.traverse((item) => { item.raycast = () => undefined; item.renderOrder = 8; });
+    this.attach(edit.id, group);
+    this.latticeMark = group;
+  }
   private readonly hoverInk = new LineMaterial({ color: 0x8fb4ff, linewidth: 4, depthTest: false, transparent: true, opacity: 0.8 });
   private hover(clientX: number, clientY: number): void {
     const id = this.options?.edgePick?.id, near = id ? this.edgeNear(clientX, clientY) : null, key = near ? `${id}:${near.segment}` : '';
@@ -1020,6 +1107,7 @@ export class Viewport {
     this.draw();
   }
   private grasp(options: ViewportOptions): void {
+    if (options.lattice) { this.graspLattice(options); return; }
     const free = this.roots().filter((node) => !node.locked && node.visible);
     if (options.gizmo === 'select' || !free.length) { this.handles.detach(); return; }
     const last = new THREE.Matrix4().fromArray(worldMatrix(this.scene!, free.at(-1)!.id)), middle = new THREE.Vector3(), turn = new THREE.Quaternion();
@@ -1198,6 +1286,7 @@ export class Viewport {
     this.partEdges();
     this.pickedEdges();
     this.drawParts();
+    this.drawLattice();
     const edges = options.shading === 'solid' || options.shading === 'material';
     const plain = options.shading === 'wire' && options.plainWires, outlines = options.shading === 'outline';
     if (plain) this.outline();
@@ -1274,7 +1363,7 @@ export class Viewport {
     this.sketchInk.dispose();
     this.hoverInk.dispose();
     this.pickedInk.dispose();
-    for (const ink of [this.partInk, this.partHoverInk, this.partFace, this.partHoverFace, this.partDots, this.partHoverDots]) ink.dispose();
+    for (const ink of [this.partInk, this.partHoverInk, this.partFace, this.partHoverFace, this.partDots, this.partHoverDots, this.latticeInk, this.latticeDots, this.latticeChosenDots]) ink.dispose();
     this.areaMark.remove();
     this.edgeLines.dispose();
     this.stage.root.traverse((item) => { const lines = item.userData['edges'] as THREE.LineSegments | undefined; lines?.geometry.dispose(); });
