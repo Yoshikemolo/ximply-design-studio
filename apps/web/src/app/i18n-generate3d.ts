@@ -10,6 +10,8 @@ export const ES_GENERATE_3D: Record<string, string> = {
   "The selection could not be captured.": "No se ha podido capturar la selección.",
   "The model answered with a 3D object that cannot be used.": "El modelo ha respondido con un objeto 3D que no se puede usar.",
   "The 3D object was added.": "Se ha añadido el objeto 3D.",
+  "The 3D object was added; some parts could not be built and stay as empty pieces.": "Se ha añadido el objeto 3D; algunas piezas no se pudieron construir y quedan como piezas vacías.",
+  "The 3D object was added; steps of its parts that could not be built are switched off in their lists.": "Se ha añadido el objeto 3D; los pasos de sus piezas que no se pudieron construir quedan desactivados en sus listas.",
   "This change does not fit in the 3D object.": "Este cambio no cabe en el objeto 3D.",
   "Building the 3D object…": "Construyendo el objeto 3D…",
   // Refusals of the API service, shown as it words them.

@@ -1,18 +1,20 @@
-import { emptyScene, freeName, Material3D, Mesh3D, newMaterial, newNode, Node3D, Outline3D, Scene3D, Shape3D, sortNodes, Texture3D, validScene, Vec3 } from "./scene3d";
-import { packNumbers, quatFromDegrees } from "./space3d";
+import { emptyScene, freeName, Material3D, Mesh3D, newMaterial, newNode, Node3D, Outline3D, Scene3D, Shape3D, sortNodes, Texture3D, validFeatures, validScene, Vec3 } from "./scene3d";
+import { localMatrix, packNumbers, quatFromDegrees } from "./space3d";
+import type { BodyShape, EdgeQuery, Feature3D, Operation, SketchPlane } from "./part3d";
 import type { Box } from "./rasterize";
 
 /**
  * Generate 3D object from selection (SC-0174): the format a model answers in, as the versioned
- * skill services/api/src/skills/scene3d-from-drawing.v1.md describes it, and how an answer
+ * skill services/api/src/skills/scene3d-from-drawing.v3.md describes it, and how an answer
  * becomes pieces of a scene. The service checks the same rules (services/api/src/scene_generation.py);
  * the editor checks them again, since an answer is untrusted data: it is read as JSON only,
  * nothing in it is run or fetched, and words inside it are only names.
  */
 export const GENERATION_FORMAT = "xds-scene3d-generation";
-export const GENERATION_SKILL = 1;
+/** The version of the format the skill asks for; answers in version 1, without parts, are still read. */
+export const GENERATION_SKILL = 2;
 export const GENERATION_LIMITS = {
-  pieces: 200, materials: 64, textures: 16, depth: 16, outlines: 16, holes: 16, outlinePoints: 500, pathPoints: 500,
+  pieces: 200, materials: 64, textures: 16, depth: 16, outlines: 16, holes: 16, outlinePoints: 500, pathPoints: 500, parts: 24, features: 40, sections: 20, picked: 200,
   meshCorners: 5000, meshTriangles: 10000, totalPoints: 50000, name: 80, reach: 1000, least: 0.0001,
 } as const;
 
@@ -26,7 +28,9 @@ export type GeneratedShape =
   | { type: "extrude"; outlines: Outline3D[]; depth: number; bevel: number }
   | { type: "lathe"; profile: number[]; angle: number }
   | { type: "sweep"; path: number[]; radius: number; closed: boolean }
-  | { type: "mesh"; positions: number[]; indices: number[] };
+  | { type: "mesh"; positions: number[]; indices: number[] }
+  /** A parametric part (format version 2): features the solid kernel builds, in the coordinates of the piece. */
+  | { type: "part"; features: Feature3D[] };
 export interface GeneratedMaterial {
   id: string; name: string; color: string; metalness: number; roughness: number; opacity: number; emissive: string; emissiveIntensity: number;
   transmission: number; doubleSided: boolean; texture?: string;
@@ -36,7 +40,7 @@ export interface GeneratedTexture { id: string; name: string; crop: [number, num
 export interface GeneratedPiece {
   id: string; name: string; parent: string | null; position: Vec3; rotation: Vec3; scale: Vec3; pivot: Vec3; material?: string; smooth?: boolean; shape?: GeneratedShape;
 }
-export interface Generation { format: typeof GENERATION_FORMAT; version: 1; name: string; materials: GeneratedMaterial[]; textures: GeneratedTexture[]; pieces: GeneratedPiece[] }
+export interface Generation { format: typeof GENERATION_FORMAT; version: 1 | 2; name: string; materials: GeneratedMaterial[]; textures: GeneratedTexture[]; pieces: GeneratedPiece[] }
 
 /** What the editor sends, and what the service answers. */
 export interface Generation3dRequest { provider?: string; dataPolicy?: string; prompt: string; selectionPng: string }
@@ -97,8 +101,17 @@ function list(value: unknown, where: string, least: number, most: number): unkno
   if (!Array.isArray(value) || value.length < least || value.length > most) fail(where, `A list of ${least} to ${most} items is expected`);
   return value as unknown[];
 }
+/**
+ * Points come as one flat list of numbers; a list of whole points, such as [[x, y], [x, y]], is
+ * read as the same flat list, since models often answer that way. Mixed lists are refused.
+ */
+function flat(value: unknown, where: string, width: number): unknown {
+  if (!Array.isArray(value) || !value.length || !value.every(Array.isArray)) return value;
+  value.forEach((item: unknown[], index) => { if (item.length !== width) fail(`${where}.${index}`, `A point has ${width} numbers`); });
+  return (value as unknown[][]).flat();
+}
 function points(value: unknown, where: string, width: number, least: number, most: number): number[] {
-  const values = list(value, where, least * width, most * width);
+  const values = list(flat(value, where, width), where, least * width, most * width);
   if (values.length % width) fail(where, "The numbers do not form whole points");
   return values.map((item, index) => real(item, `${where}.${index}`));
 }
@@ -108,7 +121,146 @@ const extent = (value: unknown, where: string) => real(value, where, 0, L.reach)
 const unit = (value: unknown, where: string) => real(value, where, 0, 1);
 const or = <T>(fields: Fields, key: string, read: (value: unknown, where: string) => T, fallback: T, where: string): T => (Object.hasOwn(fields, key) ? read(fields[key], `${where}.${key}`) : fallback);
 
-function shapeOf(value: unknown, where: string): GeneratedShape {
+// ---- Parts (format version 2) -------------------------------------------------------------------
+/** The named planes of a part, as a CAD program names them: x of the sketch, then its y = normal x x. */
+const PLANES: Readonly<Record<string, SketchPlane>> = {
+  front: { origin: [0, 0, 0], normal: [0, 0, 1], xAxis: [1, 0, 0] },
+  top: { origin: [0, 0, 0], normal: [0, 1, 0], xAxis: [1, 0, 0] },
+  right: { origin: [0, 0, 0], normal: [1, 0, 0], xAxis: [0, 0, -1] },
+};
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+function direction(value: unknown, where: string): Vec3 {
+  const v = vec3(value, where), length = Math.hypot(...v);
+  if (length < 1e-6) fail(where, "A direction cannot be zero");
+  return v.map((part) => part / length) as Vec3;
+}
+/**
+ * A sketch plane: front, top or right through the origin, or an origin and a normal, with an x
+ * axis that is made square to the normal; without one, x follows the X axis, or -Z on a plane
+ * facing along X. A sketch on a face is a plane through a point of that face, facing out of it.
+ */
+function planeOf(value: unknown, where: string): SketchPlane {
+  if (typeof value === "string") return PLANES[value] ?? fail(where, "A plane is front, top, right or an origin and a normal");
+  const p = object(value, where, ["origin", "normal"], ["xAxis"]), origin = vec3(p.origin, `${where}.origin`), normal = direction(p.normal, `${where}.normal`);
+  const given: Vec3 = Object.hasOwn(p, "xAxis") ? vec3(p.xAxis, `${where}.xAxis`) : Math.abs(normal[0]) > 0.9 ? [0, 0, -Math.sign(normal[0])] : [1, 0, 0];
+  const along = dot(given, normal), square: Vec3 = [given[0] - along * normal[0], given[1] - along * normal[1], given[2] - along * normal[2]], length = Math.hypot(...square);
+  if (length < 1e-6) fail(`${where}.xAxis`, "The x axis of a plane cannot lie along its normal");
+  return { origin, normal, xAxis: square.map((part) => part / length) as Vec3 };
+}
+function outlinesOf(value: unknown, where: string): Outline3D[] {
+  return list(value, where, 1, L.outlines).map((item, index) => {
+    const at = `${where}.${index}`, outline = object(item, at, ["points"], ["holes"]);
+    return { points: points(outline.points, `${at}.points`, 2, 3, L.outlinePoints),
+      holes: or(outline, "holes", (holes, place) => list(holes, place, 0, L.holes).map((hole, number) => points(hole, `${place}.${number}`, 2, 3, L.outlinePoints)), [], at) };
+  });
+}
+function choice<T extends string>(value: unknown, where: string, options: readonly T[]): T {
+  if (!options.includes(value as T)) fail(where, `One of ${options.join(", ")} is expected`);
+  return value as T;
+}
+const OPERATIONS = ["new", "add", "remove", "intersect"] as const;
+const TITLES: Readonly<Record<string, string>> = {
+  extrude: "Extrude", revolve: "Revolve", fillet: "Fillet", chamfer: "Chamfer", shell: "Shell", body: "Body", mirror: "Mirror", pattern: "Pattern", thread: "Thread", loft: "Loft",
+};
+function edgesOf(value: unknown, where: string, earlier: ReadonlySet<string>): EdgeQuery {
+  const kind = (value as Fields | null)?.["kind"];
+  if (kind === "all") { object(value, where, ["kind"], []); return { kind }; }
+  if (kind === "feature") {
+    const e = object(value, where, ["kind", "feature"], []), feature = ident(e.feature, `${where}.feature`);
+    if (!earlier.has(feature)) fail(`${where}.feature`, "This feature does not come before");
+    return { kind, feature };
+  }
+  if (kind === "picked") { const e = object(value, where, ["kind", "points"], []); return { kind, points: points(e.points, `${where}.points`, 3, 1, L.picked) }; }
+  return fail(`${where}.kind`, "Edges are all, those of a feature, or picked by points");
+}
+function bodyOf(value: unknown, where: string): BodyShape {
+  const type = (value as Fields | null)?.["type"], s = (required: readonly string[]) => object(value, where, ["type", ...required], []);
+  switch (type) {
+    case "box": return { type, size: vec3(s(["size"]).size, `${where}.size`, L.least, L.reach) };
+    case "sphere": return { type, radius: size(s(["radius"]).radius, `${where}.radius`) };
+    case "cylinder": { const b = s(["radius", "height"]); return { type, radius: size(b.radius, `${where}.radius`), height: size(b.height, `${where}.height`) }; }
+    case "cone": {
+      const b = s(["bottom", "top", "height"]), bottom = extent(b.bottom, `${where}.bottom`), top = extent(b.top, `${where}.top`);
+      if (bottom < L.least && top < L.least) fail(where, "A cone needs a radius at one end at least");
+      return { type, bottom, top, height: size(b.height, `${where}.height`) };
+    }
+    case "torus": { const b = s(["radius", "tube"]); return { type, radius: size(b.radius, `${where}.radius`), tube: size(b.tube, `${where}.tube`) }; }
+    default: return fail(`${where}.type`, "A body is a box, sphere, cylinder, cone or torus");
+  }
+}
+function featureOf(value: unknown, where: string, index: number, earlier: ReadonlySet<string>): Feature3D {
+  const type = (value as Fields | null)?.["type"];
+  if (typeof type !== "string" || !Object.hasOwn(TITLES, type)) return fail(`${where}.type`, "This feature is not part of the format");
+  const f = (required: readonly string[], optional: readonly string[] = []) => object(value, where, ["id", "type", ...required], ["name", ...optional]);
+  const base = (s: Fields) => ({ id: ident(s.id, `${where}.id`), name: or(s, "name", name, `${TITLES[type]} ${index + 1}`, where), suppressed: false });
+  const operation = (s: Fields): Operation => or(s, "operation", (v, at) => choice(v, at, OPERATIONS), index === 0 ? "new" : "add", where);
+  switch (type) {
+    case "extrude": {
+      const s = f(["plane", "outlines", "depth"], ["back", "symmetric", "draft", "operation"]);
+      return { ...base(s), type, plane: planeOf(s.plane, `${where}.plane`), profile: outlinesOf(s.outlines, `${where}.outlines`), depth: size(s.depth, `${where}.depth`),
+        back: or(s, "back", extent, 0, where), symmetric: or(s, "symmetric", flag, false, where), draft: or(s, "draft", (v, at) => real(v, at, -89, 89), 0, where), operation: operation(s) };
+    }
+    case "revolve": {
+      const s = f(["plane", "outlines", "axis"], ["angle", "operation"]);
+      return { ...base(s), type, plane: planeOf(s.plane, `${where}.plane`), profile: outlinesOf(s.outlines, `${where}.outlines`), axis: choice(s.axis, `${where}.axis`, ["x", "y"] as const),
+        angle: or(s, "angle", (v, at) => real(v, at, 0.01, 360), 360, where), operation: operation(s) };
+    }
+    case "fillet": { const s = f(["edges", "radius"]); return { ...base(s), type, edges: edgesOf(s.edges, `${where}.edges`, earlier), radius: size(s.radius, `${where}.radius`) }; }
+    case "chamfer": { const s = f(["edges", "distance"]); return { ...base(s), type, edges: edgesOf(s.edges, `${where}.edges`, earlier), distance: size(s.distance, `${where}.distance`) }; }
+    case "shell": {
+      const s = f(["faces", "thickness"]), thickness = real(s.thickness, `${where}.thickness`);
+      if (Math.abs(thickness) < L.least) fail(`${where}.thickness`, "A shell needs a thickness");
+      return { ...base(s), type, faces: { points: points(s.faces, `${where}.faces`, 3, 0, L.picked) }, thickness };
+    }
+    case "body": {
+      const s = f(["shape"], ["position", "rotation", "operation"]);
+      const position = or<Vec3>(s, "position", vec3, [0, 0, 0], where), rotation = or<Vec3>(s, "rotation", (v, at) => vec3(v, at, -360, 360), [0, 0, 0], where);
+      return { ...base(s), type, shape: bodyOf(s.shape, `${where}.shape`), matrix: localMatrix({ position, rotation: quatFromDegrees(rotation), scale: [1, 1, 1] }).map((item) => (Math.abs(item) < 1e-12 ? 0 : item)), operation: operation(s) };
+    }
+    case "mirror": { const s = f(["plane"]); return { ...base(s), type, plane: planeOf(s.plane, `${where}.plane`) }; }
+    case "pattern": {
+      const s = f(["mode", "direction", "count", "step"], ["point"]);
+      return { ...base(s), type, mode: choice(s.mode, `${where}.mode`, ["linear", "circular"] as const), direction: direction(s.direction, `${where}.direction`), point: or(s, "point", vec3, [0, 0, 0], where),
+        count: count(s.count, `${where}.count`, 100) < 2 ? fail(`${where}.count`, "A pattern has 2 copies or more") : (s.count as number), step: real(s.step, `${where}.step`) };
+    }
+    case "thread": {
+      const s = f(["point", "pitch", "length", "external"], ["depth", "turn"]);
+      return { ...base(s), type, edges: { kind: "picked", points: vec3(s.point, `${where}.point`) }, pitch: size(s.pitch, `${where}.pitch`), length: size(s.length, `${where}.length`),
+        ...(Object.hasOwn(s, "depth") ? { depth: size(s.depth, `${where}.depth`) } : {}), external: flag(s.external, `${where}.external`), turn: or(s, "turn", (v, at) => choice(v, at, ["right", "left"] as const), "right", where) };
+    }
+    default: {
+      const s = f(["sections"], ["ruled", "operation"]);
+      const sections = list(s.sections, `${where}.sections`, 2, L.sections).map((item, at) => {
+        const place = `${where}.sections.${at}`, section = object(item, place, ["plane", "points"], []);
+        return { plane: planeOf(section.plane, `${place}.plane`), points: points(section.points, `${place}.points`, 2, 3, L.outlinePoints) };
+      });
+      return { ...base(s), type: "loft", sections, ruled: or(s, "ruled", flag, false, where), operation: operation(s) };
+    }
+  }
+}
+function partOf(value: unknown, where: string): Extract<GeneratedShape, { type: "part" }> {
+  const s = object(value, where, ["type", "features"], []), earlier = new Set<string>();
+  const features = list(s.features, `${where}.features`, 1, L.features).map((item, index) => {
+    const feature = featureOf(item, `${where}.features.${index}`, index, earlier);
+    if (earlier.has(feature.id)) fail(`${where}.features.${index}.id`, "Two features of a part have the same id");
+    earlier.add(feature.id);
+    return feature;
+  });
+  if (!validFeatures(features)) fail(`${where}.features`, "The features of the part are not valid");
+  return { type: "part", features };
+}
+/** How many points the features of a part carry. */
+function featurePoints(feature: Feature3D): number {
+  switch (feature.type) {
+    case "extrude": case "revolve": return feature.profile.reduce((sum, outline) => sum + outline.points.length / 2 + outline.holes.reduce((holes, hole) => holes + hole.length / 2, 0), 0);
+    case "loft": return feature.sections.reduce((sum, section) => sum + section.points.length / 2, 0);
+    case "fillet": case "chamfer": return feature.edges.kind === "picked" ? feature.edges.points.length / 3 : 0;
+    case "shell": return feature.faces.points.length / 3;
+    default: return 1;
+  }
+}
+
+function shapeOf(value: unknown, where: string, version: number): GeneratedShape {
   const type = (value as Fields | null)?.["type"];
   const shape = (required: readonly string[], optional: readonly string[] = []) => object(value, where, ["type", ...required], optional);
   switch (type) {
@@ -142,10 +294,13 @@ function shapeOf(value: unknown, where: string): GeneratedShape {
     }
     case "mesh": {
       const s = shape(["positions", "indices"]), positions = points(s.positions, `${where}.positions`, 3, 3, L.meshCorners), corners = positions.length / 3;
-      const indices = list(s.indices, `${where}.indices`, 3, 3 * L.meshTriangles).map((item, index) => count(item, `${where}.indices.${index}`, corners - 1));
+      const indices = list(flat(s.indices, `${where}.indices`, 3), `${where}.indices`, 3, 3 * L.meshTriangles).map((item, index) => count(item, `${where}.indices.${index}`, corners - 1));
       if (indices.length % 3) fail(`${where}.indices`, "A mesh must have whole triangles");
       return { type, positions, indices };
     }
+    case "part":
+      if (version < 2) fail(`${where}.type`, "Parts are part of version 2 of the format");
+      return partOf(value, where);
     default: return fail(`${where}.type`, "This shape is not part of the format");
   }
 }
@@ -156,6 +311,7 @@ function shapePoints(shape: GeneratedShape | undefined): number {
     case "lathe": return shape.profile.length / 2;
     case "sweep": return shape.path.length / 3;
     case "mesh": return shape.positions.length / 3 + shape.indices.length / 3;
+    case "part": return shape.features.reduce((sum, feature) => sum + featurePoints(feature), 0);
     default: return 0;
   }
 }
@@ -169,7 +325,8 @@ function unique(items: readonly { id: string }[], where: string): Set<string> {
 export function parseGeneration(value: unknown): Generation {
   const top = object(value, "root", ["format", "version", "name", "pieces"], ["materials", "textures"]);
   if (top.format !== GENERATION_FORMAT) fail("root.format", "This is not a generation of XDS");
-  if (top.version !== GENERATION_SKILL) fail("root.version", "This version of the format is not known");
+  if (top.version !== 1 && top.version !== GENERATION_SKILL) fail("root.version", "This version of the format is not known");
+  const version = top.version as 1 | 2;
   const textures = or(top, "textures", (items, where) => list(items, where, 0, L.textures), [], "root").map((item, index): GeneratedTexture => {
     const where = `textures.${index}`, texture = object(item, where, ["id", "name", "crop"], []);
     const [x, y, width, height] = list(texture.crop, `${where}.crop`, 4, 4).map((part, at) => real(part, `${where}.crop.${at}`, 0, 1000));
@@ -191,7 +348,7 @@ export function parseGeneration(value: unknown): Generation {
       id: ident(p.id, `${where}.id`), name: name(p.name, `${where}.name`), parent, position: or(p, "position", vec3, [0, 0, 0], where),
       rotation: or(p, "rotation", (v, at) => vec3(v, at, -360, 360), [0, 0, 0], where), scale: or(p, "scale", (v, at) => vec3(v, at, L.least, L.reach), [1, 1, 1], where),
       pivot: or(p, "pivot", vec3, [0, 0, 0], where), ...(Object.hasOwn(p, "material") ? { material: ident(p.material, `${where}.material`) } : {}),
-      ...(Object.hasOwn(p, "smooth") ? { smooth: flag(p.smooth, `${where}.smooth`) } : {}), ...(Object.hasOwn(p, "shape") ? { shape: shapeOf(p.shape, `${where}.shape`) } : {}),
+      ...(Object.hasOwn(p, "smooth") ? { smooth: flag(p.smooth, `${where}.smooth`) } : {}), ...(Object.hasOwn(p, "shape") ? { shape: shapeOf(p.shape, `${where}.shape`, version) } : {}),
     };
   });
   const textureIds = unique(textures, "textures"), materialIds = unique(materials, "materials"), pieceIds = unique(pieces, "pieces");
@@ -209,7 +366,8 @@ export function parseGeneration(value: unknown): Generation {
     }
   });
   if (pieces.reduce((sum, piece) => sum + shapePoints(piece.shape), 0) > L.totalPoints) fail("pieces", "The shapes have too many points together");
-  return { format: GENERATION_FORMAT, version: 1, name: name(top.name, "root.name"), materials, textures, pieces };
+  if (pieces.filter((piece) => piece.shape?.type === "part").length > L.parts) fail("pieces", `At most ${L.parts} pieces can be parts`);
+  return { format: GENERATION_FORMAT, version, name: name(top.name, "root.name"), materials, textures, pieces };
 }
 
 // ---- Building ---------------------------------------------------------------------------------
@@ -223,7 +381,9 @@ export function textureCrops(generation: Generation, width: number, height: numb
 }
 
 const TEXTURE_SOURCE = /^data:image\/(png|jpeg|webp);base64,[a-z0-9+/=]+$/i;
-function sceneShape(shape: GeneratedShape, mesh: () => string): Shape3D {
+/** The mesh the solid kernel built for a part, and the features it could not build, which stay in the list switched off. */
+export interface BuiltPart { mesh: Omit<Mesh3D, "id">; failed: readonly string[] }
+function sceneShape(shape: Exclude<GeneratedShape, { type: "part" }>, mesh: () => string): Shape3D {
   switch (shape.type) {
     case "box": return { type: "box", size: shape.size, segments: [1, 1, 1] };
     case "sphere": return { type: "sphere", radius: shape.radius, segments: 48, rings: 24 };
@@ -243,8 +403,8 @@ function sceneShape(shape: GeneratedShape, mesh: () => string): Shape3D {
  * free names, ready to be one step of History. A texture is used only when its picture, cut by the
  * editor from the pixels it sent, is given; otherwise its material keeps its plain colour.
  */
-export function mergeGeneration(scene: Scene3D, generation: Generation, options: { name: string; makeId: () => string; textures?: Readonly<Record<string, string>> }): { scene: Scene3D; root: string } {
-  const { makeId } = options, cut = options.textures ?? {};
+export function mergeGeneration(scene: Scene3D, generation: Generation, options: GenerationOptions): { scene: Scene3D; root: string } {
+  const { makeId } = options, cut = options.textures ?? {}, built = options.parts ?? {};
   const textures: Texture3D[] = [], textureIds = new Map<string, string>();
   for (const texture of generation.textures) {
     const source = cut[texture.id];
@@ -267,11 +427,24 @@ export function mergeGeneration(scene: Scene3D, generation: Generation, options:
   const root = newNode(makeId(), freeName(scene.nodes, plainText(options.name).slice(0, 150) || generation.name));
   const nodes: Node3D[] = [root], meshes: Mesh3D[] = [];
   for (const piece of generation.pieces) {
-    const shape = piece.shape && sceneShape(piece.shape, () => {
-      const mesh = piece.shape as Extract<GeneratedShape, { type: "mesh" }>, id = makeId();
-      meshes.push({ id, positions: packNumbers(mesh.positions), indices: packNumbers(mesh.indices, "index") });
-      return id;
-    });
+    let shape: Shape3D | undefined;
+    if (piece.shape?.type === "part") {
+      // A part the kernel could not build at all stays as an empty piece, with its place and links.
+      const part = built[piece.id];
+      if (part) {
+        const id = makeId(), off = new Set(part.failed);
+        meshes.push({ id, ...part.mesh });
+        const features = piece.shape.features.map((feature) => (off.has(feature.id) ? { ...feature, suppressed: true } : feature));
+        shape = { type: "part", features, rollback: features.length, mesh: id };
+      }
+    } else if (piece.shape) {
+      const source = piece.shape;
+      shape = sceneShape(source, () => {
+        const mesh = source as Extract<GeneratedShape, { type: "mesh" }>, id = makeId();
+        meshes.push({ id, positions: packNumbers(mesh.positions), indices: packNumbers(mesh.indices, "index") });
+        return id;
+      });
+    }
     nodes.push(newNode(pieceIds.get(piece.id)!, freeName([...scene.nodes, ...nodes], piece.name), {
       parent: piece.parent === null ? root.id : pieceIds.get(piece.parent)!, position: piece.position, rotation: quatFromDegrees(piece.rotation), scale: piece.scale, pivot: piece.pivot,
       ...(shape ? { shape } : {}), ...(piece.material !== undefined ? { material: materialIds.get(piece.material)! } : {}), ...(piece.smooth !== undefined ? { smooth: piece.smooth } : {}),
@@ -285,5 +458,17 @@ export function mergeGeneration(scene: Scene3D, generation: Generation, options:
   return { scene: next, root: root.id };
 }
 
+export interface GenerationOptions {
+  name: string;
+  makeId: () => string;
+  /** Pictures cut from the pixels sent, by texture id of the answer. */
+  textures?: Readonly<Record<string, string>>;
+  /** What the solid kernel built, by piece id of the answer. */
+  parts?: Readonly<Record<string, BuiltPart>>;
+}
+/** The pieces of an answer that are parts, with their features, to build before merging. */
+export function generatedParts(generation: Generation): { id: string; features: Feature3D[] }[] {
+  return generation.pieces.flatMap((piece) => (piece.shape?.type === "part" ? [{ id: piece.id, features: piece.shape.features }] : []));
+}
 /** A new scene holding only the generation. */
-export const generatedScene = (generation: Generation, options: { name: string; makeId: () => string; textures?: Readonly<Record<string, string>> }) => mergeGeneration(emptyScene(), generation, options);
+export const generatedScene = (generation: Generation, options: GenerationOptions) => mergeGeneration(emptyScene(), generation, options);

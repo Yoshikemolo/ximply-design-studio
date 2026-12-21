@@ -7,7 +7,7 @@ import { ModelingService } from "./modeling.service";
 import { DEFAULT_RASTER_OPTIONS, PAGE_PPI } from "../../../../packages/domain/src/rasterize";
 import { cropPicture, visualBounds, type Pixels } from "../../../../packages/domain/src/agent-surfaces";
 import { emptyScene, freeName } from "../../../../packages/domain/src/scene3d";
-import { Generation3dRequest, GenerationError, mergeGeneration, parseGeneration, plainText, textureCrops } from "../../../../packages/domain/src/scene3d-generation";
+import { BuiltPart, generatedParts, Generation3dRequest, GenerationError, mergeGeneration, parseGeneration, plainText, textureCrops } from "../../../../packages/domain/src/scene3d-generation";
 import type { Layer } from "../../../../packages/domain/src/document";
 
 /** The longest side, in pixels, of the picture of the selection the model receives. */
@@ -80,8 +80,8 @@ export class Generate3dService {
       this.phase.set("building");
       // The service checked the answer; it is checked again, since it came from a model.
       const generation = parseGeneration(result.generation);
-      const textures = await this.cut(picture.source, generation);
-      return this.place(generation, name, textures, options.into ?? null);
+      const textures = await this.cut(picture.source, generation), parts = await this.build(generation);
+      return this.place(generation, name, textures, options.into ?? null, parts);
     } catch (error) {
       const text = controller.signal.aborted ? "The request was cancelled."
         : error instanceof GenerationError ? "The model answered with a 3D object that cannot be used." : (error as Error).message;
@@ -114,15 +114,31 @@ export class Generate3dService {
     return cut;
   }
 
+  /**
+   * Builds the parts of the answer with the solid kernel. A feature it cannot build stays in the
+   * list of the part, switched off; a part with nothing left stays as an empty piece.
+   */
+  private async build(generation: ReturnType<typeof parseGeneration>): Promise<{ built: Record<string, BuiltPart>; failed: number; empty: number }> {
+    const built: Record<string, BuiltPart> = {};
+    let failed = 0, empty = 0;
+    for (const { id, features } of generatedParts(generation)) {
+      let part: BuiltPart | null = null;
+      try { part = await this.modeling.partMesh(features); } catch { part = null; }
+      if (part) { built[id] = part; failed += part.failed.length; } else empty++;
+    }
+    return { built, failed, empty };
+  }
+
   /** One step of History: the object grows, or a new one appears; then its picture is drawn. */
-  private place(generation: ReturnType<typeof parseGeneration>, name: string, textures: Record<string, string>, into: string | null): string | null {
+  private place(generation: ReturnType<typeof parseGeneration>, name: string, textures: Record<string, string>, into: string | null, parts: { built: Record<string, BuiltPart>; failed: number; empty: number }): string | null {
     const target = into ? this.editor.document().layers.find((layer) => layer.id === into && layer.scene3d) : undefined;
     if (target && this.editor.isEffectivelyLocked(target)) throw new Error("Unlock the 3D object on the page to change it.");
-    const { scene } = mergeGeneration(target?.scene3d ?? emptyScene(), generation, { name, makeId: () => crypto.randomUUID(), textures });
+    const { scene } = mergeGeneration(target?.scene3d ?? emptyScene(), generation, { name, makeId: () => crypto.randomUUID(), textures, parts: parts.built });
     const id = target ? this.editor.changeScene(target.id, scene) : this.editor.addScene(scene, freeName(this.editor.document().layers, `3D: ${name}`));
     if (!id) throw new Error(this.editor.status() || "This change does not fit in the 3D object.");
     void this.modeling.render(id);
-    this.message.set({ ok: true, text: "The 3D object was added." });
+    this.message.set({ ok: true, text: parts.empty ? "The 3D object was added; some parts could not be built and stay as empty pieces."
+      : parts.failed ? "The 3D object was added; steps of its parts that could not be built are switched off in their lists." : "The 3D object was added." });
     return id;
   }
 }

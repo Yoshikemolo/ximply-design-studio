@@ -12,6 +12,8 @@ import type { ModelingService } from '../src/app/modeling.service';
 import type { ProviderId } from '../../../packages/domain/src/agent-providers';
 import { newLayer, type Layer } from '../../../packages/domain/src/document';
 import { emptyScene, newNode, validScene } from '../../../packages/domain/src/scene3d';
+import { packNumbers } from '../../../packages/domain/src/space3d';
+import type { Feature3D } from '../../../packages/domain/src/part3d';
 import type { Generation3dRequest, Generation3dResult } from '../../../packages/domain/src/scene3d-generation';
 import type { Pixels } from '../../../packages/domain/src/agent-surfaces';
 import { translate } from '../src/app/i18n';
@@ -30,7 +32,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-const skill = readFileSync('services/api/src/skills/scene3d-from-drawing.v1.md', 'utf8');
+const skill = readFileSync('services/api/src/skills/scene3d-from-drawing.v3.md', 'utf8');
 function example(): Record<string, any> {
   const text = skill.split('## Example')[1].split('## What to take from the user')[0];
   return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
@@ -67,7 +69,11 @@ function setup(layers: Layer[], selected: string[], active: ProviderId | null = 
   const session = new FakeSession();
   const providers = new AgentProvidersService(session as unknown as SessionService);
   providers.providers.set(described(...configured)); providers.active.set(active);
-  const modeling = { render: vi.fn(async () => undefined) };
+  // The solid kernel is stood in for: a part becomes one triangle, and a feature named "bevel" fails.
+  const modeling = {
+    render: vi.fn(async () => undefined),
+    partMesh: vi.fn(async (features: Feature3D[]) => ({ mesh: { positions: packNumbers([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: packNumbers([0, 1, 2], 'index') }, failed: features.filter((feature) => feature.id === 'bevel').map((feature) => feature.id) })),
+  };
   const service = new Generate3dService(editor, session as unknown as SessionService, providers, new TestPixels(), modeling as unknown as ModelingService);
   return { editor, session, providers, modeling, service };
 }
@@ -113,10 +119,17 @@ describe('generating', () => {
     const root = scene.nodes.find((node) => node.parent === null)!;
     expect(root.name).toBe('Selection');
     expect(scene.nodes.filter((node) => node.parent === root.id).map((node) => node.name)).toEqual(['Base']);
-    expect(scene.nodes.map((node) => node.name)).toEqual(['Selection', 'Base', 'Leg', 'Top', 'Badge']);
+    expect(scene.nodes.map((node) => node.name)).toEqual(['Selection', 'Base', 'Leg', 'Top', 'Badge', 'Levelling foot']);
+    // The part of the answer was built by the kernel; the step it could not build is switched off.
+    const foot = scene.nodes.find((node) => node.name === 'Levelling foot')!;
+    expect(foot.shape?.type).toBe('part');
+    const part = foot.shape as Extract<NonNullable<typeof foot.shape>, { type: 'part' }>;
+    expect(part.features.map((feature) => [feature.id, feature.suppressed])).toEqual([['pad', false], ['stud', false], ['socket', false], ['bevel', true], ['screw', false]]);
+    expect(scene.meshes.map((mesh) => mesh.id)).toContain(part.mesh);
+    expect(modeling.partMesh).toHaveBeenCalledTimes(1);
     expect(modeling.render).toHaveBeenCalledWith(id);
     expect(service.tried()).toEqual(['text-model']);
-    expect(service.message()).toEqual({ ok: true, text: 'The 3D object was added.' });
+    expect(service.message()).toEqual({ ok: true, text: 'The 3D object was added; steps of its parts that could not be built are switched off in their lists.' });
     editor.undo();
     expect(editor.document().layers).toEqual(before.layers);
   });
