@@ -5,6 +5,7 @@ Application data and bundled Markdown are generated; do not edit them.
 
 [Unreleased](doc/changelog/Unreleased.md)
 
+- [0.26.0 — Lofts between sketched shapes and STEP files imported into 3D objects](doc/changelog/0.26.0.md)
 - [0.25.0 — Contact shadows, glow, depth of field and the shadow on the ground in the rendered look, and a 3D Modeling guide](doc/changelog/0.25.0.md)
 - [0.24.0 — Gears and threads in the Model group, STEP export of parts, and the page drawing a 3D object in the shading of its main view](doc/changelog/0.24.0.md)
 - [0.23.0 — Drawings and pictures of the page go into 3D, sketches carry measures and page drawings, and views can show outlines only](doc/changelog/0.23.0.md)

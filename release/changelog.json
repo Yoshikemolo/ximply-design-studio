@@ -1,11 +1,30 @@
 {
-  "currentVersion": "0.25.0",
+  "currentVersion": "0.26.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.26.0",
+      "date": "2026-12-21",
+      "summary": "Lofts between sketched shapes and STEP files imported into 3D objects",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Lofts: in a sketch with one shape, Loft keeps it as the first section, moves the sketch to a parallel plane at a chosen distance where the end shape is drawn, and joins both into a solid, smooth or with straight sides, to add, cut, intersect or start a new part, for example from a square to a circle. The format and the API check lofts of up to fifty sections (SC-0181)."
+        },
+        {
+          "type": "Feature",
+          "description": "STEP files (`.step`, `.stp`) can be imported into a 3D object: the solid kernel reads them in metres, whatever unit they were written in, and their solids become one piece with the edges of the file, added as one undo step (SC-0180). The piece is a mesh; the history and structure of the file are not kept."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.26.0.md",
+      "source": "doc/changelog/0.26.0.md"
+    },
     {
       "version": "0.25.0",
       "date": "2026-12-21",

@@ -96,6 +96,7 @@ Generated titles and paths only; authoritative content remains in each linked do
 - [REL-0063 — Page artwork in 3D, measured sketches and an outline view](changelog/0.23.0.md)
 - [REL-0064 — Gears, threads, STEP and the page in the look of its view](changelog/0.24.0.md)
 - [REL-0065 — Effects of the rendered look](changelog/0.25.0.md)
+- [REL-0066 — Lofts and STEP import](changelog/0.26.0.md)
 - [REL-0006 — Drawing workbench preview](changelog/0.3.0-alpha.1.md)
 - [REL-0007 — Preview identification and menu focus fix](changelog/0.3.1-alpha.1.md)
 - [REL-0016 — Editable object blends](changelog/0.3.10-alpha.1.md)
