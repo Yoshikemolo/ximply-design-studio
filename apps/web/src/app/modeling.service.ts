@@ -14,6 +14,7 @@ import type { BuiltPart } from "../../../../packages/domain/src/scene3d-generati
 import type { SceneCamera } from "../../../../packages/renderer-3d/src/stage";
 import type { ExportFormat } from "../../../../packages/renderer-3d/src/exchange";
 import type { Gizmo, Shading } from "../../../../packages/renderer-3d/src/viewport";
+import { PartKind, PartPick, PickArea, PickMode, PickWhat, climb, combine, combineParts, resolvePicks, topOf } from "../../../../packages/domain/src/select3d";
 import { EditorService } from "./editor.service";
 
 const SETTINGS_KEY = "xds-3d-settings";
@@ -31,8 +32,16 @@ export interface Settings3D {
   /** How many pixels the picture on the page has for each of its own. */
   detail: 1 | 2 | 3;
   unit: "m" | "cm" | "mm";
+  /**
+   * The tools of the Select and Direct selection families (SC-0185): what a press chooses, the
+   * area a drag makes, and which parts of a piece. Whether an area takes what it touches or only
+   * what lies inside it is the preference of the page, shared by every workspace.
+   */
+  pickWhat: PickWhat;
+  pickArea: PickArea;
+  partKind: PartKind;
 }
-export const SETTINGS_3D: Settings3D = { shading: "material", grid: true, helpers: true, plainWires: true, frame: true, snap: false, snapMove: 0.1, snapTurn: 15, snapSize: 0.1, detail: 2, unit: "m" };
+export const SETTINGS_3D: Settings3D = { shading: "material", grid: true, helpers: true, plainWires: true, frame: true, snap: false, snapMove: 0.1, snapTurn: 15, snapSize: 0.1, detail: 2, unit: "m", pickWhat: "object", pickArea: "click", partKind: "face" };
 export function validSettings3D(value: unknown): Settings3D {
   const given = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>, base = SETTINGS_3D;
   const flag = (key: "grid" | "helpers" | "plainWires" | "frame" | "snap") => (typeof given[key] === "boolean" ? (given[key] as boolean) : base[key]);
@@ -41,6 +50,7 @@ export function validSettings3D(value: unknown): Settings3D {
   return {
     shading: one("shading", ["rendered", "material", "solid", "outline", "wire"] as const), grid: flag("grid"), helpers: flag("helpers"), plainWires: flag("plainWires"), frame: flag("frame"), snap: flag("snap"),
     snapMove: step("snapMove", 1000), snapTurn: step("snapTurn", 180), snapSize: step("snapSize", 10), detail: one("detail", [1, 2, 3] as const), unit: one("unit", ["m", "cm", "mm"] as const),
+    pickWhat: one("pickWhat", ["object", "group", "part"] as const), pickArea: one("pickArea", ["click", "rectangle", "ellipse", "lasso"] as const), partKind: one("partKind", ["vertex", "edge", "face"] as const), 
   };
 }
 /** Surfaces to start from, named as a person would ask for them. */
@@ -78,11 +88,15 @@ export class ModelingService {
   /** The graphics card that draws, once anything 3D has been drawn. */
   readonly card = signal<{ name: string; software: boolean } | null>(null);
   private readonly picked = signal<readonly string[]>([]);
+  /** Chosen faces, edges or corners of pieces, while parts are chosen (SC-0185). */
+  private readonly partsPicked = signal<readonly PartPick[]>([]);
   /** The scene as a drag leaves it, until it ends. */
   private readonly draft = signal<Scene3D | null>(null);
   readonly layer = computed<Layer | null>(() => this.editor.document().layers.find((layer) => layer.id === this.layerId() && layer.scene3d) ?? null);
   readonly scene = computed<Scene3D>(() => this.draft() ?? this.layer()?.scene3d ?? NOTHING);
   readonly selection = computed(() => this.picked().filter((id) => this.scene().nodes.some((node) => node.id === id)));
+  readonly parts = computed(() => this.settings().pickWhat !== "part" ? [] : this.partsPicked().filter((part) => this.scene().nodes.some((node) => node.id === part.id)));
+  readonly partCount = computed(() => this.parts().reduce((sum, part) => sum + part.points.length / 3, 0));
   readonly active = computed(() => nodeOf(this.scene(), this.selection().at(-1)));
   readonly objects = computed(() => this.editor.document().layers.filter((layer) => layer.scene3d));
   readonly material = computed(() => this.scene().materials.find((material) => material.id === this.active()?.material));
@@ -105,6 +119,7 @@ export class ModelingService {
     try { return validSettings3D(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}")); } catch { return SETTINGS_3D; }
   }
   set(change: Partial<Settings3D>): void {
+    if (change.pickWhat && change.pickWhat !== this.settings().pickWhat || change.partKind && change.partKind !== this.settings().partKind) this.partsPicked.set([]);
     this.settings.set(validSettings3D({ ...this.settings(), ...change }));
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings())); } catch { /* They last until the page closes. */ }
   }
@@ -116,7 +131,7 @@ export class ModelingService {
     else if (!this.layer()) this.open(this.objects().at(-1)?.id ?? null);
   }
   open(id: string | null): void {
-    if (id !== this.layerId()) { this.picked.set([]); this.draft.set(null); }
+    if (id !== this.layerId()) { this.picked.set([]); this.partsPicked.set([]); this.draft.set(null); }
     this.layerId.set(id);
   }
   /** The page must show the last change before anybody sees it again. */
@@ -129,6 +144,31 @@ export class ModelingService {
     if (!id) { if (!add) this.picked.set([]); return; }
     const now = this.selection();
     this.picked.set(!add ? [id] : now.includes(id) ? now.filter((item) => item !== id) : [...now, id]);
+  }
+  /**
+   * A press on a piece by the way of choosing in the header: Select takes the whole linked set,
+   * Group selection climbs one level with each press (SC-0185).
+   */
+  pickAt(id: string | null, add = false): void {
+    if (!id) { this.pick(null, add); return; }
+    if (this.settings().pickWhat !== "group") { this.pick(topOf(this.scene(), id), add); return; }
+    const last = this.groupPress, level = climb(this.scene(), id, last?.id === id && this.selection().includes(last.level) ? last.level : null);
+    this.groupPress = { id, level };
+    // With Shift a first press turns the piece over; a press that climbs adds the level, keeping the rest.
+    if (add && level !== id) this.picked.set(combine(this.selection(), [level], "add")); else this.pick(level, add);
+  }
+  /** The piece last pressed with Group selection and the level it reached. */
+  private groupPress?: { id: string; level: string };
+  /** The pieces an area met, chosen by the way of choosing in the header. */
+  pickMany(ids: readonly string[], mode: PickMode): void {
+    const met = resolvePicks(this.scene(), ids, this.settings().pickWhat === "group" ? "group" : "object");
+    this.picked.set(combine(this.selection(), met, mode));
+  }
+  /** Faces, edges or corners met by a press or an area; the pieces they belong to are chosen with them. */
+  pickParts(met: readonly PartPick[], mode: PickMode): void {
+    const parts = combineParts(this.parts(), met.filter((part) => part.kind === this.settings().partKind), mode);
+    this.partsPicked.set(parts);
+    this.picked.set([...new Set(parts.map((part) => part.id))]);
   }
   pickAll(): void { this.picked.set(this.scene().nodes.filter((node) => !node.locked && node.visible).map((node) => node.id)); }
 
@@ -181,7 +221,10 @@ export class ModelingService {
     this.commit(next);
   }
   linkTo(ids: readonly string[], parent: string | null): void { this.picked.set(ids); this.link(parent); }
-  remove(): void { const ids = this.selection(); if (ids.length) this.change((scene) => removeNodes(scene, ids), []); }
+  remove(): void {
+    // Parts of a piece cannot be taken away yet: the piece itself must not go instead.
+    if (this.settings().pickWhat === "part") { this.message.set("Parts of a piece cannot be deleted yet: choose the Select tool to delete whole pieces."); return; }
+    const ids = this.selection(); if (ids.length) this.change((scene) => removeNodes(scene, ids), []); }
   duplicate(): void {
     const ids = this.selection();
     if (!ids.length) return;

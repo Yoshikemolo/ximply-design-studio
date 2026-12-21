@@ -14,6 +14,8 @@ import { Node3D, Scene3D, Vec3, View3D, nodeOf, withDescendants, worldMatrix } f
 import { unpackFloats } from '../../domain/src/space3d';
 import { SHIFT_TURN, constrainMove, constrainScale } from '../../domain/src/constrain3d';
 import type { Matrix4 } from '../../domain/src/space3d';
+import { AreaMode, PartKind, PartPick, PickArea, PickMode, PickWhat, Region, Topology, areaPolygon, nearestPoint, topology } from '../../domain/src/select3d';
+import type { Point } from '../../domain/src/document';
 import { Stage, cameraOf, makeRenderer, shaped } from './stage';
 import { FaceGraph, effectPasses, faceGraph, matcap } from './looks';
 
@@ -47,6 +49,12 @@ export interface ViewportOptions {
   background: string;
   gridColor: string;
   accent: string;
+  /** What a press chooses and how, which parts of a piece, whether areas take what they touch or what lies inside them, and the parts chosen (SC-0185). */
+  pickWhat?: PickWhat;
+  pickArea?: PickArea;
+  partKind?: PartKind;
+  areaMode?: AreaMode;
+  parts?: readonly PartPick[];
 }
 export interface ViewportEvents {
   /** A press on a piece, or on nothing. */
@@ -63,6 +71,10 @@ export interface ViewportEvents {
   sketch?(phase: 'down' | 'move' | 'up', point: Vec3, shift: boolean): void;
   /** The arrow of an extrusion dragged: how far along the normal of the sketch its tip is, in the coordinates of the shape. */
   depth?(value: number, done: boolean): void;
+  /** The pieces an area dragged over the view met, and how they meet what was chosen. */
+  pickMany?(ids: string[], mode: PickMode): void;
+  /** The faces, edges or corners a press or an area met. */
+  pickParts?(parts: PartPick[], mode: PickMode): void;
 }
 
 /** The interactive view of a scene: turning around it, choosing pieces and moving them. */
@@ -174,6 +186,18 @@ export class Viewport {
     this.stage.scene.add(this.hold, this.aids, this.marks, this.overlays, this.handles.getHelper());
     canvas.addEventListener('pointerdown', this.down, { capture: true });
     canvas.addEventListener('pointerup', this.up);
+    canvas.addEventListener('pointercancel', () => this.endArea());
+    canvas.addEventListener('pointermove', (event) => {
+      if (this.area) this.growArea(event.clientX, event.clientY);
+      else if (this.choosingParts() && !event.buttons) this.hoverPart(event.clientX, event.clientY);
+      else if (this.partHover) this.hoverPart(-1e6, -1e6);
+    });
+    this.areaMark = host.ownerDocument.createElementNS(SVG, 'svg');
+    this.areaMark.setAttribute('class', 'viewport-3d-area');
+    this.areaMark.setAttribute('aria-hidden', 'true');
+    this.areaMark.style.display = 'none';
+    this.areaMark.appendChild(host.ownerDocument.createElementNS(SVG, 'path'));
+    host.appendChild(this.areaMark);
     canvas.addEventListener('webglcontextrestored', () => this.draw());
     this.watch = new ResizeObserver(() => this.resize());
     this.watch.observe(host);
@@ -299,6 +323,11 @@ export class Viewport {
       if (point) { this.sketching = true; this.orbit.enabled = false; this.events.sketch?.('down', point, event.shiftKey); }
     }
     if (event.button === 0 && event.isPrimary) this.press = { x: event.clientX, y: event.clientY, add: event.shiftKey || event.ctrlKey || event.metaKey };
+    if (event.button === 0 && event.isPrimary && this.areaPicking() && !this.handles.axis && !this.sketching) {
+      const start = this.local(event.clientX, event.clientY);
+      this.area = { start, points: [start], end: start, mode: event.shiftKey ? 'add' : event.altKey ? 'remove' : 'set', moved: false };
+      this.renderer.domElement.setPointerCapture?.(event.pointerId);
+    }
   };
   /** A press that did not move chooses; one that moved turned the view or dragged the handles. */
   private readonly up = (event: PointerEvent) => {
@@ -307,12 +336,346 @@ export class Viewport {
     if (this.depthDrag) { this.depthDrag = false; this.orbit.enabled = true; const value = this.alongNormal(event.clientX, event.clientY); if (value !== null) this.events.depth?.(value, true); return; }
     // A drawing drag ends wherever it ends; everything else below is a press that did not move.
     if (this.sketching) { this.sketching = false; this.orbit.enabled = true; const point = this.onSketch(event.clientX, event.clientY); if (point) this.events.sketch?.('up', point, event.shiftKey); return; }
+    const area = this.endArea();
+    if (area?.moved) { this.chooseIn(area); return; }
     if (!press || this.dragging || this.handles.axis || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) return;
     if (this.options?.facePick) { const face = this.faceAt(event.clientX, event.clientY); if (face) this.events.face?.(face.point, face.normal); return; }
     // Choosing edges takes the presses: one on an edge of the piece chooses it, others do nothing.
     if (this.options?.edgePick) { const point = this.edgeAt(event.clientX, event.clientY); if (point) this.events.edge?.(point); return; }
+    if (this.choosingParts()) { const part = this.partAt(event.clientX, event.clientY); this.events.pickParts?.(part ? [part] : [], press.add ? 'toggle' : 'set'); return; }
     this.events.pick(this.at(event.clientX, event.clientY), press.add);
   };
+  // ---- Choosing by areas and by parts of pieces (SC-0185) ---------------------------------------
+  private area?: { start: Point; end: Point; points: Point[]; mode: PickMode; moved: boolean };
+  private readonly areaMark: SVGSVGElement;
+  /** Whether the view is choosing pieces or parts: no tool of a part is taking the presses. */
+  private choosing(): boolean { const o = this.options; return !!o && !o.edgePick && !o.facePick && !o.sketch && !o.extrude; }
+  private areaPicking(): boolean { return this.choosing() && !!this.options?.pickArea && this.options.pickArea !== 'click'; }
+  private choosingParts(): boolean { return this.choosing() && this.options?.pickWhat === 'part'; }
+  /** A point of the screen in pixels of the view. */
+  private local(clientX: number, clientY: number): Point {
+    const box = this.renderer.domElement.getBoundingClientRect();
+    return { x: clientX - box.left, y: clientY - box.top };
+  }
+  private areaOutline(area: NonNullable<Viewport['area']>): Point[] {
+    const kind = this.options?.pickArea;
+    return kind && kind !== 'click' ? areaPolygon(kind, area.start, area.end, area.points) : [];
+  }
+  private growArea(clientX: number, clientY: number): void {
+    const area = this.area!, point = this.local(clientX, clientY), last = area.points.at(-1)!;
+    area.end = point;
+    if (this.options?.pickArea === 'lasso' && Math.hypot(point.x - last.x, point.y - last.y) >= 2) area.points.push(point);
+    if (area.points.length > 512) area.points = [area.points[0], ...area.points.slice(1, -1).filter((_, i) => i % 2 === 0), area.points.at(-1)!];
+    // A lasso may close where it began: once it has gone further than a press, it is an area.
+    area.moved ||= Math.hypot(point.x - area.start.x, point.y - area.start.y) > 4;
+    const outline = this.areaOutline(area);
+    this.areaMark.style.display = area.moved && outline.length > 1 ? '' : 'none';
+    this.areaMark.firstElementChild!.setAttribute('d', outline.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ') + ' Z');
+  }
+  private endArea(): Viewport['area'] {
+    const area = this.area;
+    this.area = undefined;
+    this.areaMark.style.display = 'none';
+    return area;
+  }
+  /** What an area met, sent as a choice of pieces or of their parts. */
+  private chooseIn(area: NonNullable<Viewport['area']>): void {
+    const region = new Region(this.areaOutline(area));
+    if (region.empty) return;
+    if (this.choosingParts()) this.events.pickParts?.(this.partsIn(region), area.mode);
+    else this.events.pickMany?.(this.piecesIn(region), area.mode);
+  }
+  /** The pieces that can be chosen: shown, not locked, with a surface. */
+  private candidates(): { node: Node3D; object: THREE.Mesh }[] {
+    return this.scene!.nodes.flatMap((node) => {
+      const object = this.stage.object(node.id);
+      return node.shape && !node.locked && object instanceof THREE.Mesh && shown(object) ? [{ node, object }] : [];
+    });
+  }
+  /** Where a point of the world falls on the view, in pixels, or null behind the eye. */
+  private screenOf(world: THREE.Vector3): Point | null {
+    const view = world.clone().applyMatrix4(this.camera.matrixWorldInverse);
+    if (!(this.camera instanceof THREE.OrthographicCamera) && view.z >= 0) return null;
+    const p = view.applyMatrix4(this.camera.projectionMatrix);
+    return { x: ((p.x + 1) / 2) * this.host.clientWidth, y: ((1 - p.y) / 2) * this.host.clientHeight };
+  }
+  /** Every corner of the triangles of a piece on the view, with NaN for those behind the eye. */
+  private screenCorners(object: THREE.Mesh): Float32Array {
+    object.updateWorldMatrix(true, false);
+    const position = object.geometry.getAttribute('position'), out = new Float32Array(position.count * 2), at = new THREE.Vector3();
+    for (let i = 0; i < position.count; i++) {
+      const p = this.screenOf(at.fromBufferAttribute(position, i).applyMatrix4(object.matrixWorld));
+      out[i * 2] = p ? p.x : NaN; out[i * 2 + 1] = p ? p.y : NaN;
+    }
+    return out;
+  }
+  /** Each triangle of a piece that an area touches, hidden or not. */
+  private touching(object: THREE.Mesh, region: Region, visit: (triangle: number) => void): void {
+    const corners = this.screenCorners(object), index = object.geometry.index, count = index ? index.count / 3 : object.geometry.getAttribute('position').count / 3;
+    const corner = (i: number): Point => ({ x: corners[i * 2], y: corners[i * 2 + 1] });
+    for (let t = 0; t < count; t++) {
+      const [a, b, c] = [0, 1, 2].map((k) => corner(index ? index.getX(t * 3 + k) : t * 3 + k));
+      if ([a, b, c].some((p) => Number.isNaN(p.x))) continue;
+      if (region.touchesTriangle(a, b, c)) visit(t);
+    }
+  }
+  private readonly idGeometries = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+  /** The triangles of a piece, each with its number, for the picture of what is seen. */
+  private idGeometry(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+    let out = this.idGeometries.get(geometry);
+    if (out) return out;
+    const position = geometry.getAttribute('position'), index = geometry.index, count = index ? index.count : position.count, positions = new Float32Array(count * 3), numbers = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      const at = index ? index.getX(i) : i;
+      positions[i * 3] = position.getX(at); positions[i * 3 + 1] = position.getY(at); positions[i * 3 + 2] = position.getZ(at);
+      numbers[i] = Math.floor(i / 3);
+    }
+    out = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(positions, 3)).setAttribute('triangle', new THREE.BufferAttribute(numbers, 1));
+    this.idGeometries.set(geometry, out);
+    return out;
+  }
+  /**
+   * A picture of what the eye sees, each pixel naming the piece and the triangle in front: the
+   * way areas leave out what is hidden. Null where the card cannot draw such a picture.
+   */
+  private idPass(): { width: number; height: number; data: Float32Array; pieces: string[] } | null {
+    const renderer = this.renderer, width = Math.max(1, Math.round(this.host.clientWidth)), height = Math.max(1, Math.round(this.host.clientHeight));
+    if (!renderer.extensions.has('EXT_color_buffer_float')) return null;
+    const scene = new THREE.Scene(), pieces: string[] = [], materials: THREE.Material[] = [];
+    this.stage.scene.updateMatrixWorld(true);
+    for (const { node, object } of this.candidates()) {
+      const material = new THREE.ShaderMaterial({ uniforms: { piece: { value: pieces.length + 1 } }, vertexShader: ID_VERTEX, fragmentShader: ID_FRAGMENT, side: THREE.DoubleSide });
+      const mesh = new THREE.Mesh(this.idGeometry(object.geometry), material);
+      mesh.matrixAutoUpdate = false;
+      mesh.matrix.copy(object.matrixWorld);
+      scene.add(mesh);
+      materials.push(material);
+      pieces.push(node.id);
+    }
+    const target = new THREE.WebGLRenderTarget(width, height, { type: THREE.FloatType, format: THREE.RGBAFormat }), data = new Float32Array(width * height * 4);
+    const before = renderer.getRenderTarget(), clear = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha(), auto = renderer.autoClear;
+    try {
+      renderer.setRenderTarget(target);
+      renderer.setClearColor(0x000000, 0);
+      renderer.autoClear = true;
+      renderer.render(scene, this.camera);
+      renderer.readRenderTargetPixels(target, 0, 0, width, height, data);
+    } finally {
+      renderer.setRenderTarget(before);
+      renderer.setClearColor(clear, alpha);
+      renderer.autoClear = auto;
+      target.dispose();
+      for (const material of materials) material.dispose();
+    }
+    return { width, height, data, pieces };
+  }
+  /** The piece (from 1, 0 for none) and the triangle seen at a pixel of the view. */
+  private seenAt(pass: NonNullable<ReturnType<Viewport['idPass']>>, x: number, y: number): [number, number] {
+    if (x < 0 || y < 0 || x >= pass.width || y >= pass.height) return [0, 0];
+    const at = ((pass.height - 1 - y) * pass.width + x) * 4;
+    return [Math.round(pass.data[at]), Math.round(pass.data[at + 1])];
+  }
+  /** Whether a piece shows a face of its own next to a point of the view: a corner or an edge there is not hidden. */
+  private seenNear(pass: NonNullable<ReturnType<Viewport['idPass']>>, p: Point, piece: number, faces: Set<number>, topo: Topology): boolean {
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const [seen, triangle] = this.seenAt(pass, Math.round(p.x - 0.5) + dx, Math.round(p.y - 0.5) + dy);
+      if (seen === piece && (!faces.size || faces.has(topo.faceOf[triangle]))) return true;
+    }
+    return false;
+  }
+  /** Whether every corner of the triangles of a piece lies inside an area, none of them behind the eye. */
+  private inside(object: THREE.Mesh, region: Region): boolean {
+    const corners = this.screenCorners(object);
+    for (let i = 0; i < corners.length; i += 2) if (Number.isNaN(corners[i]) || !region.contains({ x: corners[i], y: corners[i + 1] })) return false;
+    return corners.length > 0;
+  }
+  /**
+   * The pieces an area met: by touch, those seen inside it (or every one it touches where the
+   * card cannot tell what is seen); inside, those wholly inside it, hidden or not. Lights and
+   * cameras count by their marks.
+   */
+  private piecesIn(region: Region): string[] {
+    const met = new Set<string>(), inside = this.options?.areaMode === 'inside', pass = inside ? null : this.idPass();
+    if (pass) {
+      for (const span of region.spans(pass.width, pass.height)) for (let x = span.from; x <= span.to; x++) { const [piece] = this.seenAt(pass, x, span.y); if (piece) met.add(pass.pieces[piece - 1]); }
+    } else for (const { node, object } of this.candidates()) {
+      if (inside) { if (this.inside(object, region)) met.add(node.id); continue; }
+      let hit = false; this.touching(object, region, () => { hit = true; }); if (hit) met.add(node.id);
+    }
+    if (this.options?.helpers) for (const node of this.scene!.nodes) {
+      const object = this.stage.object(node.id);
+      if (!(node.light || node.camera) || node.locked || !object || !shown(object)) continue;
+      const p = this.screenOf(object.getWorldPosition(new THREE.Vector3()));
+      if (p && region.contains(p)) met.add(node.id);
+    }
+    return this.scene!.nodes.filter((node) => met.has(node.id)).map((node) => node.id);
+  }
+  /** The faces, edges and corners of a piece, worked out once for each shape it takes. */
+  private topologyOf(id: string): Topology | null {
+    const object = this.stage.object(id), node = nodeOf(this.scene!, id);
+    if (!(object instanceof THREE.Mesh) || !node?.shape) return null;
+    const segments = this.edgeSegments(id) ?? new Float32Array(0), cached = object.userData['topology'] as { geometry: unknown; segments: unknown; pivot: string; value: Topology } | undefined, pivot = node.pivot.join();
+    if (cached && cached.geometry === object.geometry && cached.segments === segments && cached.pivot === pivot) return cached.value;
+    const position = object.geometry.getAttribute('position'), positions = new Float32Array(position.count * 3);
+    for (let i = 0; i < position.count; i++) { positions[i * 3] = position.getX(i); positions[i * 3 + 1] = position.getY(i); positions[i * 3 + 2] = position.getZ(i); }
+    // The lines are in the coordinates of the shape; the geometry stands about the insertion point.
+    const shifted = Float32Array.from(segments, (value, i) => value - node.pivot[i % 3]);
+    const value = topology(positions, object.geometry.index?.array ?? null, shifted);
+    object.userData['topology'] = { geometry: object.geometry, segments, pivot, value };
+    return value;
+  }
+  /** The point that names a part, in the coordinates of the shape. */
+  private partPoint(node: Node3D, list: ArrayLike<number>, at: number): number[] {
+    return [list[at * 3] + node.pivot[0], list[at * 3 + 1] + node.pivot[1], list[at * 3 + 2] + node.pivot[2]];
+  }
+  /** The faces, edges or corners an area met on every piece: touched and seen, or wholly inside it, hidden or not. */
+  private partsIn(region: Region): PartPick[] {
+    const kind = this.options?.partKind ?? 'face', inside = this.options?.areaMode === 'inside', pass = inside ? null : this.idPass(), out: PartPick[] = [];
+    for (const { node, object } of this.candidates()) {
+      const topo = this.topologyOf(node.id), piece = pass ? pass.pieces.indexOf(node.id) + 1 : 0;
+      if (!topo || (pass && !piece)) continue;
+      object.updateWorldMatrix(true, false);
+      const points: number[] = [], world = (list: ArrayLike<number>, at: number) => new THREE.Vector3(list[at * 3], list[at * 3 + 1], list[at * 3 + 2]).applyMatrix4(object.matrixWorld);
+      if (kind === 'face') {
+        const labels = new Set<number>();
+        if (pass) { for (const span of region.spans(pass.width, pass.height)) for (let x = span.from; x <= span.to; x++) { const [seen, triangle] = this.seenAt(pass, x, span.y); if (seen === piece) labels.add(topo.faceOf[triangle]); } }
+        else if (inside) {
+          const corners = this.screenCorners(object), index = object.geometry.index, out = new Set<number>();
+          for (let t = 0; t < topo.faceOf.length; t++) for (let k = 0; k < 3; k++) {
+            const at = index ? index.getX(t * 3 + k) : t * 3 + k, x = corners[at * 2], y = corners[at * 2 + 1];
+            if (Number.isNaN(x) || !region.contains({ x, y })) out.add(topo.faceOf[t]);
+          }
+          for (let label = 0; label < topo.faces; label++) if (!out.has(label)) labels.add(label);
+        } else this.touching(object, region, (triangle) => labels.add(topo.faceOf[triangle]));
+        for (const label of [...labels].sort((a, b) => a - b)) points.push(...this.partPoint(node, topo.faceSeeds, label));
+      } else if (kind === 'vertex') {
+        for (let i = 0; i < topo.corners.length / 3; i++) {
+          const p = this.screenOf(world(topo.corners, i));
+          if (p && region.contains(p) && (!pass || this.seenNear(pass, p, piece, topo.cornerFaces[i], topo))) points.push(...this.partPoint(node, topo.corners, i));
+        }
+      } else {
+        const segments = this.edgeSegments(node.id), place = this.shapeMatrix(node.id);
+        if (!segments || !place) continue;
+        const ends = (segment: number) => [0, 3].map((k) => this.screenOf(new THREE.Vector3(segments[segment * 6 + k], segments[segment * 6 + k + 1], segments[segment * 6 + k + 2]).applyMatrix4(place)));
+        topo.chains.forEach((chain, label) => {
+          const met = inside ? chain.every((segment) => ends(segment).every((p) => p && region.contains(p))) : chain.some((segment) => {
+            const [a, b] = ends(segment);
+            if (!a || !b || !region.touchesSegment(a, b)) return false;
+            if (!pass) return true;
+            const middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+            return [a, middle, b].some((p) => region.contains(p) && this.seenNear(pass, p, piece, topo.chainFaces[label], topo));
+          });
+          if (met) points.push(...this.partPoint(node, topo.chainSeeds, label));
+        });
+      }
+      if (points.length) out.push({ id: node.id, kind, points });
+    }
+    return out;
+  }
+  /** The first piece under a point of the screen that can be chosen, and the triangle met. */
+  private pieceHit(clientX: number, clientY: number): { node: Node3D; object: THREE.Mesh; triangle: number } | null {
+    for (const hit of this.cast(clientX, clientY, [this.stage.root])) {
+      const id = hit.object.userData['piece'] as string | undefined, node = id ? nodeOf(this.scene!, id) : undefined;
+      if (node?.shape && !node.locked && hit.object instanceof THREE.Mesh && shown(hit.object) && hit.faceIndex !== undefined && hit.faceIndex !== null) return { node, object: hit.object, triangle: hit.faceIndex };
+    }
+    return null;
+  }
+  /** The face, edge or corner under a point of the screen. */
+  private partAt(clientX: number, clientY: number): PartPick | null {
+    const kind = this.options?.partKind ?? 'face', hit = this.pieceHit(clientX, clientY);
+    if (kind === 'edge') {
+      for (const id of [...(hit ? [hit.node.id] : []), ...this.chosen]) {
+        const near = this.edgeNear(clientX, clientY, id), node = nodeOf(this.scene!, id), topo = near && this.topologyOf(id);
+        if (near && node && topo && topo.chainOf[near.segment] >= 0) return { id, kind, points: this.partPoint(node, topo.chainSeeds, topo.chainOf[near.segment]) };
+      }
+      return null;
+    }
+    const topo = hit && this.topologyOf(hit.node.id);
+    if (!hit || !topo) return null;
+    if (kind === 'face') return { id: hit.node.id, kind, points: this.partPoint(hit.node, topo.faceSeeds, topo.faceOf[hit.triangle]) };
+    // A corner within a few pixels of the pointer, and not behind a face.
+    const mouse = this.local(clientX, clientY), size = hit.object.geometry.boundingSphere?.radius ?? 1;
+    let best = -1, gap = 12;
+    hit.object.updateWorldMatrix(true, false);
+    for (let i = 0; i < topo.corners.length / 3; i++) {
+      const world = new THREE.Vector3(topo.corners[i * 3], topo.corners[i * 3 + 1], topo.corners[i * 3 + 2]).applyMatrix4(hit.object.matrixWorld), p = this.screenOf(world);
+      const d = p ? Math.hypot(p.x - mouse.x, p.y - mouse.y) : Infinity;
+      if (d > gap) continue;
+      const eye = this.camera instanceof THREE.OrthographicCamera ? world.clone().add(this.camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(-1000)) : this.camera.position.clone();
+      const towards = world.clone().sub(eye), distance = towards.length();
+      this.ray.set(eye, towards.normalize());
+      const blocked = this.ray.intersectObject(hit.object, false)[0];
+      if (blocked && blocked.distance < distance - size * 1e-3) continue;
+      gap = d; best = i;
+    }
+    return best < 0 ? null : { id: hit.node.id, kind, points: this.partPoint(hit.node, topo.corners, best) };
+  }
+  private readonly partInk = new LineMaterial({ color: 0x5b92ff, linewidth: 4, depthTest: false, transparent: true });
+  private readonly partHoverInk = new LineMaterial({ color: 0x8fb4ff, linewidth: 3, depthTest: false, transparent: true, opacity: 0.8 });
+  private readonly partFace = new THREE.MeshBasicMaterial({ color: 0x5b92ff, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  private readonly partHoverFace = new THREE.MeshBasicMaterial({ color: 0x5b92ff, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  private readonly partDots = new THREE.PointsMaterial({ color: 0x5b92ff, size: 9, sizeAttenuation: false, depthTest: false, transparent: true });
+  private readonly partHoverDots = new THREE.PointsMaterial({ color: 0x8fb4ff, size: 9, sizeAttenuation: false, depthTest: false, transparent: true });
+  private partMarks: THREE.Object3D[] = [];
+  private partKey = '';
+  private partHover?: THREE.Object3D;
+  private partHoverKey = '';
+  /** The drawing of some parts of one piece over it. */
+  private partDrawing(part: PartPick, hover: boolean): THREE.Object3D | null {
+    const node = nodeOf(this.scene!, part.id), object = this.stage.object(part.id), topo = this.topologyOf(part.id);
+    if (!node || !(object instanceof THREE.Mesh) || !topo) return null;
+    object.geometry.computeBoundingSphere();
+    const reach = Math.max(1e-9, (object.geometry.boundingSphere?.radius ?? 1) * 1e-3), wanted = new Set<number>();
+    const list = part.kind === 'face' ? topo.faceSeeds : part.kind === 'edge' ? topo.chainSeeds : topo.corners;
+    for (let i = 0; i + 2 < part.points.length; i += 3) { const at = nearestPoint(list, part.points[i] - node.pivot[0], part.points[i + 1] - node.pivot[1], part.points[i + 2] - node.pivot[2], reach); if (at >= 0) wanted.add(at); }
+    if (!wanted.size) return null;
+    let drawing: THREE.Object3D;
+    if (part.kind === 'face') {
+      const position = object.geometry.getAttribute('position'), index = object.geometry.index, values: number[] = [];
+      for (let t = 0; t < topo.faceOf.length; t++) if (wanted.has(topo.faceOf[t])) for (let k = 0; k < 3; k++) { const at = index ? index.getX(t * 3 + k) : t * 3 + k; values.push(position.getX(at), position.getY(at), position.getZ(at)); }
+      drawing = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(values, 3)), hover ? this.partHoverFace : this.partFace);
+      // The edges around a chosen face are lit too, so that it reads on any shading.
+      const segments = this.edgeSegments(part.id), border: number[] = [];
+      if (segments) topo.chains.forEach((chain, label) => { if ([...topo.chainFaces[label]].some((face) => wanted.has(face))) for (const segment of chain) for (let k = 0; k < 6; k++) border.push(segments[segment * 6 + k] - node.pivot[k % 3]); });
+      if (border.length) { const lines = new LineSegments2(new LineSegmentsGeometry().setPositions(border), hover ? this.partHoverInk : this.partInk); lines.raycast = () => undefined; lines.renderOrder = hover ? 5 : 6; drawing.add(lines); }
+    } else if (part.kind === 'edge') {
+      const segments = this.edgeSegments(part.id)!, values: number[] = [];
+      for (const label of wanted) for (const segment of topo.chains[label]) for (let k = 0; k < 6; k++) values.push(segments[segment * 6 + k] - node.pivot[k % 3]);
+      drawing = new LineSegments2(new LineSegmentsGeometry().setPositions(values), hover ? this.partHoverInk : this.partInk);
+    } else {
+      const values = [...wanted].flatMap((at) => [topo.corners[at * 3], topo.corners[at * 3 + 1], topo.corners[at * 3 + 2]]);
+      drawing = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(values, 3)), hover ? this.partHoverDots : this.partDots);
+    }
+    drawing.raycast = () => undefined;
+    drawing.renderOrder = hover ? 5 : 6;
+    return drawing;
+  }
+  private dropPart(item: THREE.Object3D): void {
+    item.traverse((child) => (child as THREE.Mesh).geometry?.dispose());
+    this.detach(item);
+  }
+  /** The chosen parts in the accent colour, drawn again when they or the pieces change. */
+  private drawParts(): void {
+    const parts = this.choosingParts() ? this.options?.parts ?? [] : [], accent = this.options?.accent ?? '#5b92ff';
+    const key = JSON.stringify(parts) + accent + parts.map((part) => { const object = this.stage.object(part.id) as THREE.Mesh | undefined; return object?.geometry?.uuid ?? ''; }).join();
+    if (key === this.partKey) return;
+    this.partKey = key;
+    for (const item of this.partMarks) this.dropPart(item);
+    this.partMarks = [];
+    for (const ink of [this.partInk, this.partFace, this.partDots]) ink.color.set(accent);
+    for (const part of parts) { const drawing = this.partDrawing(part, false); if (drawing) { this.attach(part.id, drawing); this.partMarks.push(drawing); } }
+  }
+  /** The part under the pointer, lit before it is pressed. */
+  private hoverPart(clientX: number, clientY: number): void {
+    const part = clientX > -1e5 ? this.partAt(clientX, clientY) : null, key = part ? JSON.stringify(part) : '';
+    this.renderer.domElement.style.cursor = part ? 'pointer' : '';
+    if (key === this.partHoverKey) return;
+    this.partHoverKey = key;
+    if (this.partHover) { this.dropPart(this.partHover); this.partHover = undefined; }
+    const drawing = part && this.partDrawing(part, true);
+    if (drawing) { this.attach(part!.id, drawing); this.partHover = drawing; }
+    this.draw();
+  }
   // ---- Edges: drawn for parts, chosen for fillets and chamfers (SC-0175) ----------------------------
   private readonly edgeInk = new THREE.LineBasicMaterial({ color: '#1b2330' });
   /** Chosen edges are thick, which plain lines of WebGL cannot be. */
@@ -561,8 +924,8 @@ export class Viewport {
    * program finds it: measured in pixels on the screen, within a few of them, and never an edge
    * that a face of the piece hides. Returns its segment and the point of it under the pointer.
    */
-  private edgeNear(clientX: number, clientY: number): { segment: number; point: Vec3 } | null {
-    const id = this.options?.edgePick?.id, object = id ? this.stage.object(id) : undefined, values = id ? this.edgeSegments(id) : null, place = id ? this.shapeMatrix(id) : null;
+  private edgeNear(clientX: number, clientY: number, id = this.options?.edgePick?.id): { segment: number; point: Vec3 } | null {
+    const object = id ? this.stage.object(id) : undefined, values = id ? this.edgeSegments(id) : null, place = id ? this.shapeMatrix(id) : null;
     if (!id || !(object instanceof THREE.Mesh) || !values || !place) return null;
     const box = this.renderer.domElement.getBoundingClientRect(), reach = 8;
     const screen = (v: THREE.Vector3) => { const q = v.clone().project(this.camera); return new THREE.Vector2(box.left + ((q.x + 1) / 2) * box.width, box.top + ((1 - q.y) / 2) * box.height); };
@@ -644,6 +1007,8 @@ export class Viewport {
     this.chosen = [...chosen];
     this.stage.update(scene);
     if (!old || old.view !== scene.view) this.look(scene.view);
+    // Areas take the left button; the middle one turns the view then, and the right one moves it, as in Blender.
+    this.orbit.mouseButtons = this.areaPicking() ? { LEFT: null as unknown as THREE.MOUSE, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN } : { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
     this.handles.setMode(options.gizmo === 'turn' ? 'rotate' : options.gizmo === 'size' ? 'scale' : 'translate');
     this.handles.setSpace(options.local || options.gizmo === 'size' ? 'local' : 'world');
     this.handles.setTranslationSnap(options.snap.move || null);
@@ -791,7 +1156,7 @@ export class Viewport {
     this.outlinePass.visibleEdgeColor.set(options.accent);
     this.outlinePass.hiddenEdgeColor.set(options.accent).multiplyScalar(0.35);
     // While edges are chosen the outline would hide them.
-    this.outlinePass.selectedObjects = options.edgePick ? [] : this.chosen.flatMap((id) => this.stage.object(id) ?? []).filter((object) => !(object instanceof THREE.Light || object instanceof THREE.Camera));
+    this.outlinePass.selectedObjects = options.edgePick || this.choosingParts() ? [] : this.chosen.flatMap((id) => this.stage.object(id) ?? []).filter((object) => !(object instanceof THREE.Light || object instanceof THREE.Camera));
   }
   private effectsKey = '';
   private effectPassList: Pass[] = [];
@@ -821,6 +1186,8 @@ export class Viewport {
     this.follow();
     this.sizeBadges();
     this.pickedInk.resolution.set(this.host.clientWidth, this.host.clientHeight);
+    this.partInk.resolution.set(this.host.clientWidth, this.host.clientHeight);
+    this.partHoverInk.resolution.set(this.host.clientWidth, this.host.clientHeight);
     this.hoverInk.resolution.set(this.host.clientWidth, this.host.clientHeight);
     if (!this.options?.edgePick && this.hovered) { this.hovered.geometry.dispose(); this.detach(this.hovered); this.hovered = undefined; this.renderer.domElement.style.cursor = ''; }
     this.sketchInk.resolution.set(this.host.clientWidth, this.host.clientHeight);
@@ -830,6 +1197,7 @@ export class Viewport {
     this.drawExtrusion();
     this.partEdges();
     this.pickedEdges();
+    this.drawParts();
     const edges = options.shading === 'solid' || options.shading === 'material';
     const plain = options.shading === 'wire' && options.plainWires, outlines = options.shading === 'outline';
     if (plain) this.outline();
@@ -906,6 +1274,8 @@ export class Viewport {
     this.sketchInk.dispose();
     this.hoverInk.dispose();
     this.pickedInk.dispose();
+    for (const ink of [this.partInk, this.partHoverInk, this.partFace, this.partHoverFace, this.partDots, this.partHoverDots]) ink.dispose();
+    this.areaMark.remove();
     this.edgeLines.dispose();
     this.stage.root.traverse((item) => { const lines = item.userData['edges'] as THREE.LineSegments | undefined; lines?.geometry.dispose(); });
     this.stage.dispose();
@@ -915,6 +1285,10 @@ export class Viewport {
   }
 }
 
+const SVG = 'http://www.w3.org/2000/svg';
+/** The picture of what is seen: each pixel holds the number of its piece and of its triangle. */
+const ID_VERTEX = 'attribute float triangle; varying float vTriangle; void main() { vTriangle = triangle; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
+const ID_FRAGMENT = 'uniform float piece; varying float vTriangle; void main() { gl_FragColor = vec4(piece, vTriangle, 0.0, 1.0); }';
 function shown(object: THREE.Object3D | null): boolean {
   for (let item = object; item; item = item.parent) if (!item.visible) return false;
   return true;

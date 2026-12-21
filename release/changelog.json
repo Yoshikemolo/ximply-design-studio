@@ -1,11 +1,38 @@
 {
-  "currentVersion": "0.28.2",
+  "currentVersion": "0.29.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.29.0",
+      "date": "2026-12-21",
+      "summary": "Groups, parts of pieces, areas and lasso in 3D Modeling, with the tools and switch of Drawing",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "3D Modeling has the Select and Direct selection tool families of Drawing in its toolbar, with the same icons, names and menus. Select takes the whole linked set of a piece; Rectangular, Circular and Freehand selection drag an area over the view (Shift adds, Alt takes away, the middle button turns the view). Group selection takes the piece pressed and climbs one level of links with each further press on it. Direct selection takes faces, edges or corners of pieces, chosen in its menu, by a press or an area, lit in the accent colour (SC-0185)."
+        },
+        {
+          "type": "Feature",
+          "description": "The header of 3D Modeling has the Intersection and Inner switch of Drawing, as the same preference: an area takes what it touches and is seen, or only what lies wholly inside it, hidden or not (SC-0185)."
+        },
+        {
+          "type": "Improvement",
+          "description": "In 3D Modeling a press with Select on a piece linked to another now takes the whole linked set, as Select takes a whole group on the page; Group selection takes the one piece."
+        },
+        {
+          "type": "Fix",
+          "description": "The Intersection and Inner switch of Drawing and its tooltips now have their Spanish texts."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.29.0.md",
+      "source": "doc/changelog/0.29.0.md"
+    },
     {
       "version": "0.28.2",
       "date": "2026-12-21",

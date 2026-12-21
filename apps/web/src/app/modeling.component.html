@@ -4,8 +4,17 @@
 
 <aside class="toolrail" [class.drawer-open]="toolsOpen()" [attr.aria-label]="t('3D tools')">
   <div class="tool-section" role="group" [attr.aria-label]="t('Select and transform')">
+    <!-- The Select and Direct selection families of Drawing, with their tools in a menu (SC-0185). -->
+    <div class="tool-family">
+      <button class="family-primary" [class.active]="selecting()" [attr.aria-pressed]="selecting()" [title]="t(selectTool().label) + ' (Q)'" [attr.aria-label]="t(selectTool().label)" (click)="chooseSelect(selectTool().id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + selectTool().icon + '.svg)'"></span></button>
+      <button class="family-expander" [attr.aria-label]="t('More tools') + ' · ' + t('Select')" [attr.aria-expanded]="menu() === 'select-tools'" aria-haspopup="menu" (click)="openMenu('select-tools', $event)"><span></span></button>
+    </div>
+    <div class="tool-family">
+      <button class="family-primary" [class.active]="directing()" [attr.aria-pressed]="directing()" [title]="t(directTool().label)" [attr.aria-label]="t(directTool().label)" (click)="chooseDirect(directTool().id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + directTool().icon + '.svg)'"></span></button>
+      <button class="family-expander" [attr.aria-label]="t('More tools') + ' · ' + t('Direct selection tools')" [attr.aria-expanded]="menu() === 'direct-tools'" aria-haspopup="menu" (click)="openMenu('direct-tools', $event)"><span></span></button>
+    </div>
     @for (item of gizmos; track item.id) {
-      <button class="family-primary" [class.active]="modeling.gizmo() === item.id" [attr.aria-pressed]="modeling.gizmo() === item.id" [title]="t(item.label) + ' (' + item.key + ')'" [attr.aria-label]="t(item.label)" (click)="modeling.gizmo.set(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>
+      @if (item.id !== "select") {<button class="family-primary" [class.active]="modeling.gizmo() === item.id" [attr.aria-pressed]="modeling.gizmo() === item.id" [title]="t(item.label) + ' (' + item.key + ')'" [attr.aria-label]="t(item.label)" (click)="setGizmo(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>}
     }
   </div>
   <div class="tool-section" role="group" [attr.aria-label]="t('Add')">
@@ -52,6 +61,11 @@
     </div>
     <button type="button" class="bar-toggle" [class.active]="modeling.settings().snap" [attr.aria-pressed]="modeling.settings().snap" [title]="t('Move in steps')" [attr.aria-label]="t('Move in steps')" (click)="modeling.set({ snap: !modeling.settings().snap })"><span class="tool-mask" style="--icon-file: url(/assets/icons/magnet.svg)"></span></button>
     <button type="button" class="bar-toggle" [class.active]="modeling.settings().grid" [attr.aria-pressed]="modeling.settings().grid" [title]="t('Floor grid')" [attr.aria-label]="t('Floor grid')" (click)="modeling.set({ grid: !modeling.settings().grid })"><span class="tool-mask" style="--icon-file: url(/assets/icons/grid.svg)"></span></button>
+    <!-- The same switch as in Drawing: an area takes what it touches, or only what lies inside it. -->
+    <div class="aid-pair" role="group" [attr.aria-label]="t('Selection')">
+      <button type="button" [class.active]="preferences.areaSelectionMode() === 'intersect'" [attr.aria-pressed]="preferences.areaSelectionMode() === 'intersect'" [title]="t('Intersection') + ' · ' + t('Select every object the area touches')" [attr.aria-label]="t('Intersection')" (click)="preferences.setMeasurement('areaSelectionMode', 'intersect')"><span class="tool-mask" style="--icon-file: url(/assets/icons/select-intersect.svg)"></span></button>
+      <button type="button" [class.active]="preferences.areaSelectionMode() === 'inside'" [attr.aria-pressed]="preferences.areaSelectionMode() === 'inside'" [title]="t('Inner') + ' · ' + t('Select only objects fully inside the area')" [attr.aria-label]="t('Inner')" (click)="preferences.setMeasurement('areaSelectionMode', 'inside')"><span class="tool-mask" style="--icon-file: url(/assets/icons/select-inner.svg)"></span></button>
+    </div>
     <span class="header-spacer"></span>
     <div class="aid-pair" role="group" [attr.aria-label]="t('Divide the screen')">
       @for (item of splits; track item.id) {
@@ -377,6 +391,18 @@
   <div class="menu-shade" (click)="menu.set(null)" aria-hidden="true"></div>
   <div class="tool-flyout modeling-menu" role="menu" [style.left.px]="menuPlace().x" [style.top.px]="menuPlace().y">
     @switch (open) {
+      @case ("select-tools") {
+        @for (item of selectTools; track item.id) {<button role="menuitemradio" class="tool-item" [attr.aria-checked]="selecting() && selectTool().id === item.id" [class.active]="selecting() && selectTool().id === item.id" (click)="chooseSelect(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span><span>{{ t(item.label) }}</span></button>}
+        <p class="selection-help">{{ t("Drag to select an area. Shift toggles objects in the selection.") }} {{ t("Alt takes away. The middle button turns the view and the right one moves it.") }}</p>
+      }
+      @case ("direct-tools") {
+        @for (item of directTools; track item.id) {<button role="menuitemradio" class="tool-item" [attr.aria-checked]="directing() && directTool().id === item.id" [class.active]="directing() && directTool().id === item.id" (click)="chooseDirect(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span><span>{{ t(item.label) }}</span></button>}
+        <div class="part-kinds" role="radiogroup" [attr.aria-label]="t('Which parts')">
+          <span>{{ t("Which parts") }}</span>
+          @for (item of partKinds; track item.id) {<button role="radio" [attr.aria-checked]="modeling.settings().partKind === item.id" [class.active]="modeling.settings().partKind === item.id" [title]="t(item.label)" [attr.aria-label]="t(item.label)" (click)="modeling.set({ partKind: item.id }); chooseDirect('part')"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>}
+        </div>
+        <p class="selection-help">{{ t("Group selection climbs one level of links with each press on the same piece. Direct selection takes faces, edges or corners; the areas of the Select tool work with both.") }}</p>
+      }
       @case ("shapes") {@for (type of primitives; track type) {<button role="menuitem" (click)="modeling.addPrimitive(type); menu.set(null)">{{ t(primitiveNames[type]) }}</button>}}
       @case ("drawing") {
         <button role="menuitem" (click)="openDialog('extrude')">{{ t("Give depth to a shape") }}</button>
