@@ -3,8 +3,7 @@ import type { Layer, StudioDocument } from "../../../../packages/domain/src/docu
 import { DrawingScale, TurnAxis, drawingOutlines, drawingPath, drawingProfile, drawingScale } from "../../../../packages/domain/src/drawing3d";
 import {
   Camera3D, Layout3D, Light3D, MapSlot, Mesh3D, SphereKind, asSphere, Material3D, Node3D, PRIMITIVES, PrimitiveType, Scene3D, Shape3D, Vec3, View3D, World3D, copyNodes, emptyScene, freeName, linkNodes, moveInsertion, newCamera, newLight,
-  newMaterial, newNode, nodeOf, patchNode, pruneScene, removeNodes, sortNodes, transformNodes, withDescendants,
-} from "../../../../packages/domain/src/scene3d";
+  newMaterial, newNode, nodeOf, patchNode, pruneScene, removeNodes, sortNodes, transformNodes, withDescendants, validMesh } from "../../../../packages/domain/src/scene3d";
 import { Matrix4, packedLength, quatFromDegrees } from "../../../../packages/domain/src/space3d";
 import { DEFAULT_RASTER_OPTIONS } from "../../../../packages/domain/src/rasterize";
 import { Combine, asPart, combineProblem, combinedPart } from "../../../../packages/domain/src/combine3d";
@@ -507,6 +506,7 @@ export class ModelingService {
 
   // ---- Files -----------------------------------------------------------------------------------
   async importFile(file: File): Promise<void> {
+    if (/\.(step|stp)$/i.test(file.name)) return this.importStep(file);
     this.busy.set("Reading the 3D file…");
     try {
       const { importModel } = await import("../../../../packages/renderer-3d/src/exchange");
@@ -514,6 +514,27 @@ export class ModelingService {
       this.commit({ ...scene, nodes: [...scene.nodes, ...read.nodes], materials: [...scene.materials, ...read.materials], textures: [...scene.textures, ...read.textures], meshes: [...scene.meshes, ...read.meshes] },
         read.nodes.filter((node) => !node.parent).map((node) => node.id));
     } catch (error) { this.message.set(error instanceof Error ? error.message : "The 3D file cannot be read."); } finally { this.busy.set(""); }
+  }
+  /**
+   * A STEP file read by the solid kernel (SC-0180): its solids become one piece with the drawn
+   * edges of the file, in metres. It is a mesh, not a part: its history stays in the program
+   * that wrote it.
+   */
+  private async importStep(file: File): Promise<void> {
+    const { MAX_STEP } = await import("../../../../packages/cad-kernel/src/protocol");
+    if (file.size > MAX_STEP) { this.message.set("Choose a 3D file under 100 MB."); return; }
+    this.busy.set("Reading the 3D file…");
+    try {
+      const read = await (await this.solid()).readStep(await file.arrayBuffer());
+      const meshId = newId(), mesh: Mesh3D = { id: meshId, positions: read.positions, normals: read.normals, indices: read.indices, ...(read.lines ? { lines: read.lines } : {}) };
+      if (!validMesh(mesh)) throw new Error("The 3D file cannot be read.");
+      // The mesh and its piece go in as one step, so one undo takes the file away.
+      const scene = this.layer()?.scene3d ?? emptyScene(), first = !scene.materials.length, material = first ? newMaterial(newId(), "Material") : scene.materials[0];
+      const id = newId(), node = newNode(id, freeName(scene.nodes, file.name.replace(/\.(step|stp)$/i, "").slice(0, 140) || "STEP"), { shape: { type: "mesh", mesh: meshId }, material: material.id });
+      if (!this.commit({ ...scene, materials: first ? [...scene.materials, material] : scene.materials, meshes: [...scene.meshes, mesh], nodes: sortNodes([...scene.nodes, node]) }, [id])) throw new Error("The 3D file cannot be read.");
+    } catch (error) {
+      this.message.set(error instanceof Error && /^(The 3D file|Choose)/.test(error.message) ? error.message : "The STEP file cannot be read.");
+    } finally { this.busy.set(""); }
   }
   async exportFile(format: ExportFormat, onlyChosen: boolean): Promise<void> {
     this.busy.set("Writing the 3D file…");

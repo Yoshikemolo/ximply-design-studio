@@ -24,7 +24,7 @@ None.
 
 ## New features
 
-None.
+- STEP files (`.step`, `.stp`) can be imported into a 3D object: the solid kernel reads them in metres, whatever unit they were written in, and their solids become one piece with the edges of the file, added as one undo step (SC-0180). The piece is a mesh; the history and structure of the file are not kept.
 
 ## Improvements
 

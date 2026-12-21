@@ -36,6 +36,12 @@ export class CadKernel {
     if (response.ok && response.kind === "step") return response.result;
     throw new Error(response.ok ? "Unexpected answer of the solid kernel" : response.message);
   }
+  /** The solids of a STEP file as one mesh in metres. The bytes are handed over to the worker. */
+  async readStep(data: ArrayBuffer, options: BuildOptions = {}): Promise<PartMesh> {
+    const response = await this.ask({ kind: "read-step", data, options }, [data]);
+    if (response.ok && response.kind === "read-step") return response.result;
+    throw new Error(response.ok ? "Unexpected answer of the solid kernel" : response.message);
+  }
   /** Stops the worker and frees the memory of OpenCascade; calls in flight fail. */
   dispose(): void {
     this.worker?.terminate();
@@ -43,12 +49,12 @@ export class CadKernel {
     this.failAll("The solid kernel was stopped");
   }
 
-  private ask(request: Omit<KernelRequest, "id">): Promise<KernelResponse> {
+  private ask(request: KernelRequest extends infer R ? (R extends unknown ? Omit<R, "id"> : never) : never, transfer: Transferable[] = []): Promise<KernelResponse> {
     const id = this.next++;
     return new Promise((resolve, reject) => {
       this.waiting.set(id, { resolve, reject });
       try {
-        this.ensure().postMessage({ ...request, id });
+        this.ensure().postMessage({ ...request, id }, transfer);
       } catch (error) {
         this.waiting.delete(id);
         reject(error instanceof Error ? error : new Error("The solid kernel could not be reached"));

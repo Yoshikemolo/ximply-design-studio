@@ -35,10 +35,12 @@ export interface PartMesh {
 
 export type KernelRequest =
   | { id: number; kind: "build"; features: Feature3D[]; bodies: Record<string, Mesh3D>; options: BuildOptions }
-  | { id: number; kind: "step"; features: Feature3D[]; bodies: Record<string, Mesh3D>; options: BuildOptions };
+  | { id: number; kind: "step"; features: Feature3D[]; bodies: Record<string, Mesh3D>; options: BuildOptions }
+  | { id: number; kind: "read-step"; data: ArrayBuffer; options: BuildOptions };
 export type KernelResponse =
   | { id: number; ok: true; kind: "build"; result: PartMesh }
   | { id: number; ok: true; kind: "step"; result: ArrayBuffer }
+  | { id: number; ok: true; kind: "read-step"; result: PartMesh }
   | { id: number; ok: false; message: string };
 /** The first message to a worker: where its replaceable OpenCascade module is served. */
 export interface KernelInit { kind: "init"; assets: string }
@@ -48,3 +50,5 @@ export const KERNEL_ASSETS = "assets/cad-kernel/";
 /** The glue and the WebAssembly of the module, by the names its build gives them. */
 export const KERNEL_GLUE = "replicad_single.js";
 export const KERNEL_WASM = "replicad_single.wasm";
+/** The largest STEP file the kernel reads, as the other 3D files the editor imports. */
+export const MAX_STEP = 100_000_000;

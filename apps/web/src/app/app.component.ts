@@ -158,7 +158,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   @ViewChild("detail") detail?: ElementRef<HTMLCanvasElement>;
   @ViewChild("viewport") viewport?: ElementRef<HTMLDivElement>;
   @ViewChild("modelingView") modelingView?: ModelingComponent;
-  readonly modelAccept = ".glb,.gltf,.stl,.obj,.ply,.fbx,.3mf,.dae,.usdz";
+  readonly modelAccept = ".glb,.gltf,.stl,.obj,.ply,.fbx,.3mf,.dae,.usdz,.step,.stp";
   @ViewChild("spatialHost") spatialHost?: ElementRef<HTMLDivElement>;
   @ViewChild("imageFile") imageFile?: ElementRef<HTMLInputElement>;
   @ViewChild("projectFile") projectFile?: ElementRef<HTMLInputElement>;

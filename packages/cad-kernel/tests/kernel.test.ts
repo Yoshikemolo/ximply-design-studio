@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { getOC } from 'replicad';
 
 // OpenCascade builds solids in seconds under coverage on a shared runner; the default five would
 // fail checks for time alone, so these tests get a minute each and their assertions stay the same.
@@ -9,7 +10,7 @@ import { FLOOR_PLANE, IDENTITY_MATRIX, XY_PLANE, threadDepth } from '../../domai
 import { gearFeature, gearOutline } from '../../domain/src/gear3d';
 import type { Mesh3D } from '../../domain/src/scene3d';
 import { packNumbers, unpackFloats, unpackIndices } from '../../domain/src/space3d';
-import { buildPartNow, evaluateFeatures, exportStepNow, useOpenCascade } from '../src/kernel';
+import { buildPartNow, evaluateFeatures, exportStepNow, readStepNow, useOpenCascade } from '../src/kernel';
 import type { BuildOptions, PartMesh } from '../src/protocol';
 
 /**
@@ -364,6 +365,31 @@ describe('STEP', () => {
     expect(Math.max(...points)).toBeCloseTo(1000, 6);
     expect(Math.min(...points)).toBeCloseTo(0, 6);
     await expect(exportStepNow([], {})).rejects.toThrow();
+  });
+
+  it('reads a STEP file back in metres, as one closed mesh with its edges', async () => {
+    // The cube of a metre written in millimetres comes back a metre wide (SC-0180), whatever
+    // unit the session of OpenCascade was left in.
+    const file = await exportStepNow([cube()], {});
+    getOC().Interface_Static.SetCVal('xstep.cascade.unit', 'MM');
+    const read = await readStepNow(file);
+    const positions = unpackFloats(read.positions), indices = unpackIndices(read.indices), lines = unpackFloats(read.lines);
+    expect(read.errors).toEqual([]);
+    expect(Math.max(...positions)).toBeCloseTo(1, 6);
+    expect(Math.min(...positions)).toBeCloseTo(0, 6);
+    expect(indices.length / 3).toBe(12);
+    // Twelve edges, each drawn as one segment of two ends of three numbers.
+    expect(lines.length).toBe(12 * 6);
+    let volume = 0;
+    for (let i = 0; i < indices.length; i += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => positions.slice(indices[i + k] * 3, indices[i + k] * 3 + 3));
+      volume += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
+    }
+    expect(Math.abs(volume)).toBeCloseTo(1, 6);
+  });
+
+  it('refuses what is not a STEP file', async () => {
+    await expect(readStepNow(new TextEncoder().encode('solid nothing\nendsolid').buffer as ArrayBuffer)).rejects.toThrow();
   });
 });
 

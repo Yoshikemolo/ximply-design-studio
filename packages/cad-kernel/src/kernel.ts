@@ -472,6 +472,23 @@ export function buildPartNow(features: readonly Feature3D[], bodies: Readonly<Re
   const { shape, errors } = evaluateFeatures(features, bodies, options);
   return shape ? { ...meshOf(shape, options), errors } : { positions: "", normals: "", indices: "", lines: "", errors };
 }
+/**
+ * The solids of a STEP file as one mesh in metres (SC-0180). OpenCascade converts what it reads
+ * from the unit the file was written in to the unit of its session, which writing a STEP file
+ * also sets, so it is set to metres, the unit of the scene, before each reading. The file is
+ * data: only its geometry is kept.
+ */
+export async function readStepNow(data: ArrayBuffer, options: BuildOptions = {}): Promise<PartMesh> {
+  let shape: Solid3D;
+  try {
+    R.getOC().Interface_Static.SetCVal("xstep.cascade.unit", "M");
+    shape = (await R.importSTEP(new Blob([data]))) as Solid3D;
+  } catch {
+    throw new Error("The STEP file cannot be read");
+  }
+  if (!shape || shape.isNull || !(diagonal(shape) > 0)) throw new Error("The STEP file has no solids");
+  return { ...meshOf(shape, options), errors: [] };
+}
 /** The part as a STEP file in millimetres, the unit CAD programs expect; the scene keeps metres. */
 export async function exportStepNow(features: readonly Feature3D[], bodies: Readonly<Record<string, Mesh3D>>, options: BuildOptions = {}): Promise<ArrayBuffer> {
   const { shape } = evaluateFeatures(features, bodies, options);

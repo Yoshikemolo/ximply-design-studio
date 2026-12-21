@@ -95,7 +95,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   readonly formats = EXPORTS;
   /** STEP is offered when the scene has a part, which the kernel writes exactly. */
   readonly hasParts = computed(() => this.modeling.scene().nodes.some((node) => node.shape?.type === "part"));
-  readonly accepts = IMPORTS.map((format) => "." + format).join(",");
+  readonly accepts = [...IMPORTS, "step", "stp"].map((format) => "." + format).join(",");
   readonly slots = MAP_SLOTS;
   readonly slotNames: Record<MapSlot, string> = { color: "Color", normal: "Relief (normal)", roughness: "Roughness", metalness: "Metal", occlusion: "Contact shadows", emissive: "Glow", displacement: "Displacement", opacity: "Opacity" };
   readonly environments = ENVIRONMENTS.map((id) => ({ id, label: { studio: "Studio", soft: "Soft sky", none: "None" }[id] }));
