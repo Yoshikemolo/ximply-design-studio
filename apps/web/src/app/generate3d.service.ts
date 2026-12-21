@@ -30,6 +30,8 @@ export class Generate3dService {
   readonly message = signal<{ ok: boolean; text: string } | null>(null);
   /** The models tried by the running request, as the API names them. */
   readonly tried = signal<string[]>([]);
+  /** Seconds since the running request started, shown in AI Tools while it works. */
+  readonly elapsed = signal(0);
   readonly busy = computed(() => this.phase() !== "idle");
   /** Whether the command is offered at all: the user has at least one provider token saved. */
   readonly available = computed(() => this.providers.configured().length > 0);
@@ -61,8 +63,10 @@ export class Generate3dService {
     const name = plainText(layers.length === 1 ? layers[0].name : "Selection").slice(0, 140) || "Selection";
     this.message.set(null);
     this.tried.set([]);
+    this.elapsed.set(0);
     this.phase.set("capturing");
     const controller = (this.controller = new AbortController());
+    const clock = setInterval(() => this.elapsed.update((seconds) => seconds + 1), 1000);
     try {
       const box = visualBounds(layers), side = Math.max(box.width, box.height, 1);
       const ppi = Math.min(DEFAULT_RASTER_OPTIONS.ppi, Math.max(1, (GENERATE_3D_SIDE * PAGE_PPI) / side));
@@ -84,12 +88,14 @@ export class Generate3dService {
       this.message.set({ ok: false, text });
       return null;
     } finally {
+      clearInterval(clock);
       this.controller = undefined;
       this.phase.set("idle");
     }
   }
 
-  private problem(): string {
+  /** Why the command cannot run now, or "" when it can. */
+  problem(): string {
     if (!this.available()) return "Connect an AI provider in AI Tools first.";
     if (!this.providers.active()) return "Choose the AI provider that receives the request.";
     return this.subjects().length ? "" : "Select the illustration to build in 3D.";

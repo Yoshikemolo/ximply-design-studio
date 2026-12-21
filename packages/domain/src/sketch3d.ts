@@ -194,3 +194,29 @@ export function sizeLabels(ring: Ring): { at: [number, number]; value: number }[
   const { minU, minV, maxU, maxV } = box(ring), gap = Math.max(maxU - minU, maxV - minV) * 0.08;
   return [{ at: [(minU + maxU) / 2, minV - gap], value: size.width }, { at: [maxU + gap, (minV + maxV) / 2], value: size.height }];
 }
+
+/**
+ * A point added to a line drawn point by point, as the Pen tool of Illustrator draws straight
+ * segments (SC-0182). A point within reach of the first one, once there are three, closes the line
+ * into a shape; one that falls on the last point is left out. A closed line without area is
+ * dropped. The line is x, y pairs of the plane.
+ */
+export function addPathPoint(path: readonly number[], at: [number, number], reach: number): { path: number[]; ring: Ring | null } {
+  const count = path.length / 2;
+  if (count >= 3 && Math.hypot(at[0] - path[0], at[1] - path[1]) <= reach) return { path: [], ring: usable(path as Ring) ? [...path] : null };
+  if (count && Math.hypot(at[0] - path[path.length - 2], at[1] - path[path.length - 1]) <= reach * 1e-3) return { path: [...path], ring: null };
+  return { path: [...path, at[0], at[1]], ring: null };
+}
+/** A line still open closed into a shape, as pressing Enter does; null when it has no area. */
+export function closePath(path: readonly number[]): Ring | null {
+  return path.length >= 6 && usable(path as Ring) ? [...path] : null;
+}
+/**
+ * A point moved onto the nearest direction from another that is a multiple of 45 degrees, at the
+ * same distance along it, as Shift constrains a segment in Illustrator.
+ */
+export function constrain45(from: [number, number], to: [number, number]): [number, number] {
+  const dx = to[0] - from[0], dy = to[1] - from[1], step = Math.PI / 4;
+  const angle = Math.round(Math.atan2(dy, dx) / step) * step, along = dx * Math.cos(angle) + dy * Math.sin(angle);
+  return [from[0] + Math.cos(angle) * along, from[1] + Math.sin(angle) * along];
+}

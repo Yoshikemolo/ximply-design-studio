@@ -146,6 +146,13 @@ function revolveTool(feature: Revolve): Solid3D {
   return fuseAll(profileFaces(frame, feature.profile, 0).map((face) => R.revolution(face, frame.origin, feature.axis === "x" ? frame.x : frame.y, feature.angle)));
 }
 
+/** A solid through the outlines of the sections in order, smooth or with straight sides (SC-0181). */
+function loftTool(feature: Extract<Feature3D, { type: "loft" }>): Solid3D {
+  const wires = feature.sections.map((section) => ringFace(frameOf(section.plane), section.points, 0).outerWire());
+  const made = R.loft(wires, { ruled: feature.ruled }) as Solid3D;
+  if (!made || made.isNull) fail("invalid-profile", "The sections cannot be joined");
+  return made;
+}
 /** Two numbers are the same scale, give or take rounding. */
 const same = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
 /**
@@ -424,6 +431,7 @@ function apply(feature: Feature3D, current: Solid3D | null, bodies: Readonly<Rec
   switch (feature.type) {
     case "extrude": return combine(current, extrudeTool(feature), feature.operation);
     case "revolve": return combine(current, revolveTool(feature), feature.operation);
+    case "loft": return combine(current, loftTool(feature), feature.operation);
     case "body": return combine(current, bodyTool(feature, bodies), feature.operation);
     case "fillet": {
       const edges = edgesOf(solid(), feature.edges, made, tolerance);
@@ -471,6 +479,23 @@ function meshOf(shape: Solid3D, options: BuildOptions): Omit<PartMesh, "errors">
 export function buildPartNow(features: readonly Feature3D[], bodies: Readonly<Record<string, Mesh3D>>, options: BuildOptions = {}): PartMesh {
   const { shape, errors } = evaluateFeatures(features, bodies, options);
   return shape ? { ...meshOf(shape, options), errors } : { positions: "", normals: "", indices: "", lines: "", errors };
+}
+/**
+ * The solids of a STEP file as one mesh in metres (SC-0180). OpenCascade converts what it reads
+ * from the unit the file was written in to the unit of its session, which writing a STEP file
+ * also sets, so it is set to metres, the unit of the scene, before each reading. The file is
+ * data: only its geometry is kept.
+ */
+export async function readStepNow(data: ArrayBuffer, options: BuildOptions = {}): Promise<PartMesh> {
+  let shape: Solid3D;
+  try {
+    R.getOC().Interface_Static.SetCVal("xstep.cascade.unit", "M");
+    shape = (await R.importSTEP(new Blob([data]))) as Solid3D;
+  } catch {
+    throw new Error("The STEP file cannot be read");
+  }
+  if (!shape || shape.isNull || !(diagonal(shape) > 0)) throw new Error("The STEP file has no solids");
+  return { ...meshOf(shape, options), errors: [] };
 }
 /** The part as a STEP file in millimetres, the unit CAD programs expect; the scene keeps metres. */
 export async function exportStepNow(features: readonly Feature3D[], bodies: Readonly<Record<string, Mesh3D>>, options: BuildOptions = {}): Promise<ArrayBuffer> {

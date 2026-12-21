@@ -1,10 +1,9 @@
-import { Injectable, computed, signal } from "@angular/core";
+import { Injectable, computed, effect, signal, untracked } from "@angular/core";
 import type { Layer, StudioDocument } from "../../../../packages/domain/src/document";
 import { DrawingScale, TurnAxis, drawingOutlines, drawingPath, drawingProfile, drawingScale } from "../../../../packages/domain/src/drawing3d";
 import {
   Camera3D, Layout3D, Light3D, MapSlot, Mesh3D, SphereKind, asSphere, Material3D, Node3D, PRIMITIVES, PrimitiveType, Scene3D, Shape3D, Vec3, View3D, World3D, copyNodes, emptyScene, freeName, linkNodes, moveInsertion, newCamera, newLight,
-  newMaterial, newNode, nodeOf, patchNode, pruneScene, removeNodes, sortNodes, transformNodes, withDescendants,
-} from "../../../../packages/domain/src/scene3d";
+  newMaterial, newNode, nodeOf, patchNode, pruneScene, removeNodes, sortNodes, transformNodes, withDescendants, validMesh, pageInk } from "../../../../packages/domain/src/scene3d";
 import { Matrix4, packedLength, quatFromDegrees } from "../../../../packages/domain/src/space3d";
 import { DEFAULT_RASTER_OPTIONS } from "../../../../packages/domain/src/rasterize";
 import { Combine, asPart, combineProblem, combinedPart } from "../../../../packages/domain/src/combine3d";
@@ -90,7 +89,16 @@ export class ModelingService {
   private timer?: ReturnType<typeof setTimeout>;
   private drawing: Promise<void> = Promise.resolve();
 
-  constructor(private readonly editor: EditorService) {}
+  constructor(private readonly editor: EditorService) {
+    // The stroke of a 3D object in Drawing colours its lines on the page: a change draws it again.
+    let inks = new Map<string, string>();
+    effect(() => {
+      const next = new Map(this.editor.document().layers.filter((layer) => layer.scene3d).map((layer) => [layer.id, JSON.stringify(pageInk(layer, 1) ?? null)] as const));
+      const changed = [...next].filter(([id, ink]) => inks.has(id) && inks.get(id) !== ink).map(([id]) => id);
+      inks = next;
+      for (const id of changed) void untracked(() => this.render(id));
+    });
+  }
 
   private static load(): Settings3D {
     try { return validSettings3D(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}")); } catch { return SETTINGS_3D; }
@@ -304,7 +312,7 @@ export class ModelingService {
     if (!done) {
       if (this.camera) {
         const scale = Math.min(1, 1600 / Math.max(layer.width, layer.height));
-        this.editor.liveScene = { id, canvas: this.camera.live(scene, layer.width * scale, layer.height * scale) };
+        this.editor.liveScene = { id, canvas: this.camera.live(scene, layer.width * scale, layer.height * scale, pageInk({ ...layer, scene3d: scene }, scale)) };
       } else this.renderQuick(id);
       // The page draws again on its next frame, with the canvas just drawn.
       this.editor.refreshScene(id, scene);
@@ -455,6 +463,19 @@ export class ModelingService {
         materials: scene.materials.map((item) => (item.id === material ? { ...item, maps: maps(item), ...(source && slot === "color" && !item.maps.color ? { color: "#ffffff" } : {}), ...(source && slot === "displacement" && !item.displacementScale ? { displacementScale: 0.05 } : {}) } : item)) });
     });
   }
+  /** A panorama, two units wide for one high, that lights the scene from all around (SC-0183); one step. */
+  async setPanorama(file: File): Promise<void> {
+    try {
+      const source = await pictureFile(file), id = newId();
+      this.change((scene) => pruneScene({ ...scene, textures: [...scene.textures, { id, name: file.name.slice(0, 150), source }], world: { ...scene.world, environment: "picture", picture: id } }));
+    } catch (error) { this.message.set(error instanceof Error ? error.message : "The picture cannot be read."); }
+  }
+  /** The light around chosen; a panorama with no picture yet waits for one. */
+  setEnvironment(kind: World3D["environment"]): boolean {
+    if (kind === "picture" && !this.scene().world.picture) return false;
+    this.patchWorld({ environment: kind });
+    return true;
+  }
   async setMapFromFile(material: string, slot: MapSlot, file: File): Promise<void> {
     try { this.setMap(material, slot, await pictureFile(file), file.name); } catch (error) { this.message.set(error instanceof Error ? error.message : "The picture cannot be read."); }
   }
@@ -507,6 +528,7 @@ export class ModelingService {
 
   // ---- Files -----------------------------------------------------------------------------------
   async importFile(file: File): Promise<void> {
+    if (/\.(step|stp)$/i.test(file.name)) return this.importStep(file);
     this.busy.set("Reading the 3D file…");
     try {
       const { importModel } = await import("../../../../packages/renderer-3d/src/exchange");
@@ -514,6 +536,27 @@ export class ModelingService {
       this.commit({ ...scene, nodes: [...scene.nodes, ...read.nodes], materials: [...scene.materials, ...read.materials], textures: [...scene.textures, ...read.textures], meshes: [...scene.meshes, ...read.meshes] },
         read.nodes.filter((node) => !node.parent).map((node) => node.id));
     } catch (error) { this.message.set(error instanceof Error ? error.message : "The 3D file cannot be read."); } finally { this.busy.set(""); }
+  }
+  /**
+   * A STEP file read by the solid kernel (SC-0180): its solids become one piece with the drawn
+   * edges of the file, in metres. It is a mesh, not a part: its history stays in the program
+   * that wrote it.
+   */
+  private async importStep(file: File): Promise<void> {
+    const { MAX_STEP } = await import("../../../../packages/cad-kernel/src/protocol");
+    if (file.size > MAX_STEP) { this.message.set("Choose a 3D file under 100 MB."); return; }
+    this.busy.set("Reading the 3D file…");
+    try {
+      const read = await (await this.solid()).readStep(await file.arrayBuffer());
+      const meshId = newId(), mesh: Mesh3D = { id: meshId, positions: read.positions, normals: read.normals, indices: read.indices, ...(read.lines ? { lines: read.lines } : {}) };
+      if (!validMesh(mesh)) throw new Error("The 3D file cannot be read.");
+      // The mesh and its piece go in as one step, so one undo takes the file away.
+      const scene = this.layer()?.scene3d ?? emptyScene(), first = !scene.materials.length, material = first ? newMaterial(newId(), "Material") : scene.materials[0];
+      const id = newId(), node = newNode(id, freeName(scene.nodes, file.name.replace(/\.(step|stp)$/i, "").slice(0, 140) || "STEP"), { shape: { type: "mesh", mesh: meshId }, material: material.id });
+      if (!this.commit({ ...scene, materials: first ? [...scene.materials, material] : scene.materials, meshes: [...scene.meshes, mesh], nodes: sortNodes([...scene.nodes, node]) }, [id])) throw new Error("The 3D file cannot be read.");
+    } catch (error) {
+      this.message.set(error instanceof Error && /^(The 3D file|Choose)/.test(error.message) ? error.message : "The STEP file cannot be read.");
+    } finally { this.busy.set(""); }
   }
   async exportFile(format: ExportFormat, onlyChosen: boolean): Promise<void> {
     this.busy.set("Writing the 3D file…");
@@ -540,7 +583,7 @@ export class ModelingService {
           try { this.card.set(this.camera.card()); } catch { /* Some browsers do not say. */ }
         }
         const { scene3d: scene, width, height } = layer, scale = Math.min(detail, 2048 / Math.max(width, height));
-        const source = await this.camera.picture(scene, width * scale, height * scale, quick);
+        const source = await this.camera.picture(scene, width * scale, height * scale, quick, pageInk(layer, scale));
         this.editor.refreshScene(layer.id, scene, source);
       } catch { this.message.set("This browser cannot draw 3D: WebGL is off or not available."); }
     }));

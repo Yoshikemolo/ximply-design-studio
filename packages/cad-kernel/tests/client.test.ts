@@ -47,6 +47,9 @@ describe('client and handler', () => {
     expect(await refused({ id: 1, kind: 'eval', features: [], bodies: {}, options: {} })).toEqual({ id: 1, ok: false, message: 'Unknown request' });
     expect(await refused({ id: 2, kind: 'build', features: [{ ...cube, depth: '1' }], bodies: {}, options: {} })).toMatchObject({ ok: false, message: 'Invalid request' });
     expect(await refused({ id: 3, kind: 'build', features: [cube, cube], bodies: {}, options: {} })).toMatchObject({ ok: false });
+    expect(await refused({ id: 5, kind: 'read-step', data: 'ISO-10303-21;', options: {} })).toMatchObject({ ok: false, message: 'Invalid request' });
+    expect(await refused({ id: 6, kind: 'read-step', data: new ArrayBuffer(0), options: {} })).toMatchObject({ ok: false, message: 'Invalid request' });
+    expect(await refused({ id: 7, kind: 'read-step', data: new ArrayBuffer(8), options: { tolerance: -1 } })).toMatchObject({ ok: false, message: 'Invalid request' });
     expect(await refused({ id: 4, kind: 'build', features: [], bodies: { a: { id: 'b', positions: packNumbers([0, 0, 0]), indices: '' } }, options: {} })).toMatchObject({ ok: false });
     expect(await refused({ id: 5, kind: 'build', features: [], bodies: {}, options: { tolerance: -1 } })).toMatchObject({ ok: false });
     expect(await refused({ id: 6, kind: 'build', features: [], bodies: {}, options: { script: 'x' } })).toMatchObject({ ok: false });

@@ -16,7 +16,7 @@ capability_status: "local-preview"
 
 # Unreleased — Pending changes
 
-Changes after 0.24.0 are recorded here until the next release.
+Changes after 0.27.2 are recorded here until the next release.
 
 ## Breaking changes
 
@@ -28,7 +28,7 @@ None.
 
 ## Improvements
 
-- How to use, in Help, has a 3D Modeling section in English and Spanish: opening a 3D object, views and shading, pieces, modelling tools, sketches, gears and threads, files, and generating from a drawing.
+None.
 
 ## Fixes
 
@@ -40,4 +40,4 @@ None.
 
 ## Engineering
 
-- The 3D workspace is documented: a proposed record of the native format of 3D objects (ADR-0043, awaiting the owner's review), a security record for untrusted 3D files, scenes and model output (SEC-0015), the scenarios the code already cited (SC-0171 to SC-0173 and SC-0175 to SC-0178) with their evidence and limits, and the implemented scope and remaining gates of FEAT-0013, FEAT-0014 and FEAT-0022.
+None.

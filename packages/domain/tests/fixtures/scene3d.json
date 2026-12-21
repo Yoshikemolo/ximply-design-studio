@@ -519,6 +519,74 @@
             "length": 0.02,
             "external": true,
             "turn": "right"
+          },
+          {
+            "id": "f-loft",
+            "name": "Loft",
+            "suppressed": false,
+            "type": "loft",
+            "sections": [
+              {
+                "plane": {
+                  "origin": [
+                    0,
+                    0,
+                    0
+                  ],
+                  "normal": [
+                    0,
+                    1,
+                    0
+                  ],
+                  "xAxis": [
+                    1,
+                    0,
+                    0
+                  ]
+                },
+                "points": [
+                  -0.5,
+                  -0.5,
+                  0.5,
+                  -0.5,
+                  0.5,
+                  0.5,
+                  -0.5,
+                  0.5
+                ]
+              },
+              {
+                "plane": {
+                  "origin": [
+                    0,
+                    1,
+                    0
+                  ],
+                  "normal": [
+                    0,
+                    1,
+                    0
+                  ],
+                  "xAxis": [
+                    1,
+                    0,
+                    0
+                  ]
+                },
+                "points": [
+                  -0.2,
+                  -0.2,
+                  0.2,
+                  -0.2,
+                  0.2,
+                  0.2,
+                  -0.2,
+                  0.2
+                ]
+              }
+            ],
+            "ruled": true,
+            "operation": "add"
           }
         ]
       }
@@ -628,7 +696,15 @@
     "environment": "studio",
     "intensity": 1,
     "background": null,
-    "exposure": 1
+    "exposure": 1,
+    "effects": {
+      "occlusion": 0.6,
+      "bloom": 0.4,
+      "focus": 3.5,
+      "blur": 0.3,
+      "ground": true
+    },
+    "picture": "t-pixel"
   },
   "layout": {
     "split": "columns",

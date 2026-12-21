@@ -15,7 +15,7 @@ import { unpackFloats } from '../../domain/src/space3d';
 import { SHIFT_TURN, constrainMove, constrainScale } from '../../domain/src/constrain3d';
 import type { Matrix4 } from '../../domain/src/space3d';
 import { Stage, cameraOf, makeRenderer, shaped } from './stage';
-import { FaceGraph, faceGraph, matcap } from './looks';
+import { FaceGraph, effectPasses, faceGraph, matcap } from './looks';
 
 export type Shading = 'rendered' | 'material' | 'solid' | 'outline' | 'wire';
 export type Gizmo = 'select' | 'move' | 'turn' | 'size';
@@ -59,7 +59,8 @@ export interface ViewportEvents {
   /** While a face is being chosen: a press on the piece, with the point and the direction of its face in the coordinates of its shape. */
   face?(point: Vec3, normal: Vec3): void;
   /** While sketching: a press, a move or a release on the plane of the sketch, in the coordinates of the shape. */
-  sketch?(phase: 'down' | 'move' | 'up', point: Vec3): void;
+  /** A point of the sketch plane under the pointer; shift is held to constrain, as in Illustrator. */
+  sketch?(phase: 'down' | 'move' | 'up', point: Vec3, shift: boolean): void;
   /** The arrow of an extrusion dragged: how far along the normal of the sketch its tip is, in the coordinates of the shape. */
   depth?(value: number, done: boolean): void;
 }
@@ -166,7 +167,7 @@ export class Viewport {
       if (this.depthDrag) { const value = this.alongNormal(event.clientX, event.clientY); if (value !== null) this.events.depth?.(value, false); }
       else if (this.options?.extrude) canvas.style.cursor = this.onArrow(event.clientX, event.clientY) ? 'grab' : '';
     });
-    canvas.addEventListener('pointermove', (event) => { if (this.options?.edgePick && !event.buttons) this.hover(event.clientX, event.clientY); else if (this.hovered && !this.options?.edgePick) this.hover(-1e6, -1e6); if (this.sketching || this.options?.sketch?.drawing) { const point = this.onSketch(event.clientX, event.clientY); if (point) this.events.sketch?.('move', point); } });
+    canvas.addEventListener('pointermove', (event) => { if (this.options?.edgePick && !event.buttons) this.hover(event.clientX, event.clientY); else if (this.hovered && !this.options?.edgePick) this.hover(-1e6, -1e6); if (this.sketching || this.options?.sketch?.drawing) { const point = this.onSketch(event.clientX, event.clientY); if (point) this.events.sketch?.('move', point, event.shiftKey); } });
     host.ownerDocument.addEventListener('keydown', watch);
     host.ownerDocument.addEventListener('keyup', watch);
     this.unwatch = () => { host.ownerDocument.removeEventListener('keydown', watch); host.ownerDocument.removeEventListener('keyup', watch); };
@@ -295,7 +296,7 @@ export class Viewport {
     }
     if (event.button === 0 && this.options?.sketch?.drawing) {
       const point = this.onSketch(event.clientX, event.clientY);
-      if (point) { this.sketching = true; this.orbit.enabled = false; this.events.sketch?.('down', point); }
+      if (point) { this.sketching = true; this.orbit.enabled = false; this.events.sketch?.('down', point, event.shiftKey); }
     }
     if (event.button === 0 && event.isPrimary) this.press = { x: event.clientX, y: event.clientY, add: event.shiftKey || event.ctrlKey || event.metaKey };
   };
@@ -305,7 +306,7 @@ export class Viewport {
     this.press = undefined;
     if (this.depthDrag) { this.depthDrag = false; this.orbit.enabled = true; const value = this.alongNormal(event.clientX, event.clientY); if (value !== null) this.events.depth?.(value, true); return; }
     // A drawing drag ends wherever it ends; everything else below is a press that did not move.
-    if (this.sketching) { this.sketching = false; this.orbit.enabled = true; const point = this.onSketch(event.clientX, event.clientY); if (point) this.events.sketch?.('up', point); return; }
+    if (this.sketching) { this.sketching = false; this.orbit.enabled = true; const point = this.onSketch(event.clientX, event.clientY); if (point) this.events.sketch?.('up', point, event.shiftKey); return; }
     if (!press || this.dragging || this.handles.axis || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) return;
     if (this.options?.facePick) { const face = this.faceAt(event.clientX, event.clientY); if (face) this.events.face?.(face.point, face.normal); return; }
     // Choosing edges takes the presses: one on an edge of the piece chooses it, others do nothing.
@@ -792,8 +793,24 @@ export class Viewport {
     // While edges are chosen the outline would hide them.
     this.outlinePass.selectedObjects = options.edgePick ? [] : this.chosen.flatMap((id) => this.stage.object(id) ?? []).filter((object) => !(object instanceof THREE.Light || object instanceof THREE.Camera));
   }
+  private effectsKey = '';
+  private effectPassList: Pass[] = [];
+  /** The passes of the rendered look, made again when what they show or the camera changes. */
+  private syncEffects(): void {
+    const full = this.options?.shading === 'rendered', effects = full ? this.scene?.world.effects : undefined;
+    const w = Math.max(1, Math.round(this.host.clientWidth * this.renderer.getPixelRatio())), h = Math.max(1, Math.round(this.host.clientHeight * this.renderer.getPixelRatio()));
+    const key = effects ? JSON.stringify(effects) + this.camera.uuid + w + 'x' + h : '';
+    if (key === this.effectsKey) return;
+    this.effectsKey = key;
+    for (const pass of this.effectPassList) { this.composer.removePass(pass); pass.dispose(); }
+    this.effectPassList = effects ? effectPasses(this.stage.scene, this.camera, w, h, effects) : [];
+    this.effectPassList.forEach((pass, at) => this.composer.insertPass(pass, 1 + at));
+  }
   private paint(): void {
     if (!this.scene || !this.options || !this.host.clientWidth) return;
+    // The ground of shadows belongs to the rendered look alone.
+    this.stage.catcher.visible = this.options.shading === 'rendered';
+    this.syncEffects();
     this.outlined();
     this.composer.render();
   }
@@ -818,11 +835,13 @@ export class Viewport {
     if (plain) this.outline();
     if (outlines) this.drawOutlines(options);
     world.overrideMaterial = options.shading === 'solid' ? this.flat : options.shading === 'wire' && !plain ? this.wires : outlines ? this.blank : null;
-    this.stage.surround(this.renderer, options.shading === 'material' ? 'studio' : scene.world.environment);
+    this.stage.surround(this.renderer, options.shading === 'material' ? 'studio' : scene.world.environment, scene.world.picture);
     world.environmentIntensity = full ? scene.world.intensity : 1;
     // The colour behind the view is painted by the page, under a transparent picture, so that
     // the tone of the screen applied at the end does not darken it.
-    world.background = full && scene.world.background ? new THREE.Color(scene.world.background) : null;
+    // The effects of the rendered look do not keep a see-through ground, so with them on the
+    // colour behind is drawn in the scene; otherwise the page paints it under the picture.
+    world.background = full && scene.world.background ? new THREE.Color(scene.world.background) : full && this.effectPassList.length ? new THREE.Color(options.background) : null;
     this.renderer.domElement.style.background = options.background;
     this.renderer.toneMappingExposure = full ? scene.world.exposure : 1;
     // Lines and plain faces keep their very colours: tone belongs to the views that show light.

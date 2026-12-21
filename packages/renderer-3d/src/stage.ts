@@ -1,6 +1,12 @@
 import * as THREE from 'three';
-import { faceGraph, matcap } from './looks';
+import { effectPasses, faceGraph, matcap } from './looks';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { Camera3D, MapSlot, Material3D, Mesh3D, Node3D, Scene3D, Texture3D, View3D } from '../../domain/src/scene3d';
 import { nodeGeometry } from './geometry';
 
@@ -46,6 +52,37 @@ export class Stage {
     this.scene.background = next.world.background ? new THREE.Color(next.world.background) : null;
     this.scene.environmentIntensity = next.world.intensity;
     this.stored = next;
+    this.catchGround(next);
+  }
+  /** The ground that only shows the shadows of the pieces, and the light that casts them unseen (SC-0179). */
+  readonly catcher = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.32, depthWrite: false }));
+  private readonly caster = new THREE.DirectionalLight(0xffffff, 0);
+  private groundKey = '';
+  private catchGround(scene: Scene3D): void {
+    const on = !!scene.world.effects?.ground;
+    this.root.updateMatrixWorld(true);
+    const box = on ? new THREE.Box3().setFromObject(this.root) : null;
+    const key = on && box && !box.isEmpty() ? box.min.toArray().concat(box.max.toArray()).map((value) => value.toFixed(4)).join() : '';
+    if (key === this.groundKey) return;
+    this.groundKey = key;
+    if (!key || !box) { this.catcher.removeFromParent(); this.caster.removeFromParent(); this.caster.target.removeFromParent(); return; }
+    const size = Math.max(0.1, box.getSize(new THREE.Vector3()).length()), centre = box.getCenter(new THREE.Vector3());
+    this.catcher.receiveShadow = true;
+    this.catcher.raycast = () => undefined;
+    this.catcher.renderOrder = -1;
+    this.catcher.position.set(centre.x, box.min.y - size * 1e-4, centre.z);
+    this.catcher.scale.setScalar(size * 6);
+    // A light of no strength still casts its shadow, which only the ground shows.
+    this.caster.castShadow = true;
+    this.caster.position.set(centre.x + size * 0.3, box.max.y + size * 2, centre.z + size * 0.45);
+    this.caster.target.position.copy(centre);
+    const reach = this.caster.shadow.camera;
+    reach.left = reach.bottom = -size; reach.right = reach.top = size; reach.near = 0.01; reach.far = size * 5;
+    reach.updateProjectionMatrix();
+    this.caster.shadow.mapSize.set(2048, 2048);
+    this.caster.shadow.radius = 4;
+    this.caster.shadow.bias = -0.0004;
+    this.scene.add(this.catcher, this.caster, this.caster.target);
   }
   private place(node: Node3D, mesh: Mesh3D | undefined, scene: Scene3D, piece?: Piece): void {
     const before = piece?.node;
@@ -116,7 +153,7 @@ export class Stage {
       image.src = texture.source;
       this.pictures.set(texture.id, { stored: texture, image, ready });
     }
-    for (const id of this.pictures.keys()) if (!pictures.has(id)) this.pictures.delete(id);
+    for (const id of this.pictures.keys()) if (!pictures.has(id)) { this.pictures.delete(id); this.panoramas.get(id)?.texture.dispose(); this.panoramas.delete(id); }
     const used = new Set(next.materials.map((material) => material.id));
     for (const stored of next.materials) {
       const known = this.materials.get(stored.id);
@@ -174,9 +211,14 @@ export class Stage {
     object.removeFromParent();
     this.pieces.delete(id);
   }
-  /** Light from all around, made once for each renderer and kind. */
-  surround(renderer: THREE.WebGLRenderer, kind: Scene3D['world']['environment']): void {
+  /**
+   * Light from all around, made once for each renderer and kind. A panorama is made from its
+   * picture once it has loaded, and again when the picture changes (SC-0183); until then the
+   * scene has no light around.
+   */
+  surround(renderer: THREE.WebGLRenderer, kind: Scene3D['world']['environment'], panorama?: string): void {
     if (kind === 'none') { this.scene.environment = null; return; }
+    if (kind === 'picture') { this.scene.environment = this.panorama(renderer, panorama); return; }
     let texture = this.environments.get(kind);
     if (!texture) {
       const maker = new THREE.PMREMGenerator(renderer), room = kind === 'studio' ? new RoomEnvironment() : softRoom();
@@ -187,7 +229,26 @@ export class Stage {
     }
     this.scene.environment = texture;
   }
+  private panoramas = new Map<string, { source: string; texture: THREE.Texture }>();
+  private panorama(renderer: THREE.WebGLRenderer, id: string | undefined): THREE.Texture | null {
+    const picture = id ? this.pictures.get(id) : undefined;
+    if (!id || !picture?.image.complete || !picture.image.naturalWidth) return null;
+    const known = this.panoramas.get(id);
+    if (known?.source === picture.stored.source) return known.texture;
+    known?.texture.dispose();
+    const flat = new THREE.Texture(picture.image);
+    flat.mapping = THREE.EquirectangularReflectionMapping;
+    flat.colorSpace = THREE.SRGBColorSpace;
+    flat.needsUpdate = true;
+    const maker = new THREE.PMREMGenerator(renderer), texture = maker.fromEquirectangular(flat).texture;
+    maker.dispose();
+    flat.dispose();
+    this.panoramas.set(id, { source: picture.stored.source, texture });
+    return texture;
+  }
   dispose(): void {
+    for (const { texture } of this.panoramas.values()) texture.dispose();
+    this.panoramas.clear();
     for (const id of [...this.pieces.keys()]) this.drop(id);
     for (const { material } of this.materials.values()) { this.release(material); material.dispose(); }
     for (const texture of this.environments.values()) texture.dispose();
@@ -251,16 +312,21 @@ export function graphicsCard(renderer: THREE.WebGLRenderer): { name: string; sof
   return { name, software: /swiftshader|llvmpipe|softpipe|basic render|software/i.test(name) };
 }
 
+/**
+ * The colour and width, in pixels of the picture, of every line of the wireframe and outline
+ * looks on the page (SC-0184), taken from the stroke of the 3D object in the Drawing workspace.
+ */
+export interface PageInk { color: string; width: number }
 /** Draws pictures of scenes off screen: what a 3D object looks like on the page. */
 export class SceneCamera {
   private renderer?: THREE.WebGLRenderer;
   private stage?: Stage;
   /** A PNG by default; a quick WebP while the picture changes many times a second. */
-  async picture(scene: Scene3D, width: number, height: number, quick = false): Promise<string> {
+  async picture(scene: Scene3D, width: number, height: number, quick = false, ink?: PageInk): Promise<string> {
     const renderer = (this.renderer ??= makeRenderer()), stage = (this.stage ??= new Stage());
     stage.update(scene);
     await stage.ready();
-    this.draw(scene, width, height);
+    this.draw(scene, width, height, ink);
     return quick ? renderer.domElement.toDataURL('image/webp', 0.9) : renderer.domElement.toDataURL('image/png');
   }
   private copy?: HTMLCanvasElement;
@@ -269,9 +335,9 @@ export class SceneCamera {
    * The scene drawn at once, as a canvas the page paints directly while it turns: no picture is
    * encoded or decoded between frames. Textures still loading appear on a later frame.
    */
-  live(scene: Scene3D, width: number, height: number): HTMLCanvasElement {
+  live(scene: Scene3D, width: number, height: number, ink?: PageInk): HTMLCanvasElement {
     (this.stage ??= new Stage()).update(scene);
-    const source = this.draw(scene, width, height), copy = (this.copy ??= document.createElement('canvas'));
+    const source = this.draw(scene, width, height, ink), copy = (this.copy ??= document.createElement('canvas'));
     if (copy.width !== source.width || copy.height !== source.height) { copy.width = source.width; copy.height = source.height; }
     const context = copy.getContext('2d')!;
     context.clearRect(0, 0, copy.width, copy.height);
@@ -285,7 +351,7 @@ export class SceneCamera {
    * preview, as plain solids, as wires, or as outlines (edges and silhouettes, hidden lines left
    * out). The page shows through every look but the rendered one, which keeps its background.
    */
-  private draw(scene: Scene3D, width: number, height: number): HTMLCanvasElement {
+  private draw(scene: Scene3D, width: number, height: number, ink?: PageInk): HTMLCanvasElement {
     const renderer = (this.renderer ??= makeRenderer()), stage = this.stage!, look = pageLook(scene), full = look === 'rendered';
     const looks = (this.looks ??= {
       flat: new THREE.MeshMatcapMaterial({ color: '#c8ced8', matcap: matcap() }),
@@ -294,7 +360,7 @@ export class SceneCamera {
       ink: new THREE.LineBasicMaterial({ color: '#1b2330' }),
       wireInk: new THREE.LineBasicMaterial({ color: '#4b5a73' }),
     });
-    stage.surround(renderer, look === 'material' ? 'studio' : scene.world.environment);
+    stage.surround(renderer, look === 'material' ? 'studio' : scene.world.environment, scene.world.picture);
     renderer.toneMapping = full || look === 'material' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
     renderer.toneMappingExposure = full ? scene.world.exposure : 1;
     renderer.setPixelRatio(1);
@@ -305,29 +371,47 @@ export class SceneCamera {
     const lit: THREE.Light[] = [];
     if (!full) stage.root.traverse((item) => { if (item instanceof THREE.Light && item.visible) { lit.push(item); item.intensity *= 1e-9; } });
     world.overrideMaterial = look === 'solid' ? looks.flat : look === 'wire' ? looks.wires : look === 'outline' ? looks.hidden : null;
-    renderer.render(world, camera);
+    stage.catcher.visible = full;
+    // Effects need a coloured background: on a see-through one only the ground of shadows stays.
+    const effects = full && scene.world.background ? scene.world.effects : undefined;
+    if (effects && (effects.occlusion > 0 || effects.bloom > 0 || (effects.focus > 0 && effects.blur > 0))) {
+      // The rendered look with its effects goes through passes of its own, then to the picture.
+      const w = Math.max(1, Math.round(width)), h = Math.max(1, Math.round(height)), composer = new EffectComposer(renderer);
+      composer.setPixelRatio(1);
+      composer.setSize(w, h);
+      const passes = [new RenderPass(world, camera), ...effectPasses(world, camera, w, h, effects), new OutputPass()];
+      for (const pass of passes) composer.addPass(pass);
+      composer.render();
+      for (const pass of passes) pass.dispose();
+      composer.dispose();
+    } else renderer.render(world, camera);
     world.overrideMaterial = null;
     if (look === 'outline' || look === 'wire') {
       // Edges and silhouettes, tested against the hidden faces drawn first; wires show every
       // edge of the mesh but the diagonals of flat four-sided faces, seen through as in the views.
-      const lines: THREE.LineSegments[] = [], eye = camera.position, ahead = camera.getWorldDirection(new THREE.Vector3()), flat = camera instanceof THREE.OrthographicCamera;
+      // With a stroke of its own, every line takes its colour and width; thin lines otherwise.
+      const fat = ink ? new LineMaterial({ color: new THREE.Color(ink.color).getHex(), linewidth: Math.max(0.5, ink.width), resolution: new THREE.Vector2(Math.max(1, Math.round(width)), Math.max(1, Math.round(height))) }) : null;
+      const lines: THREE.Object3D[] = [], eye = camera.position, ahead = camera.getWorldDirection(new THREE.Vector3()), flat = camera instanceof THREE.OrthographicCamera;
       stage.root.updateMatrixWorld(true);
-      stage.root.traverse((item) => {
-        if (!(item instanceof THREE.Mesh) || !item.visible) return;
+      // The pieces are listed first: thick lines are meshes too, and must not get lines of their own.
+      const pieces: THREE.Mesh[] = [];
+      stage.root.traverse((item) => { if (item instanceof THREE.Mesh && item.visible) pieces.push(item); });
+      for (const item of pieces) {
         const back = item.matrixWorld.clone().invert(), edges = new THREE.EdgesGeometry(item.geometry, look === 'wire' ? 0.05 : 30);
         const sharp = Array.from(edges.getAttribute('position').array as ArrayLike<number>), outline = look === 'wire' ? [] : faceGraph(item.geometry).silhouette(flat ? null : eye.clone().applyMatrix4(back), ahead.clone().transformDirection(back));
         edges.dispose();
-        const line = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([...sharp, ...outline], 3)), look === 'wire' ? looks.wireInk : looks.ink);
+        const line = fat ? new LineSegments2(new LineSegmentsGeometry().setPositions([...sharp, ...outline]), fat) : new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([...sharp, ...outline], 3)), look === 'wire' ? looks.wireInk : looks.ink);
         line.layers.set(5);
         item.add(line);
         lines.push(line);
-      });
+      }
       renderer.autoClear = false;
       camera.layers.set(5);
       renderer.render(world, camera);
       camera.layers.set(0);
       renderer.autoClear = true;
-      for (const line of lines) { line.removeFromParent(); line.geometry.dispose(); }
+      for (const line of lines) { line.removeFromParent(); (line as THREE.LineSegments).geometry.dispose(); }
+      fat?.dispose();
     }
     for (const light of lit) light.intensity *= 1e9;
     world.background = background;

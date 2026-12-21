@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { Layer, newLayer } from "../src/document";
 import { drawingOutlines, drawingPath, drawingProfile, drawingScale } from "../src/drawing3d";
-import { validScene } from "../src/scene3d";
+import { pageInk, pruneScene, validScene } from "../src/scene3d";
 import { packNumbers } from "../src/space3d";
 
 /** Drawings of the page as the start of 3D pieces (FEAT-0014, SC-0171). */
@@ -74,12 +74,20 @@ describe("the shared 3D scene", () => {
     expect(broken((s) => (s.textures[0].source = "https://example.com/a.png"))).toBe(false);
     expect(broken((s) => (s.nodes[4].rotation = [1, 1, 1, 1]))).toBe(false);
     expect(broken((s) => (s.view.camera = "nobody"))).toBe(false);
+    expect(broken((s) => (s.world.effects.bloom = 4))).toBe(false);
+    expect(broken((s) => (s.world.picture = "nothing"))).toBe(false);
+    expect(broken((s) => { delete s.world.picture; s.world.environment = "picture"; })).toBe(false);
+    expect(broken((s) => (s.world.environment = "hdr"))).toBe(false);
+    expect(broken((s) => (s.world.environment = "picture"))).toBe(true);
+    expect(broken((s) => (s.world.effects.occlusion = -0.1))).toBe(false);
+    expect(broken((s) => (s.world.effects.ground = 1))).toBe(false);
+    expect(broken((s) => (s.world.effects.grain = 0.5))).toBe(false);
   });
   it("refuses the same broken parts and layouts as the API", () => {
     const broken = (edit: (scene: any) => void) => { const scene = structuredClone(fixture); edit(scene); return validScene(scene); };
     const part = (s: any) => s.nodes.find((node: any) => node.id === "n-part").shape, features = (s: any) => part(s).features;
     const edits: ((s: any) => void)[] = [
-      (s) => (part(s).rollback = 10),
+      (s) => (part(s).rollback = 11),
       (s) => (features(s)[1].id = "f-base"),
       (s) => (features(s)[2].edges.feature = "f-ring"),
       (s) => (features(s)[2].edges.feature = "nobody"),
@@ -105,6 +113,11 @@ describe("the shared 3D scene", () => {
       (s) => (features(s)[8].turn = "both"),
       (s) => (features(s)[8].external = "yes"),
       (s) => delete features(s)[8].external,
+      (s) => (features(s)[9].sections = features(s)[9].sections.slice(0, 1)),
+      (s) => (features(s)[9].sections[0].points = [0, 0, 1, 1]),
+      (s) => (features(s)[9].ruled = "yes"),
+      (s) => (features(s)[9].sections[1].plane.xAxis = [0, 1, 0]),
+      (s) => (features(s)[9].operation = "xor"),
       (s) => (s.meshes.at(-1).lines = packNumbers([0, 0, 0])),
       (s) => (s.meshes.at(-1).lines = packNumbers([Infinity, 0, 0, 0, 0, 0])),
       (s) => (s.layout.split = "quad"),
@@ -120,5 +133,39 @@ describe("the shared 3D scene", () => {
     // A thread may leave its depth out for the ISO metric one, or give it.
     expect(broken((s) => (features(s)[8].depth = 0.001))).toBe(true);
     edits.forEach((edit, index) => expect(broken(edit), `edit ${index}`).toBe(false));
+  });
+});
+
+describe("the panorama around a scene (SC-0183)", () => {
+  it("keeps the texture of the panorama when unused textures are dropped", () => {
+    const scene = structuredClone(JSON.parse(readFileSync(new URL("./fixtures/scene3d.json", import.meta.url), "utf8")));
+    scene.materials.forEach((material: { maps: Record<string, string> }) => (material.maps = {}));
+    expect(pruneScene(scene).textures.map((texture: { id: string }) => texture.id)).toEqual([scene.world.picture]);
+    delete scene.world.picture;
+    expect(pruneScene(scene).textures).toEqual([]);
+  });
+});
+
+describe("the stroke of a 3D object on the page (SC-0184)", () => {
+  const fixture = JSON.parse(readFileSync(new URL("./fixtures/scene3d.json", import.meta.url), "utf8"));
+  const object = (shading: string | undefined, stroke: string, strokeWidth: number) => {
+    const scene = structuredClone(fixture);
+    if (shading) scene.layout.panes[scene.layout.main].shading = shading;
+    else delete scene.layout.panes[scene.layout.main].shading;
+    return { stroke, strokeWidth, scene3d: scene };
+  };
+  it("colours and widens the lines of the wireframe and outline looks, in pixels of the picture", () => {
+    expect(pageInk(object("outline", "#e0262b", 4), 2)).toEqual({ color: "#e0262b", width: 8 });
+    expect(pageInk(object("wire", "#00ff00", 1.5), 1)).toEqual({ color: "#00ff00", width: 1.5 });
+  });
+  it("keeps the usual ink without a colour and one pixel without a width", () => {
+    expect(pageInk(object("outline", "none", 3), 1)).toEqual({ color: "#1b2330", width: 3 });
+    expect(pageInk(object("wire", "none", 2), 1)).toEqual({ color: "#4b5a73", width: 2 });
+    expect(pageInk(object("outline", "#123456", 0), 3)).toEqual({ color: "#123456", width: 1 });
+  });
+  it("changes nothing for other looks or an object without a stroke", () => {
+    for (const shading of ["rendered", "material", "solid", undefined]) expect(pageInk(object(shading, "#e0262b", 4), 1)).toBeUndefined();
+    expect(pageInk(object("outline", "none", 0), 1)).toBeUndefined();
+    expect(pageInk({ stroke: "#e0262b", strokeWidth: 4 }, 1)).toBeUndefined();
   });
 });

@@ -1,6 +1,6 @@
 import { NgTemplateOutlet } from "@angular/common";
 import { AfterViewInit, Component, ElementRef, OnDestroy, QueryList, ViewChild, ViewChildren, computed, effect, input, signal, untracked } from "@angular/core";
-import { ENVIRONMENTS, MAP_SLOTS, SPHERE_KINDS, SphereKind, asSphere, View3D, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Vec3, nodeOf, withDescendants } from "../../../../packages/domain/src/scene3d";
+import { Effects3D, NO_EFFECTS, ENVIRONMENTS, MAP_SLOTS, type World3D, SPHERE_KINDS, SphereKind, asSphere, View3D, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Vec3, nodeOf, withDescendants } from "../../../../packages/domain/src/scene3d";
 import { degreesFromQuat, quatFromDegrees } from "../../../../packages/domain/src/space3d";
 import { TurnAxis, drawingOutlines, drawingScale } from "../../../../packages/domain/src/drawing3d";
 import { gearFeature } from "../../../../packages/domain/src/gear3d";
@@ -13,7 +13,7 @@ import { translate } from "./i18n";
 import { ViewGizmoComponent } from "./view-gizmo.component";
 import type { Combine } from "../../../../packages/domain/src/combine3d";
 import type { EdgeQuery, Feature3D, Operation, SketchPlane } from "../../../../packages/domain/src/part3d";
-import { RingSize, resizeRing, ringSize, sizeLabels, Ring, SNAP_KINDS, Segment, SnapKind, circle, facePlane, fromPlane, moveRing, polygon, rectangle, ringAt, ringSides, sketchOutlines, snapTargets, snapTo, tangentRadius, toPlane, usable } from "../../../../packages/domain/src/sketch3d";
+import { RingSize, resizeRing, ringSize, sizeLabels, Ring, SNAP_KINDS, Segment, SnapKind, circle, facePlane, fromPlane, moveRing, polygon, rectangle, ringAt, ringSides, sketchOutlines, snapTargets, snapTo, tangentRadius, toPlane, usable, addPathPoint, closePath, constrain45 } from "../../../../packages/domain/src/sketch3d";
 import { LIGHT_NAMES, MATERIAL_PRESETS, ModelingService, PRIMITIVE_NAMES } from "./modeling.service";
 
 interface Row { node: Node3D; depth: number; children: boolean; open: boolean }
@@ -55,6 +55,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   @ViewChildren("pane") private paneHosts?: QueryList<ElementRef<HTMLElement>>;
   @ViewChild("modelFile") private modelFile?: ElementRef<HTMLInputElement>;
   @ViewChild("mapFile") private mapFile?: ElementRef<HTMLInputElement>;
+  @ViewChild("panoramaFile") panoramaFile?: ElementRef<HTMLInputElement>;
   /** One interactive view for each part of the divided screen. */
   private views: Viewport[] = [];
   private readonly alive = signal(0);
@@ -95,10 +96,18 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   readonly formats = EXPORTS;
   /** STEP is offered when the scene has a part, which the kernel writes exactly. */
   readonly hasParts = computed(() => this.modeling.scene().nodes.some((node) => node.shape?.type === "part"));
-  readonly accepts = IMPORTS.map((format) => "." + format).join(",");
+  readonly accepts = [...IMPORTS, "step", "stp"].map((format) => "." + format).join(",");
   readonly slots = MAP_SLOTS;
   readonly slotNames: Record<MapSlot, string> = { color: "Color", normal: "Relief (normal)", roughness: "Roughness", metalness: "Metal", occlusion: "Contact shadows", emissive: "Glow", displacement: "Displacement", opacity: "Opacity" };
-  readonly environments = ENVIRONMENTS.map((id) => ({ id, label: { studio: "Studio", soft: "Soft sky", none: "None" }[id] }));
+  readonly environments = ENVIRONMENTS.map((id) => ({ id, label: { studio: "Studio", soft: "Soft sky", picture: "Panorama picture", none: "None" }[id] }));
+  /** The light around: a panorama without a picture asks for one first. */
+  chooseEnvironment(event: Event) {
+    const field = event.target as HTMLSelectElement, kind = field.value as World3D["environment"];
+    if (this.modeling.setEnvironment(kind)) return;
+    field.value = this.modeling.scene().world.environment;
+    this.panoramaFile?.nativeElement.click();
+  }
+  readPanorama(event: Event) { const field = event.target as HTMLInputElement, file = field.files?.[0]; field.value = ""; if (file) void this.modeling.setPanorama(file); }
   readonly gizmos: readonly { id: Gizmo; label: string; icon: string; key: string }[] = [
     { id: "select", label: "Select", icon: "select", key: "Q" }, { id: "move", label: "Move", icon: "move-3d", key: "G" }, { id: "turn", label: "Rotate", icon: "rotate-3d", key: "R" }, { id: "size", label: "Scale", icon: "scale", key: "S" },
   ];
@@ -154,7 +163,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
         pick: (id, add) => { this.activePane.set(index); this.sceneChosen.set(false); this.modeling.pick(id, add); }, drag: (delta, done, copy) => this.modeling.drag(delta, done, copy),
         edge: (point) => { this.activePane.set(index); const tool = this.featureTool(); if (tool?.kind === "thread") this.featureTool.set({ ...tool, points: [...point] }); else this.chooseEdge(point); },
         face: (point, normal) => { this.activePane.set(index); if (this.featureTool()) this.toolFace(point, normal); else this.chooseFace(point, normal); },
-        sketch: (phase, point) => { this.activePane.set(index); this.sketchAt(phase, point); },
+        sketch: (phase, point, shift) => { this.activePane.set(index); this.sketchAt(phase, point, shift); },
         depth: (value) => this.dragDepth(value),
         view: (view) => { const layout = this.modeling.layout(); if (!(index === layout.main ? this.modeling.scene().view : layout.panes[index]?.view)?.camera) this.modeling.paneView(index, view); },
       }));
@@ -183,6 +192,9 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     if (this.dialog()) { if (event.key === "Escape") { this.dialog.set(null); return true; } return false; }
     if (this.edgeTool() && event.key === "Escape") { this.edgeTool.set(null); return true; }
     if (this.featureTool() && event.key === "Escape") { this.featureTool.set(null); return true; }
+    // A line being drawn: Enter closes it into a shape, Escape leaves it out and keeps the sketch.
+    if (this.sketch()?.path?.length && event.key === "Enter" && !(event.target as HTMLElement | null)?.closest?.("button, input, select")) { this.closeSketchLine(); return true; }
+    if (this.sketch()?.path?.length && event.key === "Escape") { this.sketch.set({ ...this.sketch()!, path: [], hover: null }); this.snapMark.set(null); return true; }
     if (this.sketch() && event.key === "Escape") { const sketch = this.sketch()!; this.sketch.set(sketch.stage === "extrude" || sketch.stage === "revolve" ? { ...sketch, stage: "draw" } : null); return true; }
     if (this.sketch() && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && this.sketch()!.rings.length) { this.undoSketchShape(); return true; }
     if (this.edgeTool() && event.key === "Enter" && !(event.target as HTMLElement | null)?.closest?.("button")) { this.applyEdges(); return true; }
@@ -369,8 +381,43 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     /** Edges of the face, as segments of the plane, and its middle: what drawn points snap to besides the sketch. */
     edges?: Segment[]; centre?: [number, number] | null;
     /** A shape being moved: which one, where it was, and the corner that snaps. */
-    grab?: { index: number; ring: Ring; from: [number, number]; anchor: [number, number] } | null } | null>(null);
-  readonly sketchShape = signal<"rectangle" | "circle" | "polygon" | "move">("rectangle");
+    grab?: { index: number; ring: Ring; from: [number, number]; anchor: [number, number] } | null;
+    /** A line drawn point by point and not yet closed, and where the pointer is, for its next segment (SC-0182). */
+    path?: number[]; hover?: [number, number] | null;
+    /** The first section of a loft, while its end is drawn on a plane further along the normal (SC-0181). */
+    loftBase?: { plane: SketchPlane; ring: Ring } | null } | null>(null);
+  readonly loftDistance = signal(0.2);
+  readonly loftRuled = signal(false);
+  /** Starts a loft from the one shape drawn: it stays as the first section and the end is drawn further along. */
+  startLoft() {
+    const sketch = this.sketch();
+    if (!sketch?.plane || sketch.rings.length !== 1) return;
+    const base = { plane: sketch.plane, ring: sketch.rings[0] }, distance = this.loftDistance() / this.unitScale();
+    this.sketch.set({ ...sketch, loftBase: base, plane: this.shifted(base.plane, distance), rings: [], draft: null, start: null });
+  }
+  /** The end plane moved to a distance typed in the unit of the workspace. */
+  setLoftDistance(event: Event) {
+    const sketch = this.sketch(), value = this.typed(event, -1e6, 1e6);
+    if (!sketch?.loftBase || value === null || !value) return;
+    this.loftDistance.set(value);
+    this.sketch.set({ ...sketch, plane: this.shifted(sketch.loftBase.plane, value / this.unitScale()) });
+  }
+  cancelLoft() {
+    const sketch = this.sketch();
+    if (sketch?.loftBase) this.sketch.set({ ...sketch, plane: sketch.loftBase.plane, rings: [sketch.loftBase.ring], loftBase: null, draft: null, start: null });
+  }
+  private shifted(plane: SketchPlane, distance: number): SketchPlane {
+    return { ...plane, origin: plane.origin.map((value, axis) => value + plane.normal[axis] * distance) as Vec3 };
+  }
+  async applyLoft() {
+    const sketch = this.sketch(), base = sketch?.loftBase;
+    if (!sketch?.plane || !base || sketch.rings.length !== 1) return;
+    const how = this.extrudeHow(), operation: Operation = how === "add" ? "add" : how === "cut" ? "remove" : how;
+    const feature: Feature3D = { id: crypto.randomUUID(), name: "Loft", suppressed: false, type: "loft", sections: [{ plane: base.plane, points: [...base.ring] }, { plane: sketch.plane, points: [...sketch.rings[0]] }], ruled: this.loftRuled(), operation };
+    this.sketch.set(null);
+    await this.commitFeature(sketch.id, feature, sketch.editing);
+  }
+  readonly sketchShape = signal<"rectangle" | "circle" | "polygon" | "line" | "move">("rectangle");
   /** The kinds of point a sketch snaps to, each switched on or off with its icon. */
   readonly snapKinds = signal<ReadonlySet<SnapKind>>(new Set(SNAP_KINDS));
   readonly snapMark = signal<{ point: Vec3; kind: SnapKind } | null>(null);
@@ -383,7 +430,15 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   readonly symmetric = signal(false);
   readonly revolveAxis = signal<"x" | "y">("y");
   readonly revolveAngle = signal(360);
-  readonly sketchShapes: readonly { id: "rectangle" | "circle" | "polygon" | "move"; label: string; icon: string }[] = [{ id: "rectangle", label: "Rectangle", icon: "sketch-rectangle" }, { id: "circle", label: "Circle", icon: "sketch-circle" }, { id: "polygon", label: "Polygon", icon: "sketch-polygon" }, { id: "move", label: "Move a shape", icon: "sketch-move" }];
+  readonly sketchShapes: readonly { id: "rectangle" | "circle" | "polygon" | "line" | "move"; label: string; icon: string }[] = [{ id: "rectangle", label: "Rectangle", icon: "sketch-rectangle" }, { id: "circle", label: "Circle", icon: "sketch-circle" }, { id: "polygon", label: "Polygon", icon: "sketch-polygon" }, { id: "line", label: "Lines", icon: "sketch-line" }, { id: "move", label: "Move a shape", icon: "sketch-move" }];
+  /** Closes the line being drawn into a shape, as Enter does; a line without area is dropped. */
+  closeSketchLine() {
+    const sketch = this.sketch();
+    if (!sketch?.path?.length) return;
+    const ring = closePath(sketch.path);
+    this.sketch.set({ ...sketch, path: [], hover: null, rings: ring ? [...sketch.rings, ring] : sketch.rings });
+    this.snapMark.set(null);
+  }
   readonly extrudeKinds: readonly { id: "add" | "cut" | "intersect" | "new"; label: string; icon: string }[] = [{ id: "add", label: "Add", icon: "union" }, { id: "cut", label: "Cut", icon: "subtract" }, { id: "intersect", label: "Intersect", icon: "intersect" }, { id: "new", label: "New part", icon: "part-3d" }];
   openSketch() {
     const node = this.modeling.active();
@@ -410,12 +465,15 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
    * Points snap, within a few pixels, to corners, middles, crossings and centres of the sketch
    * and of the face, and a circle to a side it touches. The Move tool drags a whole shape.
    */
-  sketchAt(phase: "down" | "move" | "up", point: Vec3) {
+  sketchAt(phase: "down" | "move" | "up", point: Vec3, shift = false) {
     const sketch = this.sketch();
     if (!sketch?.plane || sketch.stage !== "draw") return;
     const plane = sketch.plane, raw = toPlane(plane, point), reach = 10 * (this.view?.unitsPerPixel(sketch.id, point) ?? 0.01), kinds = this.snapKinds();
     const others = sketch.grab ? sketch.rings.filter((_, index) => index !== sketch.grab!.index) : sketch.rings;
     const targets = snapTargets(others, sketch.edges ?? [], sketch.centre ?? null, kinds);
+    // The points of a line being drawn are corners too: its first one closes it.
+    const open = sketch.path ?? [];
+    if (kinds.has("vertex")) for (let i = 0; i < open.length; i += 2) targets.push({ at: [open[i], open[i + 1]], kind: "vertex" });
     const snapped = (at: [number, number]): [number, number] => { const hit = snapTo(at, targets, reach); this.snapMark.set(hit ? { point: fromPlane(plane, ...hit.at), kind: hit.kind } : null); return hit ? hit.at : at; };
     const shape = this.sketchShape();
     if (shape === "move") {
@@ -437,7 +495,18 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
       if (phase === "up") this.snapMark.set(null);
       return;
     }
-    const at = snapped(raw);
+    // With Shift, a segment of a line keeps to multiples of 45 degrees from the last corner.
+    const last: [number, number] | null = shape === "line" && shift && open.length ? [open[open.length - 2], open[open.length - 1]] : null;
+    const at = last ? constrain45(last, raw) : snapped(raw);
+    if (last) this.snapMark.set(null);
+    if (shape === "line") {
+      if (phase === "move") { this.sketch.set({ ...sketch, hover: at }); return; }
+      if (phase !== "down") return;
+      const next = addPathPoint(open, at, reach);
+      this.sketch.set({ ...sketch, path: next.path, hover: next.path.length ? at : null, rings: next.ring ? [...sketch.rings, next.ring] : sketch.rings });
+      if (!next.path.length) this.snapMark.set(null);
+      return;
+    }
     if (phase === "down") { this.sketch.set({ ...sketch, start: at, draft: null }); return; }
     if (!sketch.start) return;
     const start = sketch.start;
@@ -482,10 +551,13 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     const sketch = this.sketch();
     if (!sketch?.plane) return [];
     const out: number[] = [];
-    for (const ring of [...sketch.rings, ...(sketch.draft ? [sketch.draft] : [])]) for (let i = 0; i < ring.length; i += 2) {
-      const j = (i + 2) % ring.length;
-      out.push(...fromPlane(sketch.plane, ring[i], ring[i + 1]), ...fromPlane(sketch.plane, ring[j], ring[j + 1]));
-    }
+    const draw = (plane: SketchPlane, ring: Ring) => { for (let i = 0; i < ring.length; i += 2) { const j = (i + 2) % ring.length; out.push(...fromPlane(plane, ring[i], ring[i + 1]), ...fromPlane(plane, ring[j], ring[j + 1])); } };
+    for (const ring of [...sketch.rings, ...(sketch.draft ? [sketch.draft] : [])]) draw(sketch.plane, ring);
+    // The first section of a loft stays in sight while its end is drawn.
+    if (sketch.loftBase) draw(sketch.loftBase.plane, sketch.loftBase.ring);
+    // A line being drawn stays open, with a segment to the pointer for the next point.
+    const open = [...(sketch.path ?? []), ...(sketch.path?.length && sketch.hover ? sketch.hover : [])];
+    for (let i = 0; i + 3 < open.length; i += 2) out.push(...fromPlane(sketch.plane, open[i], open[i + 1]), ...fromPlane(sketch.plane, open[i + 2], open[i + 3]));
     return out;
   }
   // ---- Measures and drawings of the page in a sketch ---------------------------------------------
@@ -553,7 +625,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     void this.modeling.edges(tool.type, size, edges);
   }
   // ---- The features of a part, as a CAD program lists them -----------------------------------------
-  featureIcon(feature: Feature3D) { return { body: "cube", fillet: "fillet", chamfer: "chamfer", extrude: "extrude", revolve: "rotate-3d", shell: "cube", mirror: "mirror", pattern: "duplicate", thread: "thread-3d" }[feature.type] ?? "cube"; }
+  featureIcon(feature: Feature3D) { return { body: "cube", fillet: "fillet", chamfer: "chamfer", extrude: "extrude", revolve: "rotate-3d", shell: "cube", mirror: "mirror", pattern: "duplicate", thread: "thread-3d", loft: "loft-3d" }[feature.type] ?? "cube"; }
   featureSize(feature: Feature3D): { label: string; value: number } | null {
     return feature.type === "fillet" ? { label: "Radius", value: feature.radius } : feature.type === "chamfer" ? { label: "Distance", value: feature.distance }
       : feature.type === "extrude" ? { label: "Depth", value: Math.max(feature.depth, feature.back) } : feature.type === "shell" ? { label: "Thickness", value: feature.thickness } : null;
@@ -711,5 +783,15 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   }
   setLight(key: keyof Light3D, event: Event, min = 0, max = 100000) { const node = this.modeling.active(), value = this.typed(event, min, max); if (node && value !== null) this.modeling.patchLight(node.id, { [key]: value }); }
   setCamera(key: "fov" | "size", event: Event, min: number, max: number) { const node = this.modeling.active(), value = this.typed(event, min, max); if (node && value !== null) this.modeling.patchCamera(node.id, { [key]: value }); }
+  effectsOf(world: { effects?: Effects3D }): Effects3D { return world.effects ?? NO_EFFECTS; }
+  /** An effect of the rendered look; the focus is typed in the unit of the workspace and kept in metres. */
+  setEffect(key: "occlusion" | "bloom" | "blur" | "focus", event: Event, max: number, scale = 1) {
+    const value = this.typed(event, 0, max * scale);
+    if (value === null) return;
+    const now = this.effectsOf(this.modeling.scene().world), next = { ...now, [key]: value / scale };
+    // Blur needs a distance to keep sharp: the middle of the view when none is set.
+    if (key === "blur" && value > 0 && !now.focus) { const view = this.modeling.scene().view; next.focus = +Math.hypot(...view.position.map((v, i) => v - view.target[i])).toFixed(3) || 3; }
+    this.modeling.patchWorld({ effects: next });
+  }
   setWorld(key: "intensity" | "exposure", event: Event, min: number, max: number) { const value = this.typed(event, min, max); if (value !== null) this.modeling.patchWorld({ [key]: value }); }
 }

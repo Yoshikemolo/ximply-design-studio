@@ -131,7 +131,8 @@
             @if (sketchShape() === "polygon") {<label class="wide-label">{{ t("Sides") }}<input type="number" min="3" max="64" step="1" [value]="polygonSides()" (input)="polygonSides.set(+text($event) || 6)" /></label>}
             <div class="section-label">{{ t("Snap to") }}</div>
             <div class="tool-grid snaps" role="group" [attr.aria-label]="t('Snap to')">@for (item of snapIcons; track item.id) {<button type="button" class="family-primary" [attr.aria-pressed]="snapKinds().has(item.id)" [class.active]="snapKinds().has(item.id)" [title]="t(item.label)" [attr.aria-label]="t(item.label)" (click)="toggleSnap(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/snap-' + item.id + '.svg)'"></span></button>}</div>
-            <p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t(sketchShape() === "move" ? "Drag a shape to move it; its nearest corner snaps." : "Drag on the face to draw. A shape inside another makes a hole in it.") }}</span></p>
+            <p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t(sketchShape() === "move" ? "Drag a shape to move it; its nearest corner snaps." : sketchShape() === "line" ? "Press to place each corner; press the first one again, or Enter, to close the shape. Shift keeps angles to multiples of 45°. Escape leaves the open line out." : "Drag on the face to draw. A shape inside another makes a hole in it.") }}</span></p>
+            @if (sk.path?.length) {<div class="panel-buttons one"><button type="button" [disabled]="sk.path.length < 6" (click)="closeSketchLine()">{{ t("Close the shape") }}</button></div>}
             <p class="feature-count">{{ t("Shapes") }}: {{ sk.rings.length }}</p>
             @if (sk.rings.length) {
               <ol class="shape-list">
@@ -150,8 +151,18 @@
               </ol>
             }
             <div class="panel-buttons one"><button type="button" (click)="openPageForSketch()">{{ t("Add drawings of the page") }}</button></div>
-            <div class="panel-buttons"><button type="button" [disabled]="!sk.rings.length" (click)="undoSketchShape()">{{ t("Undo the last shape") }}</button><button type="button" (click)="sketch.set(null)">{{ t("Cancel") }}</button></div>
-            <div class="panel-buttons"><button type="button" class="primary" [disabled]="!sk.rings.length" (click)="sketch.set({ ...sk, stage: 'extrude' })">{{ t("Extrude") }}</button><button type="button" class="primary" [disabled]="!sk.rings.length" (click)="sketch.set({ ...sk, stage: 'revolve' })">{{ t("Revolve") }}</button></div>
+            @if (sk.loftBase) {
+              <div class="section-label section-break">{{ t("Loft") }}</div>
+              <p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Draw the end shape: the loft joins it to the first one.") }}</span></p>
+              <label class="wide-label">{{ t("Distance") }} ({{ modeling.settings().unit }})<input type="number" step="any" [value]="loftDistance()" (change)="setLoftDistance($event)" /></label>
+              <label class="wide-label toggle-row">{{ t("Straight sides") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="loftRuled()" (change)="loftRuled.set(checked($event))" /></label>
+              <div class="tool-grid" role="radiogroup" [attr.aria-label]="t('Operation')">@for (item of extrudeKinds; track item.id) {<button type="button" class="family-primary" role="radio" [attr.aria-checked]="extrudeHow() === item.id" [class.active]="extrudeHow() === item.id" [title]="t(item.label)" [attr.aria-label]="t(item.label)" (click)="extrudeHow.set(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>}</div>
+              <div class="panel-buttons"><button type="button" (click)="cancelLoft()">{{ t("Go back") }}</button><button type="button" class="primary" [disabled]="sk.rings.length !== 1 || !!modeling.busy()" (click)="applyLoft()">{{ t("Apply") }}</button></div>
+            } @else {
+              <div class="panel-buttons"><button type="button" [disabled]="!sk.rings.length" (click)="undoSketchShape()">{{ t("Undo the last shape") }}</button><button type="button" (click)="sketch.set(null)">{{ t("Cancel") }}</button></div>
+              <div class="panel-buttons"><button type="button" class="primary" [disabled]="!sk.rings.length" (click)="sketch.set({ ...sk, stage: 'extrude' })">{{ t("Extrude") }}</button><button type="button" class="primary" [disabled]="!sk.rings.length" (click)="sketch.set({ ...sk, stage: 'revolve' })">{{ t("Revolve") }}</button></div>
+              <div class="panel-buttons one"><button type="button" [disabled]="sk.rings.length !== 1" [title]="t('Join one shape to another drawn further along')" (click)="startLoft()"><span class="tool-mask small" style="--icon-file: url(/assets/icons/loft-3d.svg)"></span>{{ t("Loft") }}</button></div>
+            }
           }
           @default {
             <div class="tool-grid" role="radiogroup" [attr.aria-label]="t('Operation')">@for (item of extrudeKinds; track item.id) {<button type="button" class="family-primary" role="radio" [attr.aria-checked]="extrudeHow() === item.id" [class.active]="extrudeHow() === item.id" [title]="t(item.label)" [attr.aria-label]="t(item.label)" (click)="extrudeHow.set(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>}</div>
@@ -225,11 +236,19 @@
       <div class="selected-kind"><span class="tool-mask small" style="--icon-file: url(/assets/icons/scene-3d.svg)"></span>{{ t("Scene") }}</div>
         @let world = modeling.scene().world;
         <fieldset [disabled]="!modeling.layer()">
-          <label class="wide-label">{{ t("Light from around") }}<select (change)="modeling.patchWorld({ environment: $any(text($event)) })">@for (item of environments; track item.id) {<option [value]="item.id" [selected]="item.id === world.environment">{{ t(item.label) }}</option>}</select></label>
+          <label class="wide-label">{{ t("Light from around") }}<select (change)="chooseEnvironment($event)">@for (item of environments; track item.id) {<option [value]="item.id" [selected]="item.id === world.environment">{{ t(item.label) }}</option>}</select></label>
+          @if (world.environment === "picture") {<div class="panel-buttons one"><button type="button" (click)="panoramaFile.click()">{{ t("Choose another panorama") }}</button></div>}
           <label class="slider-row">{{ t("Its strength") }}<input type="range" min="0" max="3" step="0.05" [value]="world.intensity" (change)="setWorld('intensity', $event, 0, 20)" /><small>{{ world.intensity }}</small></label>
           <label class="slider-row">{{ t("Exposure") }}<input type="range" min="0.1" max="3" step="0.05" [value]="world.exposure" (change)="setWorld('exposure', $event, 0.01, 20)" /><small>{{ world.exposure }}</small></label>
           <label class="wide-label toggle-row">{{ t("See-through background") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="!world.background" (change)="modeling.patchWorld({ background: checked($event) ? null : '#e8ecf2' })" /></label>
           @if (world.background) {<div class="property-grid"><label>{{ t("Background") }}<input type="color" [value]="world.background" (change)="modeling.patchWorld({ background: text($event) })" /></label></div>}
+          @let fx = effectsOf(world);
+          <div class="section-label section-break">{{ t("Effects of the render") }}</div>
+          <label class="slider-row">{{ t("Contact shadows") }}<input type="range" min="0" max="1" step="0.05" [value]="fx.occlusion" (change)="setEffect('occlusion', $event, 1)" /><small>{{ (fx.occlusion * 100).toFixed(0) }}%</small></label>
+          <label class="slider-row">{{ t("Glow of bright parts") }}<input type="range" min="0" max="3" step="0.1" [value]="fx.bloom" (change)="setEffect('bloom', $event, 3)" /><small>{{ fx.bloom }}</small></label>
+          <label class="slider-row">{{ t("Blur out of focus") }}<input type="range" min="0" max="1" step="0.05" [value]="fx.blur" (change)="setEffect('blur', $event, 1)" /><small>{{ (fx.blur * 100).toFixed(0) }}%</small></label>
+          @if (fx.blur > 0) {<div class="property-grid"><label>{{ t("Focus distance") }} ({{ modeling.settings().unit }})<input type="number" min="0" step="any" [value]="shown(fx.focus, unitScale())" (change)="setEffect('focus', $event, 1e6, unitScale())" /></label></div>}
+          <label class="wide-label toggle-row">{{ t("Shadow on the ground") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="fx.ground" (change)="modeling.patchWorld({ effects: { ...fx, ground: checked($event) } })" /></label>
           @if (modeling.paneShading(activePane()) !== "rendered") {<p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Choose Rendered in the view to see it as on the page.") }}</span></p>}
         </fieldset>
       @if (modeling.layer(); as layer) {
@@ -413,3 +432,4 @@
 }
 <input #modelFile type="file" hidden [accept]="accepts" (change)="readModel($event)" />
 <input #mapFile type="file" hidden accept="image/png,image/jpeg,image/webp" (change)="readMap($event)" />
+<input #panoramaFile type="file" hidden accept="image/png,image/jpeg,image/webp" (change)="readPanorama($event)" />

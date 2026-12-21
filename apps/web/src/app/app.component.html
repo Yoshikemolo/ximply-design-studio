@@ -847,6 +847,21 @@
               }
             </div>
             <div class="agent-footer">
+              @if (agent3d()) {
+                @if (generate3d.busy()) {
+                  <div class="agent-progress" role="progressbar" [attr.aria-valuetext]="t(generate3dPhases[generate3d.phase()])"><span></span></div>
+                  <p class="agent-status" aria-live="polite">{{ t(generate3dPhases[generate3d.phase()]) }}@if (generate3d.elapsed() > 2) { · {{ generate3d.elapsed() }} s}</p>
+                  @if (generate3dModelNote(); as note) {<p class="agent-status muted agent-model" aria-live="polite">{{ note }}</p>}
+                } @else if (generate3d.message(); as note) {
+                  <p class="agent-status" [class.error]="!note.ok" aria-live="polite">{{ t(note.text) }}</p>
+                } @else if (generate3d.problem()) {
+                  <p class="agent-status muted">{{ t(generate3d.problem()) }}</p>
+                }
+                <div class="agent-buttons">
+                  @if (generate3d.busy()) {<button type="button" class="secondary" (click)="generate3d.cancel()"><img src="/assets/icons/close.svg" alt="" />{{ t("Cancel") }}</button>}
+                  <button type="button" class="primary generate" [disabled]="!generate3d.enabled()" (click)="agentGenerate()" [title]="t('Generate') + ' (Ctrl+Enter)'"><img src="/assets/icons/ai-tools.svg" alt="" />{{ t("Generate") }}</button>
+                </div>
+              } @else {
               @if (agent.busy()) {
                 <div class="agent-progress" role="progressbar" [attr.aria-valuetext]="t(agentPhases[agent.phase()])"><span></span></div>
                 <p class="agent-status" aria-live="polite">{{ t(agentPhases[agent.phase()]) }}{{ agentProgressNote() }}@if (agent.elapsed() > 2) { · {{ agent.elapsed() }} s}</p>
@@ -866,8 +881,9 @@
                 } @else {
                   <button type="button" class="secondary" [disabled]="!agent.canRepeat()" (click)="agent.repeat()" [title]="t('Send the last request again')"><img src="/assets/icons/repeat.svg" alt="" />{{ t("Repeat") }}</button>
                 }
-                <button type="button" class="primary generate" [disabled]="agent3d() ? !generate3d.enabled() : agent.busy() || !!agent.problem()" (click)="agentGenerate()" [title]="t('Generate') + ' (Ctrl+Enter)'"><img src="/assets/icons/ai-tools.svg" alt="" />{{ t("Generate") }}</button>
+                <button type="button" class="primary generate" [disabled]="agent.busy() || !!agent.problem()" (click)="agentGenerate()" [title]="t('Generate') + ' (Ctrl+Enter)'"><img src="/assets/icons/ai-tools.svg" alt="" />{{ t("Generate") }}</button>
               </div>
+              }
             </div>
           </section>
         } @else if (inspectorTab() === 'history' && session.capability('change-control').allowed) {

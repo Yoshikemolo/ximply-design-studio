@@ -118,13 +118,35 @@ export interface View3D {
   /** The camera of the scene it looks through, or null for a view of its own. */
   camera: string | null;
 }
-export const ENVIRONMENTS = ["studio", "soft", "none"] as const;
+/** Light from all around: a studio, an even sky, a picture of the scene seen all around, or none. */
+export const ENVIRONMENTS = ["studio", "soft", "picture", "none"] as const;
+/**
+ * What the rendered look adds over the lights (SC-0179): contact darkness where surfaces meet,
+ * a glow around what is brighter than white, a camera focus that blurs what is nearer or
+ * farther, and the shadow of the pieces on the ground below them.
+ */
+export interface Effects3D {
+  /** Strength of the darkness where surfaces meet, 0 for none, 1 for full. */
+  occlusion: number;
+  /** Strength of the glow, 0 for none. */
+  bloom: number;
+  /** Distance in metres from the eye that stays sharp, 0 for everything sharp. */
+  focus: number;
+  /** How much what is out of focus blurs, 0 to 1. */
+  blur: number;
+  /** The shadow of the pieces on the ground. */
+  ground: boolean;
+}
+export const NO_EFFECTS: Effects3D = { occlusion: 0, bloom: 0, focus: 0, blur: 0, ground: false };
 export interface World3D {
   environment: (typeof ENVIRONMENTS)[number];
   intensity: number;
   /** Null leaves what is behind see-through, so the page shows. */
   background: string | null;
   exposure: number;
+  effects?: Effects3D;
+  /** The texture of a panorama, two units wide for one high, that lights the scene as "picture" (SC-0183). */
+  picture?: string;
 }
 export interface Scene3D {
   version: 1;
@@ -260,7 +282,7 @@ export function moveInsertion(scene: Scene3D, id: string, pivot: Vec3): Scene3D 
 /** Drops the meshes and the textures that nothing uses. Materials stay: they are the palette of the scene. */
 export function pruneScene(scene: Scene3D): Scene3D {
   const meshes = new Set(scene.nodes.flatMap((node) => shapeMeshes(node.shape)));
-  const textures = new Set(scene.materials.flatMap((material) => Object.values(material.maps)));
+  const textures = new Set([...scene.materials.flatMap((material) => Object.values(material.maps)), ...(scene.world.picture ? [scene.world.picture] : [])]);
   return { ...scene, meshes: scene.meshes.filter((mesh) => meshes.has(mesh.id)), textures: scene.textures.filter((texture) => textures.has(texture.id)) };
 }
 /** A name nobody in the list has: Box, Box 2, Box 3. */
@@ -328,6 +350,7 @@ const FEATURES: Record<string, Field> = {
   mirror: record({ ...base, type: oneOf("mirror"), plane }),
   pattern: record({ ...base, type: oneOf("pattern"), mode: oneOf("linear", "circular"), direction, point: vector, count: whole(2, 500), step: number(-1e6, 1e6) }),
   /** One picked point on the rim the thread starts from. */
+  loft: record({ ...base, type: oneOf("loft"), sections: list(record({ plane, points: groupsOf(2, 3, 20000) }), 2, 50), ruled: flag, operation }),
   thread: record({ ...base, type: oneOf("thread"), edges: record({ kind: oneOf("picked"), points: groupsOf(3, 1, 1) }), pitch: size, length: size, depth: maybe(size), external: flag, turn: oneOf("right", "left") }),
 };
 const feature: Field = (value) => { const type = (value as { type?: unknown } | null)?.type; return typeof type === "string" && Object.hasOwn(FEATURES, type) && FEATURES[type](value); };
@@ -365,7 +388,8 @@ const texture = record({ id: identity, name: text(150), source: (value) => typeo
 const packed: Field = (value) => typeof value === "string" && packedLength(value) >= 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(value);
 const mesh = record({ id: identity, positions: packed, indices: packed, normals: maybe(packed), uvs: maybe(packed), colors: maybe(packed), lines: maybe(packed) });
 const view = record({ position: tuple(coordinate, 3), target: tuple(coordinate, 3), fov: number(1, 170), orthographic: flag, camera: orNull(identity) });
-const world = record({ environment: oneOf(...ENVIRONMENTS), intensity: number(0, 20), background: orNull(color), exposure: number(0.01, 20) });
+const effects = record({ occlusion: number(0, 1), bloom: number(0, 3), focus: number(0, 1e6), blur: number(0, 1), ground: flag });
+const world = record({ environment: oneOf(...ENVIRONMENTS), intensity: number(0, 20), background: orNull(color), exposure: number(0.01, 20), effects: maybe(effects), picture: maybe(identity) });
 const PANES: Record<Layout3D["split"], number> = { single: 1, columns: 2, rows: 2, quad: 4 };
 const layout: Field = (value) => record({ split: oneOf(...Object.keys(PANES)), panes: list(record({ name: text(60, 1), view, shading: maybe(oneOf("wire", "outline", "solid", "material", "rendered")) }), 1, 4), main: whole(0, 3) })(value)
   && (value as Layout3D).panes.length === PANES[(value as Layout3D).split] && (value as Layout3D).main < (value as Layout3D).panes.length;
@@ -395,7 +419,22 @@ export function validScene(value: unknown): value is Scene3D {
     seen.add(item.id);
   }
   if (scene.materials.some((item) => Object.values(item.maps).some((map) => !textures.has(map)))) return false;
+  // A panorama around the scene names one of its textures, and "picture" needs one.
+  if ((scene.world.picture !== undefined && !textures.has(scene.world.picture)) || (scene.world.environment === "picture" && scene.world.picture === undefined)) return false;
   const cameras = new Set(scene.nodes.filter((item) => item.camera).map((item) => item.id));
   if ([scene.view, ...(scene.layout?.panes.map((pane) => pane.view) ?? [])].some((view) => view.camera && !cameras.has(view.camera))) return false;
   return scene.meshes.every(validMesh);
+}
+
+/**
+ * The colour and width, in pixels of a picture drawn scale times the size of the object, of the
+ * lines of a 3D object on the page (SC-0184). Only the wireframe and outline looks of its main
+ * view draw lines, and they take the stroke of the object in the Drawing workspace: its colour,
+ * or the usual ink when it has none, and its width, or one pixel when it is zero. An object
+ * without a stroke keeps the usual thin lines.
+ */
+export function pageInk(object: { stroke: string; strokeWidth: number; scene3d?: Scene3D }, scale: number): { color: string; width: number } | undefined {
+  const scene = object.scene3d, look = scene?.layout?.panes[scene.layout.main]?.shading;
+  if ((look !== "wire" && look !== "outline") || (object.stroke === "none" && !(object.strokeWidth > 0))) return undefined;
+  return { color: object.stroke !== "none" ? object.stroke : look === "wire" ? "#4b5a73" : "#1b2330", width: object.strokeWidth > 0 ? object.strokeWidth * scale : 1 };
 }

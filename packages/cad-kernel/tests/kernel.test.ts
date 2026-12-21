@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { getOC } from 'replicad';
 
 // OpenCascade builds solids in seconds under coverage on a shared runner; the default five would
 // fail checks for time alone, so these tests get a minute each and their assertions stay the same.
@@ -9,7 +10,7 @@ import { FLOOR_PLANE, IDENTITY_MATRIX, XY_PLANE, threadDepth } from '../../domai
 import { gearFeature, gearOutline } from '../../domain/src/gear3d';
 import type { Mesh3D } from '../../domain/src/scene3d';
 import { packNumbers, unpackFloats, unpackIndices } from '../../domain/src/space3d';
-import { buildPartNow, evaluateFeatures, exportStepNow, useOpenCascade } from '../src/kernel';
+import { buildPartNow, evaluateFeatures, exportStepNow, readStepNow, useOpenCascade } from '../src/kernel';
 import type { BuildOptions, PartMesh } from '../src/protocol';
 
 /**
@@ -354,6 +355,34 @@ describe('failures', () => {
   });
 });
 
+describe('lofts', () => {
+  const level = (height: number) => ({ origin: [0, 0, height] as [number, number, number], normal: [0, 0, 1] as [number, number, number], xAxis: [1, 0, 0] as [number, number, number] });
+  const loft = (sections: { plane: SketchPlane; points: number[] }[], ruled: boolean): Feature3D => ({ id: id(), name: 'Loft', suppressed: false, type: 'loft', sections, ruled, operation: 'new' });
+  it('joins two squares with straight sides into the frustum of a pyramid (SC-0181)', () => {
+    // From a square of 2 to one of 1, a unit apart: h/3 (A1 + A2 + sqrt(A1 A2)) = (4 + 1 + 2) / 3.
+    const made = build([loft([{ plane: level(0), points: square(-1, -1, 1, 1) }, { plane: level(1), points: square(-0.5, -0.5, 0.5, 0.5) }], true)]);
+    expect(made.errors).toEqual([]);
+    expect(volume(made)).toBeCloseTo(7 / 3, 4);
+  });
+  it('joins a square to a circle as one closed solid between their volumes', () => {
+    const ring = Array.from({ length: 64 }, (_, i) => [Math.cos((i / 64) * 2 * Math.PI) * 0.5, Math.sin((i / 64) * 2 * Math.PI) * 0.5]).flat();
+    const made = build([loft([{ plane: level(0), points: square(-0.5, -0.5, 0.5, 0.5) }, { plane: level(1), points: ring }], false)]);
+    expect(made.errors).toEqual([]);
+    const inside = volume(made);
+    expect(inside).toBeGreaterThan(Math.PI / 4 - 0.01);
+    expect(inside).toBeLessThan(1);
+  });
+  it('adds to a solid before it and fails alone when sections cannot join', () => {
+    const base = extrude(square(-1, -1, 1, 1), 0.5);
+    const added = build([base, { ...loft([{ plane: level(0.5), points: square(-0.5, -0.5, 0.5, 0.5) }, { plane: level(1.5), points: square(-0.5, -0.5, 0.5, 0.5) }], true), operation: 'add' }]);
+    expect(added.errors).toEqual([]);
+    expect(volume(added)).toBeCloseTo(2 + 1, 4);
+    const flat = build([base, { ...loft([{ plane: level(0.5), points: square(-0.5, -0.5, 0.5, 0.5) }, { plane: level(0.5), points: square(-0.5, -0.5, 0.5, 0.5) }], true), operation: 'add' }]);
+    expect(flat.errors.map((error) => error.feature)).toHaveLength(1);
+    expect(volume(flat)).toBeCloseTo(2, 4);
+  });
+});
+
 describe('STEP', () => {
   it('writes the part in millimetres', async () => {
     const text = new TextDecoder().decode(await exportStepNow([cube()], {}));
@@ -364,6 +393,31 @@ describe('STEP', () => {
     expect(Math.max(...points)).toBeCloseTo(1000, 6);
     expect(Math.min(...points)).toBeCloseTo(0, 6);
     await expect(exportStepNow([], {})).rejects.toThrow();
+  });
+
+  it('reads a STEP file back in metres, as one closed mesh with its edges', async () => {
+    // The cube of a metre written in millimetres comes back a metre wide (SC-0180), whatever
+    // unit the session of OpenCascade was left in.
+    const file = await exportStepNow([cube()], {});
+    getOC().Interface_Static.SetCVal('xstep.cascade.unit', 'MM');
+    const read = await readStepNow(file);
+    const positions = unpackFloats(read.positions), indices = unpackIndices(read.indices), lines = unpackFloats(read.lines);
+    expect(read.errors).toEqual([]);
+    expect(Math.max(...positions)).toBeCloseTo(1, 6);
+    expect(Math.min(...positions)).toBeCloseTo(0, 6);
+    expect(indices.length / 3).toBe(12);
+    // Twelve edges, each drawn as one segment of two ends of three numbers.
+    expect(lines.length).toBe(12 * 6);
+    let volume = 0;
+    for (let i = 0; i < indices.length; i += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => positions.slice(indices[i + k] * 3, indices[i + k] * 3 + 3));
+      volume += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
+    }
+    expect(Math.abs(volume)).toBeCloseTo(1, 6);
+  });
+
+  it('refuses what is not a STEP file', async () => {
+    await expect(readStepNow(new TextEncoder().encode('solid nothing\nendsolid').buffer as ArrayBuffer)).rejects.toThrow();
   });
 });
 
