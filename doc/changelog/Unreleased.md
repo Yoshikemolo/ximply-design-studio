@@ -16,7 +16,7 @@ capability_status: "local-preview"
 
 # Unreleased — Pending changes
 
-Changes after 0.27.1 are recorded here until the next release.
+Changes after 0.27.2 are recorded here until the next release.
 
 ## Breaking changes
 
@@ -32,10 +32,7 @@ None.
 
 ## Fixes
 
-- AI Tools with the 3D result now shows its request in the panel footer: the moving progress
-  bar, what the request is doing, the seconds it has taken and the model being tried, a
-  Cancel button while it works, and then the outcome or the reason it failed. Before, a 3D
-  request only reported to the status bar, so it looked as if nothing had been sent (SC-0174).
+None.
 
 ## Security
 

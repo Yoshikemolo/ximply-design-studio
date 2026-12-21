@@ -1,11 +1,26 @@
 {
-  "currentVersion": "0.27.1",
+  "currentVersion": "0.27.2",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.27.2",
+      "date": "2026-12-21",
+      "summary": "AI Tools shows the progress, cancel button and outcome of 3D requests",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Fix",
+          "description": "AI Tools with the 3D result now shows its request in the panel footer: the moving progress bar, what the request is doing, the seconds it has taken and the model being tried, a Cancel button while it works, and then the outcome or the reason it failed. Before, a 3D request only reported to the status bar, so it looked as if nothing had been sent (SC-0174)."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.27.2.md",
+      "source": "doc/changelog/0.27.2.md"
+    },
     {
       "version": "0.27.1",
       "date": "2026-12-21",
