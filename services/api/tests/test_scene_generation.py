@@ -48,7 +48,7 @@ class FormatTests(unittest.TestCase):
     def test_the_example_of_the_skill_is_valid_and_gets_the_promised_defaults(self):
         generation = generation_from(json.dumps(example()))
         self.assertEqual('Round table', generation['name'])
-        self.assertEqual(['base', 'leg', 'tabletop', 'badge'], [piece['id'] for piece in generation['pieces']])
+        self.assertEqual(['base', 'leg', 'tabletop', 'badge', 'foot'], [piece['id'] for piece in generation['pieces']])
         self.assertEqual({'id': 'top', 'name': 'Red lacquer', 'color': '#b8322c', 'metalness': 0, 'roughness': 0.3, 'opacity': 1, 'emissive': '#000000',
                           'emissiveIntensity': 1, 'transmission': 0, 'doubleSided': False}, generation['materials'][0])
         self.assertEqual({'id': 'base', 'name': 'Base', 'position': [0, 0.01, 0], 'rotation': [0, 0, 0], 'scale': [1, 1, 1], 'pivot': [0, 0, 0],
@@ -59,8 +59,8 @@ class FormatTests(unittest.TestCase):
     def test_the_skill_names_its_version_and_limits(self):
         text = skill_text()
         self.assertIn('xds-scene3d-generation', text)
-        self.assertIn('version 1', text)
-        self.assertIn('skill version 2', text)
+        self.assertIn('version 2', text)
+        self.assertIn('skill version 3', text)
         self.assertIn('one flat list of plain numbers', text)
         for limit in ('At most 200 pieces, 64 materials and 16 textures', 'at most 16 levels of links', 'at most 50000'):
             self.assertIn(limit, text)
@@ -102,6 +102,38 @@ class FormatTests(unittest.TestCase):
             with self.subTest(shape=shape):
                 refused(self, minimal(shape=shape))
 
+    def test_parts_take_every_feature_of_the_kernel_in_version_2_only(self):
+        square = [0, 0, 1, 0, 1, 1, 0, 1]
+        features = [
+            {'id': 'a', 'type': 'extrude', 'plane': 'top', 'outlines': [{'points': square}], 'depth': 0.1},
+            {'id': 'b', 'type': 'revolve', 'plane': 'front', 'outlines': [{'points': [[0.2, 0], [0.3, 0], [0.3, 0.1]]}], 'axis': 'y'},
+            {'id': 'c', 'type': 'body', 'shape': {'type': 'cylinder', 'radius': 0.01, 'height': 0.2}, 'position': [0.5, 0, 0], 'operation': 'remove'},
+            {'id': 'd', 'type': 'fillet', 'edges': {'kind': 'feature', 'feature': 'c'}, 'radius': 0.002},
+            {'id': 'e', 'type': 'chamfer', 'edges': {'kind': 'picked', 'points': [[1, 0.1, 0]]}, 'distance': 0.001, 'name': 'Edge break'},
+            {'id': 'f', 'type': 'shell', 'faces': [[0.5, 0.1, -0.5]], 'thickness': 0.005},
+            {'id': 'g', 'type': 'mirror', 'plane': 'right'},
+            {'id': 'h', 'type': 'pattern', 'mode': 'circular', 'direction': [0, 2, 0], 'count': 4, 'step': 360},
+            {'id': 'i', 'type': 'thread', 'point': [0.01, 0.1, 0.5], 'pitch': 0.00125, 'length': 0.02, 'external': True},
+            {'id': 'j', 'type': 'loft', 'sections': [{'plane': 'top', 'points': square}, {'plane': {'origin': [0, 0.3, 0], 'normal': [0, 1, 0]}, 'points': square}]},
+        ]
+        part = {'type': 'part', 'features': features}
+        shape = generation_from(json.dumps({**minimal(shape=part), 'version': 2}))['pieces'][0]['shape']
+        self.assertEqual([step['type'] for step in shape['features']], [step['type'] for step in features])
+        self.assertEqual([0.2, 0, 0.3, 0, 0.3, 0.1], shape['features'][1]['outlines'][0]['points'])
+        refused(self, minimal(shape=part))
+        extrude = features[0]
+        for steps in ([], [{**extrude, 'type': 'sweep'}], [{**extrude, 'plane': 'left'}], [{**extrude, 'plane': {'origin': [0, 0, 0], 'normal': [0, 0, 0]}}],
+                      [{**extrude, 'plane': {'origin': [0, 0, 0], 'normal': [0, 1, 0], 'xAxis': [0, 2, 0]}}], [{**extrude, 'operation': 'cut'}], [{**extrude, 'script': 'x'}], [extrude, extrude],
+                      [{'id': 'f', 'type': 'fillet', 'edges': {'kind': 'feature', 'feature': 'a'}, 'radius': 0.01}, extrude], [extrude, {'id': 'f', 'type': 'fillet', 'edges': {'kind': 'some'}, 'radius': 0.01}],
+                      [extrude, {'id': 'p', 'type': 'pattern', 'mode': 'linear', 'direction': [1, 0, 0], 'count': 1, 'step': 0.1}],
+                      [extrude, {'id': 'p', 'type': 'pattern', 'mode': 'linear', 'direction': [0, 0, 0], 'count': 2, 'step': 0.1}],
+                      [extrude, {'id': 's', 'type': 'shell', 'faces': [], 'thickness': 0}], [extrude, {'id': 'b', 'type': 'body', 'shape': {'type': 'mesh', 'mesh': 'x'}}],
+                      [extrude, {'id': 't', 'type': 'thread', 'point': [0, 0, 0], 'pitch': 0.001, 'length': 0.01}], [{**extrude, 'id': f'a{index}'} for index in range(41)]):
+            with self.subTest(steps=steps):
+                refused(self, {**minimal(shape={'type': 'part', 'features': steps}), 'version': 2})
+        many = {**minimal(), 'version': 2, 'pieces': [{'id': f'p{index}', 'name': 'P', 'shape': {'type': 'part', 'features': [extrude]}} for index in range(25)]}
+        refused(self, many)
+
     def test_numbers_must_be_finite_bounded_and_of_their_kind(self):
         for piece in ({'position': [0, 1001, 0]}, {'scale': [1, 0, 1]}, {'scale': [-1, 1, 1]}, {'rotation': [0, 400, 0]}, {'position': [0, True, 0]},
                       {'position': [0, '1', 0]}, {'position': [0, 1]}, {'shape': {'type': 'sphere', 'radius': 0}}, {'shape': {'type': 'cylinder', 'top': 0, 'bottom': 0, 'height': 1}},
@@ -112,7 +144,7 @@ class FormatTests(unittest.TestCase):
         refused(self, '{"format": "xds-scene3d-generation", "version": 1, "name": "A", "pieces": [{"id": "a", "name": "A", "position": [0, NaN, 0]}]}')
         refused(self, '{"format": "xds-scene3d-generation", "version": 1, "name": "A", "pieces": [{"id": "a", "name": "A", "position": [0, Infinity, 0]}]}')
         refused(self, {**minimal(), 'version': True})
-        refused(self, {**minimal(), 'version': 2})
+        refused(self, {**minimal(), 'version': 3})
         refused(self, {**minimal(), 'format': 'other'})
 
     def test_references_lead_somewhere_and_links_never_go_round(self):
@@ -204,7 +236,7 @@ class RouteTests(unittest.TestCase):
         answer = self.call({'provider': 'openai', 'prompt': 'make it oak', 'selectionPng': DATA_URL})
         self.assertEqual(200, answer.status_code, answer.text)
         result = answer.json()
-        self.assertEqual(('scene3d', 2, 'openai', 'text-model', 'Round table'), (result['kind'], result['skill'], result['provider'], result['model'], result['generation']['name']))
+        self.assertEqual(('scene3d', 3, 'openai', 'text-model', 'Round table'), (result['kind'], result['skill'], result['provider'], result['model'], result['generation']['name']))
         [(used, images, prompt)] = self.provider.calls
         self.assertEqual((SECRET, [PNG]), (used, images))
         self.assertIn('xds-scene3d-generation', prompt)

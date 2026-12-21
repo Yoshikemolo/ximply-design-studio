@@ -435,3 +435,20 @@ describe("circles drawn in sketches", () => {
     expect(roundRing([0, 0, 1, 0, 1, 1, 0, 1])).toBeNull();
   });
 });
+
+describe('parts a model answers with (SC-0174)', () => {
+  it('builds every step of the part in the example of the skill', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { parseGeneration, generatedParts } = await import('../../domain/src/scene3d-generation');
+    const skill = readFileSync(new URL('../../../services/api/src/skills/scene3d-from-drawing.v3.md', import.meta.url), 'utf8');
+    const generation = parseGeneration(JSON.parse(skill.split('## Example')[1].split('## What to take from the user')[0].replace(/^[^{]*/, '')));
+    const [foot] = generatedParts(generation);
+    const built = buildPartNow(foot.features, {});
+    expect(built.errors).toEqual([]);
+    // The pad, less its hexagonal socket and its chamfer, and the stud with its thread cut in.
+    const pad = Math.PI * 0.02 ** 2 * 0.006, stud = Math.PI * 0.004 ** 2 * 0.02, socket = (3 * Math.sqrt(3) / 2) * 0.003 ** 2 * 0.002;
+    const made = volume(built);
+    expect(made).toBeLessThan(pad + stud - socket);
+    expect(made).toBeGreaterThan(pad + stud * 0.7 - socket - 0.02 * 2 * Math.PI * 0.001 ** 2);
+  });
+});

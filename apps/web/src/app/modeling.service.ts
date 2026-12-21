@@ -10,6 +10,7 @@ import { Combine, asPart, combineProblem, combinedPart } from "../../../../packa
 import type { EdgeQuery, Feature3D, Part3D } from "../../../../packages/domain/src/part3d";
 import type { CadKernel } from "../../../../packages/cad-kernel/src/client";
 import type { FeatureError } from "../../../../packages/cad-kernel/src/protocol";
+import type { BuiltPart } from "../../../../packages/domain/src/scene3d-generation";
 import type { SceneCamera } from "../../../../packages/renderer-3d/src/stage";
 import type { ExportFormat } from "../../../../packages/renderer-3d/src/exchange";
 import type { Gizmo, Shading } from "../../../../packages/renderer-3d/src/viewport";
@@ -370,6 +371,16 @@ export class ModelingService {
       this.message.set(error instanceof Error && /policy|wasm|WebAssembly/i.test(error.message) ? "The solid kernel cannot start in this browser or on this server." : "The solid kernel could not build the part.");
       return false;
     } finally { this.busy.set(""); }
+  }
+  /**
+   * Builds the features of a part outside any scene, for a 3D object the model answered with
+   * (SC-0174): its mesh and the features the kernel could not build, or null when nothing is left.
+   */
+  async partMesh(features: Feature3D[]): Promise<BuiltPart | null> {
+    const built = await (await this.solid()).buildPart(features, {});
+    if (!packedLength(built.indices)) return null;
+    return { mesh: { positions: built.positions, normals: built.normals, indices: built.indices, ...(packedLength(built.lines) ? { lines: built.lines } : {}) },
+      failed: [...new Set(built.errors.map((error) => error.feature))] };
   }
   /** Closed meshes of the pieces that are neither primitives nor stored, made by Three.js, welded so they have an inside. */
   private async meshesFor(scene: Scene3D, ids: readonly string[]): Promise<{ meshes: Mesh3D[]; meshOf: (id: string) => string }> {

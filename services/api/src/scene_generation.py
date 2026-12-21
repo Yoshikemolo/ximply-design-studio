@@ -17,7 +17,8 @@ from .identity import IdentityError
 from .scene3d import Real
 
 LOG = logging.getLogger('xds.agent_tools')
-SKILL_VERSION = 2
+SKILL_VERSION = 3
+FORMAT_VERSION = 2
 SKILL_PATH = Path(__file__).resolve().parent / 'skills' / f'scene3d-from-drawing.v{SKILL_VERSION}.md'
 FORMAT = 'xds-scene3d-generation'
 
@@ -33,6 +34,10 @@ MAX_PATH_POINTS = 500
 MAX_MESH_CORNERS = 5000
 MAX_MESH_TRIANGLES = 10000
 MAX_TOTAL_POINTS = 50000
+MAX_PARTS = 24
+MAX_FEATURES = 40
+MAX_SECTIONS = 20
+MAX_PICKED = 200
 MAX_NAME = 80
 REACH = 1000.0
 LEAST = 0.0001
@@ -178,7 +183,219 @@ class Mesh(Strict):
         return self
 
 
-Shape = Annotated[Box | Sphere | Cylinder | Torus | Capsule | Plane | Extrude | Lathe | Sweep | Mesh, Field(discriminator='type')]
+def length(vector: list[float]) -> float:
+    return math.sqrt(sum(part * part for part in vector))
+
+
+class PlaneSpec(Strict):
+    """An origin and a normal, with an x axis the editor makes square to the normal; see planeOf in the editor."""
+    origin: Vector
+    normal: Vector
+    xAxis: Vector | None = None
+
+    @model_validator(mode='after')
+    def square(self):
+        size = length(self.normal)
+        if size < 1e-6:
+            raise ValueError('A plane needs a normal')
+        normal = [part / size for part in self.normal]
+        given = self.xAxis if self.xAxis is not None else ([0, 0, -math.copysign(1, normal[0])] if abs(normal[0]) > 0.9 else [1, 0, 0])
+        along = sum(a * b for a, b in zip(given, normal))
+        if length([a - along * b for a, b in zip(given, normal)]) < 1e-6:
+            raise ValueError('The x axis of a plane cannot lie along its normal')
+        return self
+
+
+SketchPlaneRef = Literal['front', 'top', 'right'] | PlaneSpec
+Operation = Literal['new', 'add', 'remove', 'intersect']
+Outlines = Annotated[list[Outline], Field(min_length=1, max_length=MAX_OUTLINES)]
+
+
+class AllEdges(Strict):
+    kind: Literal['all']
+
+
+class FeatureEdges(Strict):
+    kind: Literal['feature']
+    feature: Ident
+
+
+class PickedEdges(Strict):
+    kind: Literal['picked']
+    points: points(3, 1, MAX_PICKED)
+
+
+Edges = Annotated[AllEdges | FeatureEdges | PickedEdges, Field(discriminator='kind')]
+
+
+class FeatureBase(Strict):
+    id: Ident
+    name: Name | None = None
+
+
+class ExtrudeStep(FeatureBase):
+    type: Literal['extrude']
+    plane: SketchPlaneRef
+    outlines: Outlines
+    depth: Size
+    back: Extent = 0
+    symmetric: Flag = False
+    draft: Annotated[Real, Field(ge=-89, le=89)] = 0
+    operation: Operation | None = None
+
+
+class RevolveStep(FeatureBase):
+    type: Literal['revolve']
+    plane: SketchPlaneRef
+    outlines: Outlines
+    axis: Literal['x', 'y']
+    angle: Annotated[Real, Field(ge=0.01, le=360)] = 360
+    operation: Operation | None = None
+
+
+class FilletStep(FeatureBase):
+    type: Literal['fillet']
+    edges: Edges
+    radius: Size
+
+
+class ChamferStep(FeatureBase):
+    type: Literal['chamfer']
+    edges: Edges
+    distance: Size
+
+
+class ShellStep(FeatureBase):
+    type: Literal['shell']
+    faces: points(3, 0, MAX_PICKED)
+    thickness: Coordinate
+
+    @model_validator(mode='after')
+    def thick(self):
+        if abs(self.thickness) < LEAST:
+            raise ValueError('A shell needs a thickness')
+        return self
+
+
+class BoxBody(Strict):
+    type: Literal['box']
+    size: Scale
+
+
+class SphereBody(Strict):
+    type: Literal['sphere']
+    radius: Size
+
+
+class CylinderBody(Strict):
+    type: Literal['cylinder']
+    radius: Size
+    height: Size
+
+
+class ConeBody(Strict):
+    type: Literal['cone']
+    bottom: Extent
+    top: Extent
+    height: Size
+
+    @model_validator(mode='after')
+    def has_width(self):
+        if self.top < LEAST and self.bottom < LEAST:
+            raise ValueError('A cone needs a radius at one end at least')
+        return self
+
+
+class TorusBody(Strict):
+    type: Literal['torus']
+    radius: Size
+    tube: Size
+
+
+class BodyStep(FeatureBase):
+    type: Literal['body']
+    shape: Annotated[BoxBody | SphereBody | CylinderBody | ConeBody | TorusBody, Field(discriminator='type')]
+    position: Vector = [0, 0, 0]
+    rotation: Turn = [0, 0, 0]
+    operation: Operation | None = None
+
+
+class MirrorStep(FeatureBase):
+    type: Literal['mirror']
+    plane: SketchPlaneRef
+
+
+class PatternStep(FeatureBase):
+    type: Literal['pattern']
+    mode: Literal['linear', 'circular']
+    direction: Vector
+    point: Vector = [0, 0, 0]
+    count: Annotated[int, Field(strict=True, ge=2, le=100)]
+    step: Coordinate
+
+    @model_validator(mode='after')
+    def has_direction(self):
+        if length(self.direction) < 1e-6:
+            raise ValueError('A direction cannot be zero')
+        return self
+
+
+class ThreadStep(FeatureBase):
+    type: Literal['thread']
+    point: Vector
+    pitch: Size
+    length: Size
+    depth: Size | None = None
+    external: Flag
+    turn: Literal['right', 'left'] = 'right'
+
+
+class Section(Strict):
+    plane: SketchPlaneRef
+    points: points(2, 3, MAX_OUTLINE_POINTS)
+
+
+class LoftStep(FeatureBase):
+    type: Literal['loft']
+    sections: Annotated[list[Section], Field(min_length=2, max_length=MAX_SECTIONS)]
+    ruled: Flag = False
+    operation: Operation | None = None
+
+
+Step = Annotated[ExtrudeStep | RevolveStep | FilletStep | ChamferStep | ShellStep | BodyStep | MirrorStep | PatternStep | ThreadStep | LoftStep, Field(discriminator='type')]
+
+
+class Part(Strict):
+    """A parametric part (format version 2): features the solid kernel of the editor builds in order."""
+    type: Literal['part']
+    features: Annotated[list[Step], Field(min_length=1, max_length=MAX_FEATURES)]
+
+    @model_validator(mode='after')
+    def ordered(self):
+        earlier: set[str] = set()
+        for step in self.features:
+            if step.id in earlier:
+                raise ValueError('Two features of a part have the same id')
+            edges = getattr(step, 'edges', None)
+            if isinstance(edges, FeatureEdges) and edges.feature not in earlier:
+                raise ValueError('An edge query names a feature that does not come before')
+            earlier.add(step.id)
+        return self
+
+
+def step_points(step: BaseModel) -> int:
+    if isinstance(step, (ExtrudeStep, RevolveStep)):
+        return sum(len(outline.points) // 2 + sum(len(hole) // 2 for hole in outline.holes) for outline in step.outlines)
+    if isinstance(step, LoftStep):
+        return sum(len(section.points) // 2 for section in step.sections)
+    if isinstance(step, (FilletStep, ChamferStep)):
+        return len(step.edges.points) // 3 if isinstance(step.edges, PickedEdges) else 0
+    if isinstance(step, ShellStep):
+        return len(step.faces) // 3
+    return 1
+
+
+Shape = Annotated[Box | Sphere | Cylinder | Torus | Capsule | Plane | Extrude | Lathe | Sweep | Mesh | Part, Field(discriminator='type')]
 
 
 class Material(Strict):
@@ -231,6 +448,8 @@ def shape_points(shape: BaseModel | None) -> int:
         return len(shape.path) // 3
     if isinstance(shape, Mesh):
         return len(shape.positions) // 3 + len(shape.indices) // 3
+    if isinstance(shape, Part):
+        return sum(step_points(step) for step in shape.features)
     return 0
 
 
@@ -243,7 +462,7 @@ def unique(items: list, kind: str) -> set[str]:
 
 class Generation(Strict):
     format: Literal['xds-scene3d-generation']
-    version: Annotated[int, Field(strict=True, ge=1, le=1)]
+    version: Annotated[int, Field(strict=True, ge=1, le=FORMAT_VERSION)]
     name: Name
     materials: Annotated[list[Material], Field(max_length=MAX_MATERIALS)] = []
     textures: Annotated[list[Texture], Field(max_length=MAX_TEXTURES)] = []
@@ -271,6 +490,9 @@ class Generation(Strict):
                 at = parents[at]
         if sum(shape_points(piece.shape) for piece in self.pieces) > MAX_TOTAL_POINTS:
             raise ValueError('The shapes have too many points together')
+        parts = sum(isinstance(piece.shape, Part) for piece in self.pieces)
+        if parts > MAX_PARTS or (parts and self.version < 2):
+            raise ValueError(f'At most {MAX_PARTS} pieces can be parts, and only in version 2 of the format')
         return self
 
 
@@ -294,8 +516,8 @@ def generation_from(text: str) -> dict:
         generation = Generation.model_validate(value)
     except ValidationError as error:
         # The log names where the first problem is, without echoing what the model wrote.
-        first = error.errors(include_url=False, include_input=False)[0]
-        LOG.warning('A generated 3D object was refused at %s: %s', '.'.join(str(part) for part in first.get('loc', ())) or 'root', first.get('type', ''))
+        found = error.errors(include_url=False, include_input=False)[:3]
+        LOG.warning('A generated 3D object was refused at %s', '; '.join(f"{'.'.join(str(part) for part in item.get('loc', ())) or 'root'}: {item.get('type', '')}" for item in found))
         raise IdentityError(502, 'The 3D object the model answered with does not follow the format') from None
     return generation.model_dump(exclude_none=True)
 
