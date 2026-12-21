@@ -50,7 +50,14 @@ export type Feature3D = Base & (
    * one, as in a nut. The thread starts at that rim and runs length into the material.
    */
   | { type: "thread"; edges: { kind: "picked"; points: number[] }; pitch: number; length: number; /** Radial depth; by default the ISO metric one, see threadDepth. */ depth?: number; external: boolean; turn: "right" | "left" }
+  /**
+   * A solid through closed outlines in order, each on its own plane, as a loft of a CAD program
+   * (SC-0181): smooth through them, or ruled, with straight sides between neighbours.
+   */
+  | { type: "loft"; sections: LoftSection[]; ruled: boolean; operation: Operation }
 );
+/** One outline of a loft: points of its plane, x then y, as the outlines of a sketch. */
+export interface LoftSection { plane: SketchPlane; points: number[] }
 export type FeatureType = Feature3D["type"];
 export interface Part3D {
   type: "part";

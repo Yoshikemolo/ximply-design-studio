@@ -146,6 +146,13 @@ function revolveTool(feature: Revolve): Solid3D {
   return fuseAll(profileFaces(frame, feature.profile, 0).map((face) => R.revolution(face, frame.origin, feature.axis === "x" ? frame.x : frame.y, feature.angle)));
 }
 
+/** A solid through the outlines of the sections in order, smooth or with straight sides (SC-0181). */
+function loftTool(feature: Extract<Feature3D, { type: "loft" }>): Solid3D {
+  const wires = feature.sections.map((section) => ringFace(frameOf(section.plane), section.points, 0).outerWire());
+  const made = R.loft(wires, { ruled: feature.ruled }) as Solid3D;
+  if (!made || made.isNull) fail("invalid-profile", "The sections cannot be joined");
+  return made;
+}
 /** Two numbers are the same scale, give or take rounding. */
 const same = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
 /**
@@ -424,6 +431,7 @@ function apply(feature: Feature3D, current: Solid3D | null, bodies: Readonly<Rec
   switch (feature.type) {
     case "extrude": return combine(current, extrudeTool(feature), feature.operation);
     case "revolve": return combine(current, revolveTool(feature), feature.operation);
+    case "loft": return combine(current, loftTool(feature), feature.operation);
     case "body": return combine(current, bodyTool(feature, bodies), feature.operation);
     case "fillet": {
       const edges = edgesOf(solid(), feature.edges, made, tolerance);

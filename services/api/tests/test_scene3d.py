@@ -41,7 +41,7 @@ class SceneTests(unittest.TestCase):
     def test_the_shared_scene_holds_a_part_and_a_divided_layout(self):
         scene = Scene.model_validate(FIXTURE)
         part = next(node for node in scene.nodes if node.id == 'n-part').shape
-        self.assertEqual((part.type, part.rollback, len(part.features)), ('part', 1, 9))
+        self.assertEqual((part.type, part.rollback, len(part.features)), ('part', 1, 10))
         self.assertEqual(part.meshes(), ['g-part'])
         self.assertEqual(len(base64.b64decode(scene.meshes[-1].lines)) % 24, 0)
         self.assertEqual(scene.nodes[-1].shape.type, 'icoSphere')
@@ -51,7 +51,7 @@ class SceneTests(unittest.TestCase):
         part = lambda s: next(node for node in s['nodes'] if node['id'] == 'n-part')['shape']
         features = lambda s: part(s)['features']
         broken = {
-            'rollback past the end': lambda s: part(s).update(rollback=10),
+            'rollback past the end': lambda s: part(s).update(rollback=11),
             'repeated feature': lambda s: features(s)[1].update(id='f-base'),
             'edge query names a later feature': lambda s: features(s)[2]['edges'].update(feature='f-ring'),
             'edge query names nothing': lambda s: features(s)[2]['edges'].update(feature='nobody'),
@@ -77,6 +77,11 @@ class SceneTests(unittest.TestCase):
             'thread of unknown turn': lambda s: features(s)[8].update(turn='both'),
             'thread side not a flag': lambda s: features(s)[8].update(external='yes'),
             'thread side missing': lambda s: features(s)[8].pop('external'),
+            'loft of one section': lambda s: features(s)[9].update(sections=features(s)[9]['sections'][:1]),
+            'loft section of two points': lambda s: features(s)[9]['sections'][0].update(points=[0, 0, 1, 1]),
+            'loft ruled not a flag': lambda s: features(s)[9].update(ruled='yes'),
+            'loft plane askew': lambda s: features(s)[9]['sections'][1]['plane'].update(xAxis=[0, 1, 0]),
+            'loft of unknown operation': lambda s: features(s)[9].update(operation='xor'),
             'lines not in pairs': lambda s: s['meshes'][-1].update(lines=base64.b64encode(struct.pack('<3f', 0, 0, 0)).decode()),
             'lines not numbers': lambda s: s['meshes'][-1].update(lines=base64.b64encode(struct.pack('<6f', *[float('inf')] * 6)).decode()),
             'panes do not fit the split': lambda s: s['layout'].update(split='quad'),

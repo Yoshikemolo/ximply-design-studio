@@ -183,3 +183,4 @@
 | [SC-0178 — Shading of each view, the outline view and the page look](SC-0178.md) |
 | [SC-0179 — Effects of the rendered look](SC-0179.md) |
 | [SC-0180 — Importing STEP files](SC-0180.md) |
+| [SC-0181 — Lofts between sketched shapes](SC-0181.md) |

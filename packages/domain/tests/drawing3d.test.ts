@@ -83,7 +83,7 @@ describe("the shared 3D scene", () => {
     const broken = (edit: (scene: any) => void) => { const scene = structuredClone(fixture); edit(scene); return validScene(scene); };
     const part = (s: any) => s.nodes.find((node: any) => node.id === "n-part").shape, features = (s: any) => part(s).features;
     const edits: ((s: any) => void)[] = [
-      (s) => (part(s).rollback = 10),
+      (s) => (part(s).rollback = 11),
       (s) => (features(s)[1].id = "f-base"),
       (s) => (features(s)[2].edges.feature = "f-ring"),
       (s) => (features(s)[2].edges.feature = "nobody"),
@@ -109,6 +109,11 @@ describe("the shared 3D scene", () => {
       (s) => (features(s)[8].turn = "both"),
       (s) => (features(s)[8].external = "yes"),
       (s) => delete features(s)[8].external,
+      (s) => (features(s)[9].sections = features(s)[9].sections.slice(0, 1)),
+      (s) => (features(s)[9].sections[0].points = [0, 0, 1, 1]),
+      (s) => (features(s)[9].ruled = "yes"),
+      (s) => (features(s)[9].sections[1].plane.xAxis = [0, 1, 0]),
+      (s) => (features(s)[9].operation = "xor"),
       (s) => (s.meshes.at(-1).lines = packNumbers([0, 0, 0])),
       (s) => (s.meshes.at(-1).lines = packNumbers([Infinity, 0, 0, 0, 0, 0])),
       (s) => (s.layout.split = "quad"),

@@ -150,8 +150,18 @@
               </ol>
             }
             <div class="panel-buttons one"><button type="button" (click)="openPageForSketch()">{{ t("Add drawings of the page") }}</button></div>
-            <div class="panel-buttons"><button type="button" [disabled]="!sk.rings.length" (click)="undoSketchShape()">{{ t("Undo the last shape") }}</button><button type="button" (click)="sketch.set(null)">{{ t("Cancel") }}</button></div>
-            <div class="panel-buttons"><button type="button" class="primary" [disabled]="!sk.rings.length" (click)="sketch.set({ ...sk, stage: 'extrude' })">{{ t("Extrude") }}</button><button type="button" class="primary" [disabled]="!sk.rings.length" (click)="sketch.set({ ...sk, stage: 'revolve' })">{{ t("Revolve") }}</button></div>
+            @if (sk.loftBase) {
+              <div class="section-label section-break">{{ t("Loft") }}</div>
+              <p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Draw the end shape: the loft joins it to the first one.") }}</span></p>
+              <label class="wide-label">{{ t("Distance") }} ({{ modeling.settings().unit }})<input type="number" step="any" [value]="loftDistance()" (change)="setLoftDistance($event)" /></label>
+              <label class="wide-label toggle-row">{{ t("Straight sides") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="loftRuled()" (change)="loftRuled.set(checked($event))" /></label>
+              <div class="tool-grid" role="radiogroup" [attr.aria-label]="t('Operation')">@for (item of extrudeKinds; track item.id) {<button type="button" class="family-primary" role="radio" [attr.aria-checked]="extrudeHow() === item.id" [class.active]="extrudeHow() === item.id" [title]="t(item.label)" [attr.aria-label]="t(item.label)" (click)="extrudeHow.set(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>}</div>
+              <div class="panel-buttons"><button type="button" (click)="cancelLoft()">{{ t("Go back") }}</button><button type="button" class="primary" [disabled]="sk.rings.length !== 1 || !!modeling.busy()" (click)="applyLoft()">{{ t("Apply") }}</button></div>
+            } @else {
+              <div class="panel-buttons"><button type="button" [disabled]="!sk.rings.length" (click)="undoSketchShape()">{{ t("Undo the last shape") }}</button><button type="button" (click)="sketch.set(null)">{{ t("Cancel") }}</button></div>
+              <div class="panel-buttons"><button type="button" class="primary" [disabled]="!sk.rings.length" (click)="sketch.set({ ...sk, stage: 'extrude' })">{{ t("Extrude") }}</button><button type="button" class="primary" [disabled]="!sk.rings.length" (click)="sketch.set({ ...sk, stage: 'revolve' })">{{ t("Revolve") }}</button></div>
+              <div class="panel-buttons one"><button type="button" [disabled]="sk.rings.length !== 1" [title]="t('Join one shape to another drawn further along')" (click)="startLoft()"><span class="tool-mask small" style="--icon-file: url(/assets/icons/loft-3d.svg)"></span>{{ t("Loft") }}</button></div>
+            }
           }
           @default {
             <div class="tool-grid" role="radiogroup" [attr.aria-label]="t('Operation')">@for (item of extrudeKinds; track item.id) {<button type="button" class="family-primary" role="radio" [attr.aria-checked]="extrudeHow() === item.id" [class.active]="extrudeHow() === item.id" [title]="t(item.label)" [attr.aria-label]="t(item.label)" (click)="extrudeHow.set(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>}</div>

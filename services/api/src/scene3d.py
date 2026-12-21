@@ -323,8 +323,21 @@ class ThreadFeature(FeatureBase):
     turn: Literal['right', 'left']
 
 
+class LoftSection(Strict):
+    plane: SketchPlane
+    points: Pairs
+
+
+class LoftFeature(FeatureBase):
+    """A solid through closed outlines in order, smooth or ruled."""
+    type: Literal['loft']
+    sections: Annotated[list[LoftSection], Field(min_length=2, max_length=50)]
+    ruled: Flag
+    operation: Operation
+
+
 Feature = Annotated[
-    ExtrudeFeature | RevolveFeature | FilletFeature | ChamferFeature | ShellFeature | BodyFeature | MirrorFeature | PatternFeature | ThreadFeature,
+    ExtrudeFeature | RevolveFeature | FilletFeature | ChamferFeature | ShellFeature | BodyFeature | MirrorFeature | PatternFeature | ThreadFeature | LoftFeature,
     Field(discriminator='type'),
 ]
 MAX_FEATURES = 200

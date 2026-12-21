@@ -369,7 +369,40 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     /** Edges of the face, as segments of the plane, and its middle: what drawn points snap to besides the sketch. */
     edges?: Segment[]; centre?: [number, number] | null;
     /** A shape being moved: which one, where it was, and the corner that snaps. */
-    grab?: { index: number; ring: Ring; from: [number, number]; anchor: [number, number] } | null } | null>(null);
+    grab?: { index: number; ring: Ring; from: [number, number]; anchor: [number, number] } | null;
+    /** The first section of a loft, while its end is drawn on a plane further along the normal (SC-0181). */
+    loftBase?: { plane: SketchPlane; ring: Ring } | null } | null>(null);
+  readonly loftDistance = signal(0.2);
+  readonly loftRuled = signal(false);
+  /** Starts a loft from the one shape drawn: it stays as the first section and the end is drawn further along. */
+  startLoft() {
+    const sketch = this.sketch();
+    if (!sketch?.plane || sketch.rings.length !== 1) return;
+    const base = { plane: sketch.plane, ring: sketch.rings[0] }, distance = this.loftDistance() / this.unitScale();
+    this.sketch.set({ ...sketch, loftBase: base, plane: this.shifted(base.plane, distance), rings: [], draft: null, start: null });
+  }
+  /** The end plane moved to a distance typed in the unit of the workspace. */
+  setLoftDistance(event: Event) {
+    const sketch = this.sketch(), value = this.typed(event, -1e6, 1e6);
+    if (!sketch?.loftBase || value === null || !value) return;
+    this.loftDistance.set(value);
+    this.sketch.set({ ...sketch, plane: this.shifted(sketch.loftBase.plane, value / this.unitScale()) });
+  }
+  cancelLoft() {
+    const sketch = this.sketch();
+    if (sketch?.loftBase) this.sketch.set({ ...sketch, plane: sketch.loftBase.plane, rings: [sketch.loftBase.ring], loftBase: null, draft: null, start: null });
+  }
+  private shifted(plane: SketchPlane, distance: number): SketchPlane {
+    return { ...plane, origin: plane.origin.map((value, axis) => value + plane.normal[axis] * distance) as Vec3 };
+  }
+  async applyLoft() {
+    const sketch = this.sketch(), base = sketch?.loftBase;
+    if (!sketch?.plane || !base || sketch.rings.length !== 1) return;
+    const how = this.extrudeHow(), operation: Operation = how === "add" ? "add" : how === "cut" ? "remove" : how;
+    const feature: Feature3D = { id: crypto.randomUUID(), name: "Loft", suppressed: false, type: "loft", sections: [{ plane: base.plane, points: [...base.ring] }, { plane: sketch.plane, points: [...sketch.rings[0]] }], ruled: this.loftRuled(), operation };
+    this.sketch.set(null);
+    await this.commitFeature(sketch.id, feature, sketch.editing);
+  }
   readonly sketchShape = signal<"rectangle" | "circle" | "polygon" | "move">("rectangle");
   /** The kinds of point a sketch snaps to, each switched on or off with its icon. */
   readonly snapKinds = signal<ReadonlySet<SnapKind>>(new Set(SNAP_KINDS));
@@ -482,10 +515,10 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     const sketch = this.sketch();
     if (!sketch?.plane) return [];
     const out: number[] = [];
-    for (const ring of [...sketch.rings, ...(sketch.draft ? [sketch.draft] : [])]) for (let i = 0; i < ring.length; i += 2) {
-      const j = (i + 2) % ring.length;
-      out.push(...fromPlane(sketch.plane, ring[i], ring[i + 1]), ...fromPlane(sketch.plane, ring[j], ring[j + 1]));
-    }
+    const draw = (plane: SketchPlane, ring: Ring) => { for (let i = 0; i < ring.length; i += 2) { const j = (i + 2) % ring.length; out.push(...fromPlane(plane, ring[i], ring[i + 1]), ...fromPlane(plane, ring[j], ring[j + 1])); } };
+    for (const ring of [...sketch.rings, ...(sketch.draft ? [sketch.draft] : [])]) draw(sketch.plane, ring);
+    // The first section of a loft stays in sight while its end is drawn.
+    if (sketch.loftBase) draw(sketch.loftBase.plane, sketch.loftBase.ring);
     return out;
   }
   // ---- Measures and drawings of the page in a sketch ---------------------------------------------
@@ -553,7 +586,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     void this.modeling.edges(tool.type, size, edges);
   }
   // ---- The features of a part, as a CAD program lists them -----------------------------------------
-  featureIcon(feature: Feature3D) { return { body: "cube", fillet: "fillet", chamfer: "chamfer", extrude: "extrude", revolve: "rotate-3d", shell: "cube", mirror: "mirror", pattern: "duplicate", thread: "thread-3d" }[feature.type] ?? "cube"; }
+  featureIcon(feature: Feature3D) { return { body: "cube", fillet: "fillet", chamfer: "chamfer", extrude: "extrude", revolve: "rotate-3d", shell: "cube", mirror: "mirror", pattern: "duplicate", thread: "thread-3d", loft: "loft-3d" }[feature.type] ?? "cube"; }
   featureSize(feature: Feature3D): { label: string; value: number } | null {
     return feature.type === "fillet" ? { label: "Radius", value: feature.radius } : feature.type === "chamfer" ? { label: "Distance", value: feature.distance }
       : feature.type === "extrude" ? { label: "Depth", value: Math.max(feature.depth, feature.back) } : feature.type === "shell" ? { label: "Thickness", value: feature.thickness } : null;

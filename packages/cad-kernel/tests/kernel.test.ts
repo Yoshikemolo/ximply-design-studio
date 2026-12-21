@@ -355,6 +355,34 @@ describe('failures', () => {
   });
 });
 
+describe('lofts', () => {
+  const level = (height: number) => ({ origin: [0, 0, height] as [number, number, number], normal: [0, 0, 1] as [number, number, number], xAxis: [1, 0, 0] as [number, number, number] });
+  const loft = (sections: { plane: SketchPlane; points: number[] }[], ruled: boolean): Feature3D => ({ id: id(), name: 'Loft', suppressed: false, type: 'loft', sections, ruled, operation: 'new' });
+  it('joins two squares with straight sides into the frustum of a pyramid (SC-0181)', () => {
+    // From a square of 2 to one of 1, a unit apart: h/3 (A1 + A2 + sqrt(A1 A2)) = (4 + 1 + 2) / 3.
+    const made = build([loft([{ plane: level(0), points: square(-1, -1, 1, 1) }, { plane: level(1), points: square(-0.5, -0.5, 0.5, 0.5) }], true)]);
+    expect(made.errors).toEqual([]);
+    expect(volume(made)).toBeCloseTo(7 / 3, 4);
+  });
+  it('joins a square to a circle as one closed solid between their volumes', () => {
+    const ring = Array.from({ length: 64 }, (_, i) => [Math.cos((i / 64) * 2 * Math.PI) * 0.5, Math.sin((i / 64) * 2 * Math.PI) * 0.5]).flat();
+    const made = build([loft([{ plane: level(0), points: square(-0.5, -0.5, 0.5, 0.5) }, { plane: level(1), points: ring }], false)]);
+    expect(made.errors).toEqual([]);
+    const inside = volume(made);
+    expect(inside).toBeGreaterThan(Math.PI / 4 - 0.01);
+    expect(inside).toBeLessThan(1);
+  });
+  it('adds to a solid before it and fails alone when sections cannot join', () => {
+    const base = extrude(square(-1, -1, 1, 1), 0.5);
+    const added = build([base, { ...loft([{ plane: level(0.5), points: square(-0.5, -0.5, 0.5, 0.5) }, { plane: level(1.5), points: square(-0.5, -0.5, 0.5, 0.5) }], true), operation: 'add' }]);
+    expect(added.errors).toEqual([]);
+    expect(volume(added)).toBeCloseTo(2 + 1, 4);
+    const flat = build([base, { ...loft([{ plane: level(0.5), points: square(-0.5, -0.5, 0.5, 0.5) }, { plane: level(0.5), points: square(-0.5, -0.5, 0.5, 0.5) }], true), operation: 'add' }]);
+    expect(flat.errors.map((error) => error.feature)).toHaveLength(1);
+    expect(volume(flat)).toBeCloseTo(2, 4);
+  });
+});
+
 describe('STEP', () => {
   it('writes the part in millimetres', async () => {
     const text = new TextDecoder().decode(await exportStepNow([cube()], {}));

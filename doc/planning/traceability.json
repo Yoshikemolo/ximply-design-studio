@@ -579,7 +579,8 @@
         "SC-0173",
         "SC-0178",
         "SC-0179",
-        "SC-0180"
+        "SC-0180",
+        "SC-0181"
       ],
       "implementation": [
         "apps/web/src/app/editor.service.ts",

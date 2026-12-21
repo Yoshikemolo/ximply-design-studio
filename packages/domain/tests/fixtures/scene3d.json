@@ -519,6 +519,74 @@
             "length": 0.02,
             "external": true,
             "turn": "right"
+          },
+          {
+            "id": "f-loft",
+            "name": "Loft",
+            "suppressed": false,
+            "type": "loft",
+            "sections": [
+              {
+                "plane": {
+                  "origin": [
+                    0,
+                    0,
+                    0
+                  ],
+                  "normal": [
+                    0,
+                    1,
+                    0
+                  ],
+                  "xAxis": [
+                    1,
+                    0,
+                    0
+                  ]
+                },
+                "points": [
+                  -0.5,
+                  -0.5,
+                  0.5,
+                  -0.5,
+                  0.5,
+                  0.5,
+                  -0.5,
+                  0.5
+                ]
+              },
+              {
+                "plane": {
+                  "origin": [
+                    0,
+                    1,
+                    0
+                  ],
+                  "normal": [
+                    0,
+                    1,
+                    0
+                  ],
+                  "xAxis": [
+                    1,
+                    0,
+                    0
+                  ]
+                },
+                "points": [
+                  -0.2,
+                  -0.2,
+                  0.2,
+                  -0.2,
+                  0.2,
+                  0.2,
+                  -0.2,
+                  0.2
+                ]
+              }
+            ],
+            "ruled": true,
+            "operation": "add"
           }
         ]
       }

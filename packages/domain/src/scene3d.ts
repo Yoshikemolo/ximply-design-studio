@@ -347,6 +347,7 @@ const FEATURES: Record<string, Field> = {
   mirror: record({ ...base, type: oneOf("mirror"), plane }),
   pattern: record({ ...base, type: oneOf("pattern"), mode: oneOf("linear", "circular"), direction, point: vector, count: whole(2, 500), step: number(-1e6, 1e6) }),
   /** One picked point on the rim the thread starts from. */
+  loft: record({ ...base, type: oneOf("loft"), sections: list(record({ plane, points: groupsOf(2, 3, 20000) }), 2, 50), ruled: flag, operation }),
   thread: record({ ...base, type: oneOf("thread"), edges: record({ kind: oneOf("picked"), points: groupsOf(3, 1, 1) }), pitch: size, length: size, depth: maybe(size), external: flag, turn: oneOf("right", "left") }),
 };
 const feature: Field = (value) => { const type = (value as { type?: unknown } | null)?.type; return typeof type === "string" && Object.hasOwn(FEATURES, type) && FEATURES[type](value); };
