@@ -1,4 +1,8 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+
+// OpenCascade builds solids in seconds under coverage on a shared runner; the default five would
+// fail checks for time alone, so these tests get a minute each and their assertions stay the same.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
 import opencascade from 'replicad-opencascadejs';
 import type { Feature3D, Operation, SketchPlane } from '../../domain/src/part3d';
 import { FLOOR_PLANE, IDENTITY_MATRIX, XY_PLANE, threadDepth } from '../../domain/src/part3d';
