@@ -125,7 +125,7 @@ describe("the outline of a spur gear", () => {
       const facing = turned(b, Math.PI, centre);
       expect(engaged(a).some((point) => inside(point, facing))).toBe(true);
     }
-  });
+  }, 30_000); // Sampling twelve phases of three pairs takes several seconds under coverage on a shared runner.
 
   it("refuses gears that cannot be made", () => {
     const bad = [
