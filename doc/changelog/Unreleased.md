@@ -16,7 +16,7 @@ capability_status: "local-preview"
 
 # Unreleased — Pending changes
 
-Changes after 0.26.0 are recorded here until the next release.
+Changes after 0.27.0 are recorded here until the next release.
 
 ## Breaking changes
 
@@ -24,12 +24,11 @@ None.
 
 ## New features
 
-- A panorama picture as the light around a scene: chosen in the properties of the scene, stored with it, and reflected by the pieces in rendered views and on the page. The format and the API check it (SC-0183).
-- Lines in sketches: corners placed one press at a time, snapped like the other shapes, with a segment that follows the pointer; pressing the first corner, Enter or Close the shape closes the line into a shape, Shift keeps segments to multiples of 45 degrees as in Illustrator, and Escape leaves an open line out (SC-0182).
+None.
 
 ## Improvements
 
-- Edges are smoothed again when effects of the rendered look are on, as the passes draw without the smoothing of the screen (SC-0183).
+None.
 
 ## Fixes
 
