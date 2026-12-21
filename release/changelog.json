@@ -1,11 +1,26 @@
 {
-  "currentVersion": "0.27.0",
+  "currentVersion": "0.27.1",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.27.1",
+      "date": "2026-12-21",
+      "summary": "The stroke of a 3D object in Drawing colours and widens its wireframe and outline lines on the page",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Improvement",
+          "description": "In the wireframe and outline looks, the stroke colour and width of a 3D object in Drawing set the colour and width of all its lines on the page; the 3D views keep their own lines (SC-0184)."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.27.1.md",
+      "source": "doc/changelog/0.27.1.md"
+    },
     {
       "version": "0.27.0",
       "date": "2026-12-21",

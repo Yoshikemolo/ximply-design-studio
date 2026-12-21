@@ -16,7 +16,7 @@ capability_status: "local-preview"
 
 # Unreleased — Pending changes
 
-Changes after 0.27.0 are recorded here until the next release.
+Changes after 0.27.1 are recorded here until the next release.
 
 ## Breaking changes
 
@@ -28,7 +28,7 @@ None.
 
 ## Improvements
 
-- In the wireframe and outline looks, the stroke colour and width of a 3D object in Drawing set the colour and width of all its lines on the page; the 3D views keep their own lines (SC-0184).
+None.
 
 ## Fixes
 
