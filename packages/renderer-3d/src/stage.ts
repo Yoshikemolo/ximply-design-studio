@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import { faceGraph, matcap } from './looks';
+import { effectPasses, faceGraph, matcap } from './looks';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Camera3D, MapSlot, Material3D, Mesh3D, Node3D, Scene3D, Texture3D, View3D } from '../../domain/src/scene3d';
 import { nodeGeometry } from './geometry';
@@ -46,6 +49,37 @@ export class Stage {
     this.scene.background = next.world.background ? new THREE.Color(next.world.background) : null;
     this.scene.environmentIntensity = next.world.intensity;
     this.stored = next;
+    this.catchGround(next);
+  }
+  /** The ground that only shows the shadows of the pieces, and the light that casts them unseen (SC-0179). */
+  readonly catcher = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.32, depthWrite: false }));
+  private readonly caster = new THREE.DirectionalLight(0xffffff, 0);
+  private groundKey = '';
+  private catchGround(scene: Scene3D): void {
+    const on = !!scene.world.effects?.ground;
+    this.root.updateMatrixWorld(true);
+    const box = on ? new THREE.Box3().setFromObject(this.root) : null;
+    const key = on && box && !box.isEmpty() ? box.min.toArray().concat(box.max.toArray()).map((value) => value.toFixed(4)).join() : '';
+    if (key === this.groundKey) return;
+    this.groundKey = key;
+    if (!key || !box) { this.catcher.removeFromParent(); this.caster.removeFromParent(); this.caster.target.removeFromParent(); return; }
+    const size = Math.max(0.1, box.getSize(new THREE.Vector3()).length()), centre = box.getCenter(new THREE.Vector3());
+    this.catcher.receiveShadow = true;
+    this.catcher.raycast = () => undefined;
+    this.catcher.renderOrder = -1;
+    this.catcher.position.set(centre.x, box.min.y - size * 1e-4, centre.z);
+    this.catcher.scale.setScalar(size * 6);
+    // A light of no strength still casts its shadow, which only the ground shows.
+    this.caster.castShadow = true;
+    this.caster.position.set(centre.x + size * 0.3, box.max.y + size * 2, centre.z + size * 0.45);
+    this.caster.target.position.copy(centre);
+    const reach = this.caster.shadow.camera;
+    reach.left = reach.bottom = -size; reach.right = reach.top = size; reach.near = 0.01; reach.far = size * 5;
+    reach.updateProjectionMatrix();
+    this.caster.shadow.mapSize.set(2048, 2048);
+    this.caster.shadow.radius = 4;
+    this.caster.shadow.bias = -0.0004;
+    this.scene.add(this.catcher, this.caster, this.caster.target);
   }
   private place(node: Node3D, mesh: Mesh3D | undefined, scene: Scene3D, piece?: Piece): void {
     const before = piece?.node;
@@ -305,7 +339,20 @@ export class SceneCamera {
     const lit: THREE.Light[] = [];
     if (!full) stage.root.traverse((item) => { if (item instanceof THREE.Light && item.visible) { lit.push(item); item.intensity *= 1e-9; } });
     world.overrideMaterial = look === 'solid' ? looks.flat : look === 'wire' ? looks.wires : look === 'outline' ? looks.hidden : null;
-    renderer.render(world, camera);
+    stage.catcher.visible = full;
+    // Effects need a coloured background: on a see-through one only the ground of shadows stays.
+    const effects = full && scene.world.background ? scene.world.effects : undefined;
+    if (effects && (effects.occlusion > 0 || effects.bloom > 0 || (effects.focus > 0 && effects.blur > 0))) {
+      // The rendered look with its effects goes through passes of its own, then to the picture.
+      const w = Math.max(1, Math.round(width)), h = Math.max(1, Math.round(height)), composer = new EffectComposer(renderer);
+      composer.setPixelRatio(1);
+      composer.setSize(w, h);
+      const passes = [new RenderPass(world, camera), ...effectPasses(world, camera, w, h, effects), new OutputPass()];
+      for (const pass of passes) composer.addPass(pass);
+      composer.render();
+      for (const pass of passes) pass.dispose();
+      composer.dispose();
+    } else renderer.render(world, camera);
     world.overrideMaterial = null;
     if (look === 'outline' || look === 'wire') {
       // Edges and silhouettes, tested against the hidden faces drawn first; wires show every

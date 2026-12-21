@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import type { Pass } from 'three/addons/postprocessing/Pass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import type { Effects3D } from '../../domain/src/scene3d';
 
 /** What the views and the picture of the page share to draw a scene in its line and plain modes. */
 /** A grey ball lit from above on the left, which shades solid pieces without any light. */
@@ -58,4 +63,22 @@ export function faceGraph(geometry: THREE.BufferGeometry): FaceGraph {
       return out;
     },
   };
+}
+
+/**
+ * The passes of the rendered look, in order (SC-0179): darkness where surfaces meet, a glow
+ * around what is brighter than white, and a focus that blurs what is nearer or farther.
+ * Passes whose strength is nothing are left out.
+ */
+export function effectPasses(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, effects: Effects3D): Pass[] {
+  const passes: Pass[] = [];
+  if (effects.occlusion > 0) {
+    const occlusion = new GTAOPass(scene, camera, width, height);
+    occlusion.blendIntensity = effects.occlusion;
+    passes.push(occlusion);
+  }
+  // Only what is brighter than white glows, as a lamp or a glowing material, not a lit surface.
+  if (effects.bloom > 0) passes.push(new UnrealBloomPass(new THREE.Vector2(width, height), effects.bloom * 0.45, 0.18, 1.05));
+  if (effects.focus > 0 && effects.blur > 0) passes.push(new BokehPass(scene, camera, { focus: effects.focus, aperture: effects.blur * 0.02, maxblur: effects.blur * 0.02 }));
+  return passes;
 }

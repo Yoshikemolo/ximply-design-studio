@@ -74,6 +74,10 @@ describe("the shared 3D scene", () => {
     expect(broken((s) => (s.textures[0].source = "https://example.com/a.png"))).toBe(false);
     expect(broken((s) => (s.nodes[4].rotation = [1, 1, 1, 1]))).toBe(false);
     expect(broken((s) => (s.view.camera = "nobody"))).toBe(false);
+    expect(broken((s) => (s.world.effects.bloom = 4))).toBe(false);
+    expect(broken((s) => (s.world.effects.occlusion = -0.1))).toBe(false);
+    expect(broken((s) => (s.world.effects.ground = 1))).toBe(false);
+    expect(broken((s) => (s.world.effects.grain = 0.5))).toBe(false);
   });
   it("refuses the same broken parts and layouts as the API", () => {
     const broken = (edit: (scene: any) => void) => { const scene = structuredClone(fixture); edit(scene); return validScene(scene); };

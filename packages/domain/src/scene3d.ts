@@ -119,12 +119,31 @@ export interface View3D {
   camera: string | null;
 }
 export const ENVIRONMENTS = ["studio", "soft", "none"] as const;
+/**
+ * What the rendered look adds over the lights (SC-0179): contact darkness where surfaces meet,
+ * a glow around what is brighter than white, a camera focus that blurs what is nearer or
+ * farther, and the shadow of the pieces on the ground below them.
+ */
+export interface Effects3D {
+  /** Strength of the darkness where surfaces meet, 0 for none, 1 for full. */
+  occlusion: number;
+  /** Strength of the glow, 0 for none. */
+  bloom: number;
+  /** Distance in metres from the eye that stays sharp, 0 for everything sharp. */
+  focus: number;
+  /** How much what is out of focus blurs, 0 to 1. */
+  blur: number;
+  /** The shadow of the pieces on the ground. */
+  ground: boolean;
+}
+export const NO_EFFECTS: Effects3D = { occlusion: 0, bloom: 0, focus: 0, blur: 0, ground: false };
 export interface World3D {
   environment: (typeof ENVIRONMENTS)[number];
   intensity: number;
   /** Null leaves what is behind see-through, so the page shows. */
   background: string | null;
   exposure: number;
+  effects?: Effects3D;
 }
 export interface Scene3D {
   version: 1;
@@ -365,7 +384,8 @@ const texture = record({ id: identity, name: text(150), source: (value) => typeo
 const packed: Field = (value) => typeof value === "string" && packedLength(value) >= 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(value);
 const mesh = record({ id: identity, positions: packed, indices: packed, normals: maybe(packed), uvs: maybe(packed), colors: maybe(packed), lines: maybe(packed) });
 const view = record({ position: tuple(coordinate, 3), target: tuple(coordinate, 3), fov: number(1, 170), orthographic: flag, camera: orNull(identity) });
-const world = record({ environment: oneOf(...ENVIRONMENTS), intensity: number(0, 20), background: orNull(color), exposure: number(0.01, 20) });
+const effects = record({ occlusion: number(0, 1), bloom: number(0, 3), focus: number(0, 1e6), blur: number(0, 1), ground: flag });
+const world = record({ environment: oneOf(...ENVIRONMENTS), intensity: number(0, 20), background: orNull(color), exposure: number(0.01, 20), effects: maybe(effects) });
 const PANES: Record<Layout3D["split"], number> = { single: 1, columns: 2, rows: 2, quad: 4 };
 const layout: Field = (value) => record({ split: oneOf(...Object.keys(PANES)), panes: list(record({ name: text(60, 1), view, shading: maybe(oneOf("wire", "outline", "solid", "material", "rendered")) }), 1, 4), main: whole(0, 3) })(value)
   && (value as Layout3D).panes.length === PANES[(value as Layout3D).split] && (value as Layout3D).main < (value as Layout3D).panes.length;

@@ -15,7 +15,7 @@ import { unpackFloats } from '../../domain/src/space3d';
 import { SHIFT_TURN, constrainMove, constrainScale } from '../../domain/src/constrain3d';
 import type { Matrix4 } from '../../domain/src/space3d';
 import { Stage, cameraOf, makeRenderer, shaped } from './stage';
-import { FaceGraph, faceGraph, matcap } from './looks';
+import { FaceGraph, effectPasses, faceGraph, matcap } from './looks';
 
 export type Shading = 'rendered' | 'material' | 'solid' | 'outline' | 'wire';
 export type Gizmo = 'select' | 'move' | 'turn' | 'size';
@@ -792,8 +792,24 @@ export class Viewport {
     // While edges are chosen the outline would hide them.
     this.outlinePass.selectedObjects = options.edgePick ? [] : this.chosen.flatMap((id) => this.stage.object(id) ?? []).filter((object) => !(object instanceof THREE.Light || object instanceof THREE.Camera));
   }
+  private effectsKey = '';
+  private effectPassList: Pass[] = [];
+  /** The passes of the rendered look, made again when what they show or the camera changes. */
+  private syncEffects(): void {
+    const full = this.options?.shading === 'rendered', effects = full ? this.scene?.world.effects : undefined;
+    const w = Math.max(1, Math.round(this.host.clientWidth * this.renderer.getPixelRatio())), h = Math.max(1, Math.round(this.host.clientHeight * this.renderer.getPixelRatio()));
+    const key = effects ? JSON.stringify(effects) + this.camera.uuid + w + 'x' + h : '';
+    if (key === this.effectsKey) return;
+    this.effectsKey = key;
+    for (const pass of this.effectPassList) { this.composer.removePass(pass); pass.dispose(); }
+    this.effectPassList = effects ? effectPasses(this.stage.scene, this.camera, w, h, effects) : [];
+    this.effectPassList.forEach((pass, at) => this.composer.insertPass(pass, 1 + at));
+  }
   private paint(): void {
     if (!this.scene || !this.options || !this.host.clientWidth) return;
+    // The ground of shadows belongs to the rendered look alone.
+    this.stage.catcher.visible = this.options.shading === 'rendered';
+    this.syncEffects();
     this.outlined();
     this.composer.render();
   }
@@ -822,7 +838,9 @@ export class Viewport {
     world.environmentIntensity = full ? scene.world.intensity : 1;
     // The colour behind the view is painted by the page, under a transparent picture, so that
     // the tone of the screen applied at the end does not darken it.
-    world.background = full && scene.world.background ? new THREE.Color(scene.world.background) : null;
+    // The effects of the rendered look do not keep a see-through ground, so with them on the
+    // colour behind is drawn in the scene; otherwise the page paints it under the picture.
+    world.background = full && scene.world.background ? new THREE.Color(scene.world.background) : full && this.effectPassList.length ? new THREE.Color(options.background) : null;
     this.renderer.domElement.style.background = options.background;
     this.renderer.toneMappingExposure = full ? scene.world.exposure : 1;
     // Lines and plain faces keep their very colours: tone belongs to the views that show light.

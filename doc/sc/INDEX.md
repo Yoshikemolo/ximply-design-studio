@@ -181,3 +181,4 @@
 | [SC-0176 — Shift and Alt on the handles of the 3D workspace](SC-0176.md) |
 | [SC-0177 — Sketch on a face, then extrude or revolve it](SC-0177.md) |
 | [SC-0178 — Shading of each view, the outline view and the page look](SC-0178.md) |
+| [SC-0179 — Effects of the rendered look](SC-0179.md) |

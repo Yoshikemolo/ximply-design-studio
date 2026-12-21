@@ -504,11 +504,20 @@ class View(Strict):
     camera: Identity | None = Field(...)
 
 
+class Effects(Strict):
+    occlusion: Annotated[Real, Field(ge=0, le=1)]
+    bloom: Annotated[Real, Field(ge=0, le=3)]
+    focus: Annotated[Real, Field(ge=0, le=1e6)]
+    blur: Annotated[Real, Field(ge=0, le=1)]
+    ground: Flag
+
+
 class World(Strict):
     environment: Literal['studio', 'soft', 'none']
     intensity: Annotated[Real, Field(ge=0, le=20)]
     background: Color | None = Field(...)
     exposure: Annotated[Real, Field(ge=0.01, le=20)]
+    effects: Effects | None = None
 
 
 PANES = {'single': 1, 'columns': 2, 'rows': 2, 'quad': 4}

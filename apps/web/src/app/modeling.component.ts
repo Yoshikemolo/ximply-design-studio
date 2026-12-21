@@ -1,6 +1,6 @@
 import { NgTemplateOutlet } from "@angular/common";
 import { AfterViewInit, Component, ElementRef, OnDestroy, QueryList, ViewChild, ViewChildren, computed, effect, input, signal, untracked } from "@angular/core";
-import { ENVIRONMENTS, MAP_SLOTS, SPHERE_KINDS, SphereKind, asSphere, View3D, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Vec3, nodeOf, withDescendants } from "../../../../packages/domain/src/scene3d";
+import { Effects3D, NO_EFFECTS, ENVIRONMENTS, MAP_SLOTS, SPHERE_KINDS, SphereKind, asSphere, View3D, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Vec3, nodeOf, withDescendants } from "../../../../packages/domain/src/scene3d";
 import { degreesFromQuat, quatFromDegrees } from "../../../../packages/domain/src/space3d";
 import { TurnAxis, drawingOutlines, drawingScale } from "../../../../packages/domain/src/drawing3d";
 import { gearFeature } from "../../../../packages/domain/src/gear3d";
@@ -711,5 +711,15 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   }
   setLight(key: keyof Light3D, event: Event, min = 0, max = 100000) { const node = this.modeling.active(), value = this.typed(event, min, max); if (node && value !== null) this.modeling.patchLight(node.id, { [key]: value }); }
   setCamera(key: "fov" | "size", event: Event, min: number, max: number) { const node = this.modeling.active(), value = this.typed(event, min, max); if (node && value !== null) this.modeling.patchCamera(node.id, { [key]: value }); }
+  effectsOf(world: { effects?: Effects3D }): Effects3D { return world.effects ?? NO_EFFECTS; }
+  /** An effect of the rendered look; the focus is typed in the unit of the workspace and kept in metres. */
+  setEffect(key: "occlusion" | "bloom" | "blur" | "focus", event: Event, max: number, scale = 1) {
+    const value = this.typed(event, 0, max * scale);
+    if (value === null) return;
+    const now = this.effectsOf(this.modeling.scene().world), next = { ...now, [key]: value / scale };
+    // Blur needs a distance to keep sharp: the middle of the view when none is set.
+    if (key === "blur" && value > 0 && !now.focus) { const view = this.modeling.scene().view; next.focus = +Math.hypot(...view.position.map((v, i) => v - view.target[i])).toFixed(3) || 3; }
+    this.modeling.patchWorld({ effects: next });
+  }
   setWorld(key: "intensity" | "exposure", event: Event, min: number, max: number) { const value = this.typed(event, min, max); if (value !== null) this.modeling.patchWorld({ [key]: value }); }
 }

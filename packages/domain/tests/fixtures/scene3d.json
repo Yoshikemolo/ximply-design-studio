@@ -628,7 +628,14 @@
     "environment": "studio",
     "intensity": 1,
     "background": null,
-    "exposure": 1
+    "exposure": 1,
+    "effects": {
+      "occlusion": 0.6,
+      "bloom": 0.4,
+      "focus": 3.5,
+      "blur": 0.3,
+      "ground": true
+    }
   },
   "layout": {
     "split": "columns",

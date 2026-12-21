@@ -230,6 +230,13 @@
           <label class="slider-row">{{ t("Exposure") }}<input type="range" min="0.1" max="3" step="0.05" [value]="world.exposure" (change)="setWorld('exposure', $event, 0.01, 20)" /><small>{{ world.exposure }}</small></label>
           <label class="wide-label toggle-row">{{ t("See-through background") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="!world.background" (change)="modeling.patchWorld({ background: checked($event) ? null : '#e8ecf2' })" /></label>
           @if (world.background) {<div class="property-grid"><label>{{ t("Background") }}<input type="color" [value]="world.background" (change)="modeling.patchWorld({ background: text($event) })" /></label></div>}
+          @let fx = effectsOf(world);
+          <div class="section-label section-break">{{ t("Effects of the render") }}</div>
+          <label class="slider-row">{{ t("Contact shadows") }}<input type="range" min="0" max="1" step="0.05" [value]="fx.occlusion" (change)="setEffect('occlusion', $event, 1)" /><small>{{ (fx.occlusion * 100).toFixed(0) }}%</small></label>
+          <label class="slider-row">{{ t("Glow of bright parts") }}<input type="range" min="0" max="3" step="0.1" [value]="fx.bloom" (change)="setEffect('bloom', $event, 3)" /><small>{{ fx.bloom }}</small></label>
+          <label class="slider-row">{{ t("Blur out of focus") }}<input type="range" min="0" max="1" step="0.05" [value]="fx.blur" (change)="setEffect('blur', $event, 1)" /><small>{{ (fx.blur * 100).toFixed(0) }}%</small></label>
+          @if (fx.blur > 0) {<div class="property-grid"><label>{{ t("Focus distance") }} ({{ modeling.settings().unit }})<input type="number" min="0" step="any" [value]="shown(fx.focus, unitScale())" (change)="setEffect('focus', $event, 1e6, unitScale())" /></label></div>}
+          <label class="wide-label toggle-row">{{ t("Shadow on the ground") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="fx.ground" (change)="modeling.patchWorld({ effects: { ...fx, ground: checked($event) } })" /></label>
           @if (modeling.paneShading(activePane()) !== "rendered") {<p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Choose Rendered in the view to see it as on the page.") }}</span></p>}
         </fieldset>
       @if (modeling.layer(); as layer) {

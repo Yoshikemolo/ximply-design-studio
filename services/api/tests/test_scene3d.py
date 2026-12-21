@@ -131,6 +131,10 @@ class SceneTests(unittest.TestCase):
             'light and shape': lambda s: s['nodes'][5].update(shape={'type': 'sphere', 'radius': 1, 'segments': 8, 'rings': 8}),
             'camera unknown': lambda s: s['view'].update(camera='nobody'),
             'too fine': lambda s: s['nodes'][2]['shape'].update(segments=100000),
+            'glow too strong': lambda s: s['world']['effects'].update(bloom=4),
+            'darkness below none': lambda s: s['world']['effects'].update(occlusion=-0.1),
+            'ground not a flag': lambda s: s['world']['effects'].update(ground=1),
+            'effect unknown': lambda s: s['world']['effects'].update(grain=0.5),
         }
         for name, edit in broken.items():
             with self.subTest(name), self.assertRaises(ValidationError):
