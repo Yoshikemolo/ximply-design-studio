@@ -11,6 +11,7 @@ services:
       XDS_ADMIN_CLIENT_SECRET: ${XDS_ADMIN_CLIENT_SECRET:?}
       XDS_TOKEN_KEY: ${XDS_TOKEN_KEY:?}
       XDS_MODEL_TIMEOUT_SECONDS: ${XDS_MODEL_TIMEOUT_SECONDS:-}
+      XDS_MODEL_3D_TIMEOUT_SECONDS: ${XDS_MODEL_3D_TIMEOUT_SECONDS:-}
       # No XDS_API_TOKEN: here only signed-in users store documents. Projects stay private, as
       # XDS_PROJECTS_SHARED is not set.
       XDS_MAX_STORAGE_MB: "8000"
