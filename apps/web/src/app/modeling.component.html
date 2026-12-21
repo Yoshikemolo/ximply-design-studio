@@ -236,7 +236,8 @@
       <div class="selected-kind"><span class="tool-mask small" style="--icon-file: url(/assets/icons/scene-3d.svg)"></span>{{ t("Scene") }}</div>
         @let world = modeling.scene().world;
         <fieldset [disabled]="!modeling.layer()">
-          <label class="wide-label">{{ t("Light from around") }}<select (change)="modeling.patchWorld({ environment: $any(text($event)) })">@for (item of environments; track item.id) {<option [value]="item.id" [selected]="item.id === world.environment">{{ t(item.label) }}</option>}</select></label>
+          <label class="wide-label">{{ t("Light from around") }}<select (change)="chooseEnvironment($event)">@for (item of environments; track item.id) {<option [value]="item.id" [selected]="item.id === world.environment">{{ t(item.label) }}</option>}</select></label>
+          @if (world.environment === "picture") {<div class="panel-buttons one"><button type="button" (click)="panoramaFile.click()">{{ t("Choose another panorama") }}</button></div>}
           <label class="slider-row">{{ t("Its strength") }}<input type="range" min="0" max="3" step="0.05" [value]="world.intensity" (change)="setWorld('intensity', $event, 0, 20)" /><small>{{ world.intensity }}</small></label>
           <label class="slider-row">{{ t("Exposure") }}<input type="range" min="0.1" max="3" step="0.05" [value]="world.exposure" (change)="setWorld('exposure', $event, 0.01, 20)" /><small>{{ world.exposure }}</small></label>
           <label class="wide-label toggle-row">{{ t("See-through background") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="!world.background" (change)="modeling.patchWorld({ background: checked($event) ? null : '#e8ecf2' })" /></label>
@@ -431,3 +432,4 @@
 }
 <input #modelFile type="file" hidden [accept]="accepts" (change)="readModel($event)" />
 <input #mapFile type="file" hidden accept="image/png,image/jpeg,image/webp" (change)="readMap($event)" />
+<input #panoramaFile type="file" hidden accept="image/png,image/jpeg,image/webp" (change)="readPanorama($event)" />

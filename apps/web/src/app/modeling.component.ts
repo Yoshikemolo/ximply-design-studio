@@ -1,6 +1,6 @@
 import { NgTemplateOutlet } from "@angular/common";
 import { AfterViewInit, Component, ElementRef, OnDestroy, QueryList, ViewChild, ViewChildren, computed, effect, input, signal, untracked } from "@angular/core";
-import { Effects3D, NO_EFFECTS, ENVIRONMENTS, MAP_SLOTS, SPHERE_KINDS, SphereKind, asSphere, View3D, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Vec3, nodeOf, withDescendants } from "../../../../packages/domain/src/scene3d";
+import { Effects3D, NO_EFFECTS, ENVIRONMENTS, MAP_SLOTS, type World3D, SPHERE_KINDS, SphereKind, asSphere, View3D, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Vec3, nodeOf, withDescendants } from "../../../../packages/domain/src/scene3d";
 import { degreesFromQuat, quatFromDegrees } from "../../../../packages/domain/src/space3d";
 import { TurnAxis, drawingOutlines, drawingScale } from "../../../../packages/domain/src/drawing3d";
 import { gearFeature } from "../../../../packages/domain/src/gear3d";
@@ -55,6 +55,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   @ViewChildren("pane") private paneHosts?: QueryList<ElementRef<HTMLElement>>;
   @ViewChild("modelFile") private modelFile?: ElementRef<HTMLInputElement>;
   @ViewChild("mapFile") private mapFile?: ElementRef<HTMLInputElement>;
+  @ViewChild("panoramaFile") panoramaFile?: ElementRef<HTMLInputElement>;
   /** One interactive view for each part of the divided screen. */
   private views: Viewport[] = [];
   private readonly alive = signal(0);
@@ -98,7 +99,15 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   readonly accepts = [...IMPORTS, "step", "stp"].map((format) => "." + format).join(",");
   readonly slots = MAP_SLOTS;
   readonly slotNames: Record<MapSlot, string> = { color: "Color", normal: "Relief (normal)", roughness: "Roughness", metalness: "Metal", occlusion: "Contact shadows", emissive: "Glow", displacement: "Displacement", opacity: "Opacity" };
-  readonly environments = ENVIRONMENTS.map((id) => ({ id, label: { studio: "Studio", soft: "Soft sky", none: "None" }[id] }));
+  readonly environments = ENVIRONMENTS.map((id) => ({ id, label: { studio: "Studio", soft: "Soft sky", picture: "Panorama picture", none: "None" }[id] }));
+  /** The light around: a panorama without a picture asks for one first. */
+  chooseEnvironment(event: Event) {
+    const field = event.target as HTMLSelectElement, kind = field.value as World3D["environment"];
+    if (this.modeling.setEnvironment(kind)) return;
+    field.value = this.modeling.scene().world.environment;
+    this.panoramaFile?.nativeElement.click();
+  }
+  readPanorama(event: Event) { const field = event.target as HTMLInputElement, file = field.files?.[0]; field.value = ""; if (file) void this.modeling.setPanorama(file); }
   readonly gizmos: readonly { id: Gizmo; label: string; icon: string; key: string }[] = [
     { id: "select", label: "Select", icon: "select", key: "Q" }, { id: "move", label: "Move", icon: "move-3d", key: "G" }, { id: "turn", label: "Rotate", icon: "rotate-3d", key: "R" }, { id: "size", label: "Scale", icon: "scale", key: "S" },
   ];

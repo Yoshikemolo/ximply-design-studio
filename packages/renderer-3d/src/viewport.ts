@@ -835,7 +835,7 @@ export class Viewport {
     if (plain) this.outline();
     if (outlines) this.drawOutlines(options);
     world.overrideMaterial = options.shading === 'solid' ? this.flat : options.shading === 'wire' && !plain ? this.wires : outlines ? this.blank : null;
-    this.stage.surround(this.renderer, options.shading === 'material' ? 'studio' : scene.world.environment);
+    this.stage.surround(this.renderer, options.shading === 'material' ? 'studio' : scene.world.environment, scene.world.picture);
     world.environmentIntensity = full ? scene.world.intensity : 1;
     // The colour behind the view is painted by the page, under a transparent picture, so that
     // the tone of the screen applied at the end does not darken it.

@@ -150,7 +150,7 @@ export class Stage {
       image.src = texture.source;
       this.pictures.set(texture.id, { stored: texture, image, ready });
     }
-    for (const id of this.pictures.keys()) if (!pictures.has(id)) this.pictures.delete(id);
+    for (const id of this.pictures.keys()) if (!pictures.has(id)) { this.pictures.delete(id); this.panoramas.get(id)?.texture.dispose(); this.panoramas.delete(id); }
     const used = new Set(next.materials.map((material) => material.id));
     for (const stored of next.materials) {
       const known = this.materials.get(stored.id);
@@ -208,9 +208,14 @@ export class Stage {
     object.removeFromParent();
     this.pieces.delete(id);
   }
-  /** Light from all around, made once for each renderer and kind. */
-  surround(renderer: THREE.WebGLRenderer, kind: Scene3D['world']['environment']): void {
+  /**
+   * Light from all around, made once for each renderer and kind. A panorama is made from its
+   * picture once it has loaded, and again when the picture changes (SC-0183); until then the
+   * scene has no light around.
+   */
+  surround(renderer: THREE.WebGLRenderer, kind: Scene3D['world']['environment'], panorama?: string): void {
     if (kind === 'none') { this.scene.environment = null; return; }
+    if (kind === 'picture') { this.scene.environment = this.panorama(renderer, panorama); return; }
     let texture = this.environments.get(kind);
     if (!texture) {
       const maker = new THREE.PMREMGenerator(renderer), room = kind === 'studio' ? new RoomEnvironment() : softRoom();
@@ -221,7 +226,26 @@ export class Stage {
     }
     this.scene.environment = texture;
   }
+  private panoramas = new Map<string, { source: string; texture: THREE.Texture }>();
+  private panorama(renderer: THREE.WebGLRenderer, id: string | undefined): THREE.Texture | null {
+    const picture = id ? this.pictures.get(id) : undefined;
+    if (!id || !picture?.image.complete || !picture.image.naturalWidth) return null;
+    const known = this.panoramas.get(id);
+    if (known?.source === picture.stored.source) return known.texture;
+    known?.texture.dispose();
+    const flat = new THREE.Texture(picture.image);
+    flat.mapping = THREE.EquirectangularReflectionMapping;
+    flat.colorSpace = THREE.SRGBColorSpace;
+    flat.needsUpdate = true;
+    const maker = new THREE.PMREMGenerator(renderer), texture = maker.fromEquirectangular(flat).texture;
+    maker.dispose();
+    flat.dispose();
+    this.panoramas.set(id, { source: picture.stored.source, texture });
+    return texture;
+  }
   dispose(): void {
+    for (const { texture } of this.panoramas.values()) texture.dispose();
+    this.panoramas.clear();
     for (const id of [...this.pieces.keys()]) this.drop(id);
     for (const { material } of this.materials.values()) { this.release(material); material.dispose(); }
     for (const texture of this.environments.values()) texture.dispose();
@@ -328,7 +352,7 @@ export class SceneCamera {
       ink: new THREE.LineBasicMaterial({ color: '#1b2330' }),
       wireInk: new THREE.LineBasicMaterial({ color: '#4b5a73' }),
     });
-    stage.surround(renderer, look === 'material' ? 'studio' : scene.world.environment);
+    stage.surround(renderer, look === 'material' ? 'studio' : scene.world.environment, scene.world.picture);
     renderer.toneMapping = full || look === 'material' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
     renderer.toneMappingExposure = full ? scene.world.exposure : 1;
     renderer.setPixelRatio(1);

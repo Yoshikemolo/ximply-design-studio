@@ -454,6 +454,19 @@ export class ModelingService {
         materials: scene.materials.map((item) => (item.id === material ? { ...item, maps: maps(item), ...(source && slot === "color" && !item.maps.color ? { color: "#ffffff" } : {}), ...(source && slot === "displacement" && !item.displacementScale ? { displacementScale: 0.05 } : {}) } : item)) });
     });
   }
+  /** A panorama, two units wide for one high, that lights the scene from all around (SC-0183); one step. */
+  async setPanorama(file: File): Promise<void> {
+    try {
+      const source = await pictureFile(file), id = newId();
+      this.change((scene) => pruneScene({ ...scene, textures: [...scene.textures, { id, name: file.name.slice(0, 150), source }], world: { ...scene.world, environment: "picture", picture: id } }));
+    } catch (error) { this.message.set(error instanceof Error ? error.message : "The picture cannot be read."); }
+  }
+  /** The light around chosen; a panorama with no picture yet waits for one. */
+  setEnvironment(kind: World3D["environment"]): boolean {
+    if (kind === "picture" && !this.scene().world.picture) return false;
+    this.patchWorld({ environment: kind });
+    return true;
+  }
   async setMapFromFile(material: string, slot: MapSlot, file: File): Promise<void> {
     try { this.setMap(material, slot, await pictureFile(file), file.name); } catch (error) { this.message.set(error instanceof Error ? error.message : "The picture cannot be read."); }
   }

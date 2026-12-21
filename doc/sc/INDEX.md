@@ -185,3 +185,4 @@
 | [SC-0180 — Importing STEP files](SC-0180.md) |
 | [SC-0181 — Lofts between sketched shapes](SC-0181.md) |
 | [SC-0182 — Lines drawn point by point in a sketch](SC-0182.md) |
+| [SC-0183 — Panorama light and smoothing of the effects](SC-0183.md) |

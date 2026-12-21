@@ -55,5 +55,6 @@ export const ES_3D: Record<string, string> = {
   "Effects of the render": "Efectos del render", "Glow of bright parts": "Brillo de las partes claras", "Blur out of focus": "Desenfoque fuera de foco", "Focus distance": "Distancia de enfoque", "Shadow on the ground": "Sombra en el suelo",
   "Loft": "Transición", "Draw the end shape: the loft joins it to the first one.": "Dibuja la forma final: la transición la une con la primera.", "Straight sides": "Lados rectos", "Join one shape to another drawn further along": "Une una forma con otra dibujada más adelante",
   "Lines": "Líneas", "Press to place each corner; press the first one again, or Enter, to close the shape. Shift keeps angles to multiples of 45°. Escape leaves the open line out.": "Pulsa para poner cada esquina; pulsa de nuevo la primera, o Intro, para cerrar la forma. Mayúsculas mantiene los ángulos en múltiplos de 45°. Escape descarta la línea abierta.", "Close the shape": "Cerrar la forma",
+  "Panorama picture": "Imagen panorámica", "Choose another panorama": "Elegir otra panorámica",
   "Turn the point of view": "Girar el punto de vista", "Drag, click an axis or use the arrow keys": "Arrastra, haz clic en un eje o usa las flechas", "Look along": "Mirar a lo largo de",
 };

@@ -703,7 +703,8 @@
       "focus": 3.5,
       "blur": 0.3,
       "ground": true
-    }
+    },
+    "picture": "t-pixel"
   },
   "layout": {
     "split": "columns",

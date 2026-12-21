@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import type { Pass } from 'three/addons/postprocessing/Pass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import type { Effects3D } from '../../domain/src/scene3d';
@@ -80,5 +81,7 @@ export function effectPasses(scene: THREE.Scene, camera: THREE.Camera, width: nu
   // Only what is brighter than white glows, as a lamp or a glowing material, not a lit surface.
   if (effects.bloom > 0) passes.push(new UnrealBloomPass(new THREE.Vector2(width, height), effects.bloom * 0.45, 0.18, 1.05));
   if (effects.focus > 0 && effects.blur > 0) passes.push(new BokehPass(scene, camera, { focus: effects.focus, aperture: effects.blur * 0.02, maxblur: effects.blur * 0.02 }));
+  // Passes draw to targets without the smoothing of the screen, so edges are smoothed again (SC-0183).
+  if (passes.length) { const smooth = new SMAAPass(); smooth.setSize(width, height); passes.push(smooth); }
   return passes;
 }

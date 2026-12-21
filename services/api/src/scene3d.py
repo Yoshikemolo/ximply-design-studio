@@ -526,11 +526,12 @@ class Effects(Strict):
 
 
 class World(Strict):
-    environment: Literal['studio', 'soft', 'none']
+    environment: Literal['studio', 'soft', 'picture', 'none']
     intensity: Annotated[Real, Field(ge=0, le=20)]
     background: Color | None = Field(...)
     exposure: Annotated[Real, Field(ge=0.01, le=20)]
     effects: Effects | None = None
+    picture: Identity | None = None
 
 
 PANES = {'single': 1, 'columns': 2, 'rows': 2, 'quad': 4}
@@ -585,6 +586,8 @@ class Scene(Strict):
             seen.add(node.id)
         if any(texture not in textures for material in self.materials for texture in material.maps.used()):
             raise ValueError('A material names a texture the scene does not have')
+        if (self.world.picture is not None and self.world.picture not in textures) or (self.world.environment == 'picture' and self.world.picture is None):
+            raise ValueError('The light around names a picture the scene does not have')
         cameras = {node.id for node in self.nodes if node.camera}
         views = [self.view, *(pane.view for pane in self.layout.panes)] if self.layout else [self.view]
         if any(view.camera is not None and view.camera not in cameras for view in views):

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { Layer, newLayer } from "../src/document";
 import { drawingOutlines, drawingPath, drawingProfile, drawingScale } from "../src/drawing3d";
-import { validScene } from "../src/scene3d";
+import { pruneScene, validScene } from "../src/scene3d";
 import { packNumbers } from "../src/space3d";
 
 /** Drawings of the page as the start of 3D pieces (FEAT-0014, SC-0171). */
@@ -75,6 +75,10 @@ describe("the shared 3D scene", () => {
     expect(broken((s) => (s.nodes[4].rotation = [1, 1, 1, 1]))).toBe(false);
     expect(broken((s) => (s.view.camera = "nobody"))).toBe(false);
     expect(broken((s) => (s.world.effects.bloom = 4))).toBe(false);
+    expect(broken((s) => (s.world.picture = "nothing"))).toBe(false);
+    expect(broken((s) => { delete s.world.picture; s.world.environment = "picture"; })).toBe(false);
+    expect(broken((s) => (s.world.environment = "hdr"))).toBe(false);
+    expect(broken((s) => (s.world.environment = "picture"))).toBe(true);
     expect(broken((s) => (s.world.effects.occlusion = -0.1))).toBe(false);
     expect(broken((s) => (s.world.effects.ground = 1))).toBe(false);
     expect(broken((s) => (s.world.effects.grain = 0.5))).toBe(false);
@@ -129,5 +133,15 @@ describe("the shared 3D scene", () => {
     // A thread may leave its depth out for the ISO metric one, or give it.
     expect(broken((s) => (features(s)[8].depth = 0.001))).toBe(true);
     edits.forEach((edit, index) => expect(broken(edit), `edit ${index}`).toBe(false));
+  });
+});
+
+describe("the panorama around a scene (SC-0183)", () => {
+  it("keeps the texture of the panorama when unused textures are dropped", () => {
+    const scene = structuredClone(JSON.parse(readFileSync(new URL("./fixtures/scene3d.json", import.meta.url), "utf8")));
+    scene.materials.forEach((material: { maps: Record<string, string> }) => (material.maps = {}));
+    expect(pruneScene(scene).textures.map((texture: { id: string }) => texture.id)).toEqual([scene.world.picture]);
+    delete scene.world.picture;
+    expect(pruneScene(scene).textures).toEqual([]);
   });
 });
