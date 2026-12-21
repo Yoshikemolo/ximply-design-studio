@@ -16,7 +16,7 @@ capability_status: "local-preview"
 
 # Unreleased — Pending changes
 
-Changes after 0.27.2 are recorded here until the next release.
+Changes after 0.27.3 are recorded here until the next release.
 
 ## Breaking changes
 
@@ -32,7 +32,7 @@ None.
 
 ## Fixes
 
-- Generate 3D object no longer fails with "The 3D object the model answered with does not follow the format" when the model writes points one by one, such as a lathe profile as `[[0.1, 0], [0.12, 0.3]]`: such lists are read as the flat list they stand for, in the API and in the editor, and a point with the wrong count of numbers is still refused. The skill sent to the model is now version 2 and says that every list of points is one flat list of numbers (SC-0174).
+None.
 
 ## Security
 

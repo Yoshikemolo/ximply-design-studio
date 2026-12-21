@@ -5,6 +5,7 @@ Application data and bundled Markdown are generated; do not edit them.
 
 [Unreleased](doc/changelog/Unreleased.md)
 
+- [0.27.3 — Generate 3D object reads point lists written point by point](doc/changelog/0.27.3.md)
 - [0.27.2 — AI Tools shows the progress, cancel button and outcome of 3D requests](doc/changelog/0.27.2.md)
 - [0.27.1 — The stroke of a 3D object in Drawing colours and widens its wireframe and outline lines on the page](doc/changelog/0.27.1.md)
 - [0.27.0 — Lines drawn point by point in sketches, Shift at 45 degrees, a panorama picture as the light around, and smoother edges with effects](doc/changelog/0.27.0.md)
