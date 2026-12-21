@@ -13,7 +13,7 @@ import { translate } from "./i18n";
 import { ViewGizmoComponent } from "./view-gizmo.component";
 import type { Combine } from "../../../../packages/domain/src/combine3d";
 import type { EdgeQuery, Feature3D, Operation, SketchPlane } from "../../../../packages/domain/src/part3d";
-import { RingSize, resizeRing, ringSize, sizeLabels, Ring, SNAP_KINDS, Segment, SnapKind, circle, facePlane, fromPlane, moveRing, polygon, rectangle, ringAt, ringSides, sketchOutlines, snapTargets, snapTo, tangentRadius, toPlane, usable, addPathPoint, closePath } from "../../../../packages/domain/src/sketch3d";
+import { RingSize, resizeRing, ringSize, sizeLabels, Ring, SNAP_KINDS, Segment, SnapKind, circle, facePlane, fromPlane, moveRing, polygon, rectangle, ringAt, ringSides, sketchOutlines, snapTargets, snapTo, tangentRadius, toPlane, usable, addPathPoint, closePath, constrain45 } from "../../../../packages/domain/src/sketch3d";
 import { LIGHT_NAMES, MATERIAL_PRESETS, ModelingService, PRIMITIVE_NAMES } from "./modeling.service";
 
 interface Row { node: Node3D; depth: number; children: boolean; open: boolean }
@@ -154,7 +154,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
         pick: (id, add) => { this.activePane.set(index); this.sceneChosen.set(false); this.modeling.pick(id, add); }, drag: (delta, done, copy) => this.modeling.drag(delta, done, copy),
         edge: (point) => { this.activePane.set(index); const tool = this.featureTool(); if (tool?.kind === "thread") this.featureTool.set({ ...tool, points: [...point] }); else this.chooseEdge(point); },
         face: (point, normal) => { this.activePane.set(index); if (this.featureTool()) this.toolFace(point, normal); else this.chooseFace(point, normal); },
-        sketch: (phase, point) => { this.activePane.set(index); this.sketchAt(phase, point); },
+        sketch: (phase, point, shift) => { this.activePane.set(index); this.sketchAt(phase, point, shift); },
         depth: (value) => this.dragDepth(value),
         view: (view) => { const layout = this.modeling.layout(); if (!(index === layout.main ? this.modeling.scene().view : layout.panes[index]?.view)?.camera) this.modeling.paneView(index, view); },
       }));
@@ -456,7 +456,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
    * Points snap, within a few pixels, to corners, middles, crossings and centres of the sketch
    * and of the face, and a circle to a side it touches. The Move tool drags a whole shape.
    */
-  sketchAt(phase: "down" | "move" | "up", point: Vec3) {
+  sketchAt(phase: "down" | "move" | "up", point: Vec3, shift = false) {
     const sketch = this.sketch();
     if (!sketch?.plane || sketch.stage !== "draw") return;
     const plane = sketch.plane, raw = toPlane(plane, point), reach = 10 * (this.view?.unitsPerPixel(sketch.id, point) ?? 0.01), kinds = this.snapKinds();
@@ -486,7 +486,10 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
       if (phase === "up") this.snapMark.set(null);
       return;
     }
-    const at = snapped(raw);
+    // With Shift, a segment of a line keeps to multiples of 45 degrees from the last corner.
+    const last: [number, number] | null = shape === "line" && shift && open.length ? [open[open.length - 2], open[open.length - 1]] : null;
+    const at = last ? constrain45(last, raw) : snapped(raw);
+    if (last) this.snapMark.set(null);
     if (shape === "line") {
       if (phase === "move") { this.sketch.set({ ...sketch, hover: at }); return; }
       if (phase !== "down") return;

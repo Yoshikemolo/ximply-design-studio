@@ -211,3 +211,12 @@ export function addPathPoint(path: readonly number[], at: [number, number], reac
 export function closePath(path: readonly number[]): Ring | null {
   return path.length >= 6 && usable(path as Ring) ? [...path] : null;
 }
+/**
+ * A point moved onto the nearest direction from another that is a multiple of 45 degrees, at the
+ * same distance along it, as Shift constrains a segment in Illustrator.
+ */
+export function constrain45(from: [number, number], to: [number, number]): [number, number] {
+  const dx = to[0] - from[0], dy = to[1] - from[1], step = Math.PI / 4;
+  const angle = Math.round(Math.atan2(dy, dx) / step) * step, along = dx * Math.cos(angle) + dy * Math.sin(angle);
+  return [from[0] + Math.cos(angle) * along, from[1] + Math.sin(angle) * along];
+}

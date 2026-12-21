@@ -59,7 +59,8 @@ export interface ViewportEvents {
   /** While a face is being chosen: a press on the piece, with the point and the direction of its face in the coordinates of its shape. */
   face?(point: Vec3, normal: Vec3): void;
   /** While sketching: a press, a move or a release on the plane of the sketch, in the coordinates of the shape. */
-  sketch?(phase: 'down' | 'move' | 'up', point: Vec3): void;
+  /** A point of the sketch plane under the pointer; shift is held to constrain, as in Illustrator. */
+  sketch?(phase: 'down' | 'move' | 'up', point: Vec3, shift: boolean): void;
   /** The arrow of an extrusion dragged: how far along the normal of the sketch its tip is, in the coordinates of the shape. */
   depth?(value: number, done: boolean): void;
 }
@@ -166,7 +167,7 @@ export class Viewport {
       if (this.depthDrag) { const value = this.alongNormal(event.clientX, event.clientY); if (value !== null) this.events.depth?.(value, false); }
       else if (this.options?.extrude) canvas.style.cursor = this.onArrow(event.clientX, event.clientY) ? 'grab' : '';
     });
-    canvas.addEventListener('pointermove', (event) => { if (this.options?.edgePick && !event.buttons) this.hover(event.clientX, event.clientY); else if (this.hovered && !this.options?.edgePick) this.hover(-1e6, -1e6); if (this.sketching || this.options?.sketch?.drawing) { const point = this.onSketch(event.clientX, event.clientY); if (point) this.events.sketch?.('move', point); } });
+    canvas.addEventListener('pointermove', (event) => { if (this.options?.edgePick && !event.buttons) this.hover(event.clientX, event.clientY); else if (this.hovered && !this.options?.edgePick) this.hover(-1e6, -1e6); if (this.sketching || this.options?.sketch?.drawing) { const point = this.onSketch(event.clientX, event.clientY); if (point) this.events.sketch?.('move', point, event.shiftKey); } });
     host.ownerDocument.addEventListener('keydown', watch);
     host.ownerDocument.addEventListener('keyup', watch);
     this.unwatch = () => { host.ownerDocument.removeEventListener('keydown', watch); host.ownerDocument.removeEventListener('keyup', watch); };
@@ -295,7 +296,7 @@ export class Viewport {
     }
     if (event.button === 0 && this.options?.sketch?.drawing) {
       const point = this.onSketch(event.clientX, event.clientY);
-      if (point) { this.sketching = true; this.orbit.enabled = false; this.events.sketch?.('down', point); }
+      if (point) { this.sketching = true; this.orbit.enabled = false; this.events.sketch?.('down', point, event.shiftKey); }
     }
     if (event.button === 0 && event.isPrimary) this.press = { x: event.clientX, y: event.clientY, add: event.shiftKey || event.ctrlKey || event.metaKey };
   };
@@ -305,7 +306,7 @@ export class Viewport {
     this.press = undefined;
     if (this.depthDrag) { this.depthDrag = false; this.orbit.enabled = true; const value = this.alongNormal(event.clientX, event.clientY); if (value !== null) this.events.depth?.(value, true); return; }
     // A drawing drag ends wherever it ends; everything else below is a press that did not move.
-    if (this.sketching) { this.sketching = false; this.orbit.enabled = true; const point = this.onSketch(event.clientX, event.clientY); if (point) this.events.sketch?.('up', point); return; }
+    if (this.sketching) { this.sketching = false; this.orbit.enabled = true; const point = this.onSketch(event.clientX, event.clientY); if (point) this.events.sketch?.('up', point, event.shiftKey); return; }
     if (!press || this.dragging || this.handles.axis || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) return;
     if (this.options?.facePick) { const face = this.faceAt(event.clientX, event.clientY); if (face) this.events.face?.(face.point, face.normal); return; }
     // Choosing edges takes the presses: one on an edge of the piece chooses it, others do nothing.

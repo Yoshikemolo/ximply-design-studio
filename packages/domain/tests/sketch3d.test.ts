@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { addPathPoint, circle, closePath, facePlane, fromPlane, planeY, rectangle, sketchOutlines, toPlane, usable } from "../src/sketch3d";
+import { addPathPoint, circle, closePath, constrain45, facePlane, fromPlane, planeY, rectangle, sketchOutlines, toPlane, usable } from "../src/sketch3d";
 
 /** Sketches on faces (SC-0177), with Three.js as the oracle for planes. */
 describe("sketch planes", () => {
@@ -100,5 +100,17 @@ describe("lines drawn point by point (SC-0182)", () => {
     expect(closePath([0, 0, 2, 0, 2, 1])).toEqual([0, 0, 2, 0, 2, 1]);
     expect(closePath([0, 0, 2, 0])).toBeNull();
     expect(closePath([0, 0, 1, 1, 2, 2])).toBeNull();
+  });
+});
+
+describe("segments constrained with Shift (SC-0182)", () => {
+  it("keeps to the nearest multiple of 45 degrees at the same distance along it", () => {
+    const near = (actual: number[], expected: number[]) => actual.forEach((value, i) => expect(value).toBeCloseTo(expected[i], 9));
+    near(constrain45([0, 0], [2, 0.3]), [2, 0]);
+    near(constrain45([1, 1], [1.2, 4]), [1, 4]);
+    // About 40 degrees becomes 45, projected onto that direction.
+    const to: [number, number] = [Math.cos((40 * Math.PI) / 180), Math.sin((40 * Math.PI) / 180)], along = Math.cos((5 * Math.PI) / 180);
+    near(constrain45([0, 0], to), [along * Math.SQRT1_2, along * Math.SQRT1_2]);
+    near(constrain45([0, 0], [-3, -0.2]), [-3, 0]);
   });
 });
