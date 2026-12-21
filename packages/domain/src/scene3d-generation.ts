@@ -4,7 +4,7 @@ import type { Box } from "./rasterize";
 
 /**
  * Generate 3D object from selection (SC-0174): the format a model answers in, as the versioned
- * skill services/api/src/skills/scene3d-from-drawing.v1.md describes it, and how an answer
+ * skill services/api/src/skills/scene3d-from-drawing.v2.md describes it, and how an answer
  * becomes pieces of a scene. The service checks the same rules (services/api/src/scene_generation.py);
  * the editor checks them again, since an answer is untrusted data: it is read as JSON only,
  * nothing in it is run or fetched, and words inside it are only names.
@@ -97,8 +97,17 @@ function list(value: unknown, where: string, least: number, most: number): unkno
   if (!Array.isArray(value) || value.length < least || value.length > most) fail(where, `A list of ${least} to ${most} items is expected`);
   return value as unknown[];
 }
+/**
+ * Points come as one flat list of numbers; a list of whole points, such as [[x, y], [x, y]], is
+ * read as the same flat list, since models often answer that way. Mixed lists are refused.
+ */
+function flat(value: unknown, where: string, width: number): unknown {
+  if (!Array.isArray(value) || !value.length || !value.every(Array.isArray)) return value;
+  value.forEach((item: unknown[], index) => { if (item.length !== width) fail(`${where}.${index}`, `A point has ${width} numbers`); });
+  return (value as unknown[][]).flat();
+}
 function points(value: unknown, where: string, width: number, least: number, most: number): number[] {
-  const values = list(value, where, least * width, most * width);
+  const values = list(flat(value, where, width), where, least * width, most * width);
   if (values.length % width) fail(where, "The numbers do not form whole points");
   return values.map((item, index) => real(item, `${where}.${index}`));
 }
@@ -142,7 +151,7 @@ function shapeOf(value: unknown, where: string): GeneratedShape {
     }
     case "mesh": {
       const s = shape(["positions", "indices"]), positions = points(s.positions, `${where}.positions`, 3, 3, L.meshCorners), corners = positions.length / 3;
-      const indices = list(s.indices, `${where}.indices`, 3, 3 * L.meshTriangles).map((item, index) => count(item, `${where}.indices.${index}`, corners - 1));
+      const indices = list(flat(s.indices, `${where}.indices`, 3), `${where}.indices`, 3, 3 * L.meshTriangles).map((item, index) => count(item, `${where}.indices.${index}`, corners - 1));
       if (indices.length % 3) fail(`${where}.indices`, "A mesh must have whole triangles");
       return { type, positions, indices };
     }

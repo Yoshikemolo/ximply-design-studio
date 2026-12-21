@@ -5,7 +5,7 @@ import { emptyScene, newMaterial, newNode, validScene, type Scene3D } from '../s
 import { unpackFloats, unpackIndices } from '../src/space3d';
 
 /** SC-0174: the format of Generate 3D object from selection, read strictly and turned into pieces of a scene. */
-const skill = readFileSync(new URL('../../../services/api/src/skills/scene3d-from-drawing.v1.md', import.meta.url), 'utf8');
+const skill = readFileSync(new URL('../../../services/api/src/skills/scene3d-from-drawing.v2.md', import.meta.url), 'utf8');
 /** The complete example the skill gives the model, as the model would answer it. */
 function example(): Record<string, any> {
   const text = skill.split('## Example')[1].split('## What to take from the user')[0];
@@ -41,6 +41,14 @@ describe('reading an answer', () => {
     for (const change of changes) { const value = example(); change(value); refused(value); }
     refused(JSON.parse('{"format": "xds-scene3d-generation", "version": 1, "name": "A", "pieces": [{"id": "a", "name": "A"}], "__proto__": {"polluted": true}}'));
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+  it('reads points given one by one as the flat list, and refuses points of the wrong size', () => {
+    expect(parseGeneration(minimal({ shape: { type: 'lathe', profile: [[0.1, 0], [0.12, 0.3], [0.05, 0.6]] } })).pieces[0].shape).toEqual({ type: 'lathe', profile: [0.1, 0, 0.12, 0.3, 0.05, 0.6], angle: 360 });
+    const outline = parseGeneration(minimal({ shape: { type: 'extrude', depth: 0.1, outlines: [{ points: [[0, 0], [1, 0], [0, 1]], holes: [[[0.1, 0.1], [0.2, 0.1], [0.1, 0.2]]] }] } })).pieces[0].shape as { outlines: { points: number[]; holes: number[][] }[] };
+    expect(outline.outlines[0]).toEqual({ points: [0, 0, 1, 0, 0, 1], holes: [[0.1, 0.1, 0.2, 0.1, 0.1, 0.2]] });
+    expect(parseGeneration(minimal({ shape: { type: 'mesh', positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices: [[0, 1, 2]] } })).pieces[0].shape).toEqual({ type: 'mesh', positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], indices: [0, 1, 2] });
+    for (const shape of [{ type: 'lathe', profile: [[0.1, 0, 1], [0.12, 0.3, 1]] }, { type: 'lathe', profile: [[0.1, 0], 0.12, 0.3] },
+      { type: 'lathe', profile: [[-0.1, 0], [0.1, 1]] }, { type: 'sweep', radius: 0.1, path: [[0, 0], [1, 1]] }]) refused(minimal({ shape }));
   });
   it('wants finite numbers within their bounds and of their kind', () => {
     for (const piece of [{ position: [0, 1001, 0] }, { scale: [1, 0, 1] }, { scale: [-1, 1, 1] }, { rotation: [0, 400, 0] }, { position: [0, true, 0] }, { position: [0, '1', 0] },

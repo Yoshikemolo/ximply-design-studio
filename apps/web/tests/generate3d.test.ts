@@ -30,7 +30,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-const skill = readFileSync('services/api/src/skills/scene3d-from-drawing.v1.md', 'utf8');
+const skill = readFileSync('services/api/src/skills/scene3d-from-drawing.v2.md', 'utf8');
 function example(): Record<string, any> {
   const text = skill.split('## Example')[1].split('## What to take from the user')[0];
   return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));

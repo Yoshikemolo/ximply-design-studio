@@ -11,13 +11,13 @@ import math
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, model_validator
 
 from .identity import IdentityError
 from .scene3d import Real
 
 LOG = logging.getLogger('xds.agent_tools')
-SKILL_VERSION = 1
+SKILL_VERSION = 2
 SKILL_PATH = Path(__file__).resolve().parent / 'skills' / f'scene3d-from-drawing.v{SKILL_VERSION}.md'
 FORMAT = 'xds-scene3d-generation'
 
@@ -69,13 +69,24 @@ Scale = Annotated[list[Size], Field(min_length=3, max_length=3)]
 Turn = Annotated[list[Annotated[Real, Field(ge=-360, le=360)]], Field(min_length=3, max_length=3)]
 
 
+def flatten(width: int):
+    """Reads a list of whole points, such as [[x, y], [x, y]], as one flat list; mixed lists are left to fail."""
+    def read(value):
+        if isinstance(value, list) and value and all(isinstance(item, list) for item in value):
+            if any(len(item) != width for item in value):
+                raise ValueError(f'A point has {width} numbers')
+            return [number for item in value for number in item]
+        return value
+    return BeforeValidator(read)
+
+
 def points(width: int, least: int, most: int):
-    """A flat list of whole points of `width` numbers, from least to most of them."""
+    """A flat list of whole points of `width` numbers, from least to most of them, or a list of those points."""
     def check(values: list[float]) -> list[float]:
         if len(values) % width:
             raise ValueError('The numbers do not form whole points')
         return values
-    return Annotated[list[Coordinate], Field(min_length=least * width, max_length=most * width), AfterValidator(check)]
+    return Annotated[list[Coordinate], Field(min_length=least * width, max_length=most * width), flatten(width), AfterValidator(check)]
 
 
 class Strict(BaseModel):
@@ -157,7 +168,7 @@ class Sweep(Strict):
 class Mesh(Strict):
     type: Literal['mesh']
     positions: points(3, 3, MAX_MESH_CORNERS)
-    indices: Annotated[list[Annotated[int, Field(strict=True, ge=0)]], Field(min_length=3, max_length=3 * MAX_MESH_TRIANGLES)]
+    indices: Annotated[list[Annotated[int, Field(strict=True, ge=0)]], Field(min_length=3, max_length=3 * MAX_MESH_TRIANGLES), flatten(3)]
 
     @model_validator(mode='after')
     def whole_triangles(self):

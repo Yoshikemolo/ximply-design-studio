@@ -60,6 +60,8 @@ class FormatTests(unittest.TestCase):
         text = skill_text()
         self.assertIn('xds-scene3d-generation', text)
         self.assertIn('version 1', text)
+        self.assertIn('skill version 2', text)
+        self.assertIn('one flat list of plain numbers', text)
         for limit in ('At most 200 pieces, 64 materials and 16 textures', 'at most 16 levels of links', 'at most 50000'):
             self.assertIn(limit, text)
 
@@ -86,6 +88,19 @@ class FormatTests(unittest.TestCase):
             value = copy.deepcopy(whole)
             change(value)
             refused(self, value)
+
+    def test_points_given_one_by_one_read_as_the_flat_list(self):
+        nested = {'type': 'lathe', 'profile': [[0.1, 0], [0.12, 0.3], [0.05, 0.6]]}
+        self.assertEqual([0.1, 0, 0.12, 0.3, 0.05, 0.6], generation_from(json.dumps(minimal(shape=nested)))['pieces'][0]['shape']['profile'])
+        outline = {'type': 'extrude', 'depth': 0.1, 'outlines': [{'points': [[0, 0], [1, 0], [0, 1]], 'holes': [[[0.1, 0.1], [0.2, 0.1], [0.1, 0.2]]]}]}
+        shape = generation_from(json.dumps(minimal(shape=outline)))['pieces'][0]['shape']['outlines'][0]
+        self.assertEqual(([0, 0, 1, 0, 0, 1], [[0.1, 0.1, 0.2, 0.1, 0.1, 0.2]]), (shape['points'], shape['holes']))
+        mesh = {'type': 'mesh', 'positions': [[0, 0, 0], [1, 0, 0], [0, 1, 0]], 'indices': [[0, 1, 2]]}
+        self.assertEqual({'type': 'mesh', 'positions': [0, 0, 0, 1, 0, 0, 0, 1, 0], 'indices': [0, 1, 2]}, generation_from(json.dumps(minimal(shape=mesh)))['pieces'][0]['shape'])
+        for shape in ({'type': 'lathe', 'profile': [[0.1, 0, 1], [0.12, 0.3, 1]]}, {'type': 'lathe', 'profile': [[0.1, 0], 0.12, 0.3]},
+                      {'type': 'lathe', 'profile': [[-0.1, 0], [0.1, 1]]}, {'type': 'sweep', 'radius': 0.1, 'path': [[0, 0], [1, 1]]}):
+            with self.subTest(shape=shape):
+                refused(self, minimal(shape=shape))
 
     def test_numbers_must_be_finite_bounded_and_of_their_kind(self):
         for piece in ({'position': [0, 1001, 0]}, {'scale': [1, 0, 1]}, {'scale': [-1, 1, 1]}, {'rotation': [0, 400, 0]}, {'position': [0, True, 0]},
@@ -189,7 +204,7 @@ class RouteTests(unittest.TestCase):
         answer = self.call({'provider': 'openai', 'prompt': 'make it oak', 'selectionPng': DATA_URL})
         self.assertEqual(200, answer.status_code, answer.text)
         result = answer.json()
-        self.assertEqual(('scene3d', 1, 'openai', 'text-model', 'Round table'), (result['kind'], result['skill'], result['provider'], result['model'], result['generation']['name']))
+        self.assertEqual(('scene3d', 2, 'openai', 'text-model', 'Round table'), (result['kind'], result['skill'], result['provider'], result['model'], result['generation']['name']))
         [(used, images, prompt)] = self.provider.calls
         self.assertEqual((SECRET, [PNG]), (used, images))
         self.assertIn('xds-scene3d-generation', prompt)
