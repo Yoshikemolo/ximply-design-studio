@@ -377,6 +377,7 @@ Generated titles and paths only; authoritative content remains in each linked do
 - [SC-0179 — SC-0179 — Effects of the rendered look](sc/SC-0179.md)
 - [SC-0180 — SC-0180 — Importing STEP files](sc/SC-0180.md)
 - [SC-0181 — SC-0181 — Lofts between sketched shapes](sc/SC-0181.md)
+- [SC-0182 — SC-0182 — Lines drawn point by point in a sketch](sc/SC-0182.md)
 - [SEC-0001 — SEC-0001 — Identity and project isolation](sec/SEC-0001.md)
 - [SEC-0002 — SEC-0002 — Revocation and session lifetime](sec/SEC-0002.md)
 - [SEC-0003 — SEC-0003 — Plugin least privilege](sec/SEC-0003.md)

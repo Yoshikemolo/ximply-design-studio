@@ -24,7 +24,7 @@ None.
 
 ## New features
 
-None.
+- Lines in sketches: corners placed one press at a time, snapped like the other shapes, with a segment that follows the pointer; pressing the first corner, Enter or Close the shape closes the line into a shape, and Escape leaves an open line out (SC-0182).
 
 ## Improvements
 

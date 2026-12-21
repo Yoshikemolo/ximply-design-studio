@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { circle, facePlane, fromPlane, planeY, rectangle, sketchOutlines, toPlane, usable } from "../src/sketch3d";
+import { addPathPoint, circle, closePath, facePlane, fromPlane, planeY, rectangle, sketchOutlines, toPlane, usable } from "../src/sketch3d";
 
 /** Sketches on faces (SC-0177), with Three.js as the oracle for planes. */
 describe("sketch planes", () => {
@@ -77,5 +77,28 @@ describe("dimensions of sketch shapes", () => {
     // The lower left corner stays where it was.
     expect([Math.min(...wide.filter((_, i) => i % 2 === 0)), Math.min(...wide.filter((_, i) => i % 2 === 1))]).toEqual([1, 1]);
     expect(sizeLabels(square).map((label) => label.value)).toEqual([2, 1]);
+  });
+});
+
+describe("lines drawn point by point (SC-0182)", () => {
+  it("adds points, leaves out one on the last point and closes on the first", () => {
+    let state = addPathPoint([], [0, 0], 0.1);
+    state = addPathPoint(state.path, [1, 0], 0.1);
+    expect(addPathPoint(state.path, [1, 0], 0.1)).toEqual({ path: [0, 0, 1, 0], ring: null });
+    state = addPathPoint(state.path, [1, 1], 0.1);
+    // Within reach of the first point after three: the line closes into a triangle.
+    const closed = addPathPoint(state.path, [0.05, 0.02], 0.1);
+    expect(closed).toEqual({ path: [], ring: [0, 0, 1, 0, 1, 1] });
+  });
+  it("does not close two points, and drops a closed line without area", () => {
+    const two = addPathPoint([0, 0, 1, 0], [0, 0], 0.1);
+    expect(two.ring).toBeNull();
+    expect(two.path).toEqual([0, 0, 1, 0, 0, 0]);
+    expect(addPathPoint([0, 0, 1, 0, 2, 0], [0, 0], 0.1)).toEqual({ path: [], ring: null });
+  });
+  it("closes an open line as Enter does, only with an area", () => {
+    expect(closePath([0, 0, 2, 0, 2, 1])).toEqual([0, 0, 2, 0, 2, 1]);
+    expect(closePath([0, 0, 2, 0])).toBeNull();
+    expect(closePath([0, 0, 1, 1, 2, 2])).toBeNull();
   });
 });

@@ -13,7 +13,7 @@ import { translate } from "./i18n";
 import { ViewGizmoComponent } from "./view-gizmo.component";
 import type { Combine } from "../../../../packages/domain/src/combine3d";
 import type { EdgeQuery, Feature3D, Operation, SketchPlane } from "../../../../packages/domain/src/part3d";
-import { RingSize, resizeRing, ringSize, sizeLabels, Ring, SNAP_KINDS, Segment, SnapKind, circle, facePlane, fromPlane, moveRing, polygon, rectangle, ringAt, ringSides, sketchOutlines, snapTargets, snapTo, tangentRadius, toPlane, usable } from "../../../../packages/domain/src/sketch3d";
+import { RingSize, resizeRing, ringSize, sizeLabels, Ring, SNAP_KINDS, Segment, SnapKind, circle, facePlane, fromPlane, moveRing, polygon, rectangle, ringAt, ringSides, sketchOutlines, snapTargets, snapTo, tangentRadius, toPlane, usable, addPathPoint, closePath } from "../../../../packages/domain/src/sketch3d";
 import { LIGHT_NAMES, MATERIAL_PRESETS, ModelingService, PRIMITIVE_NAMES } from "./modeling.service";
 
 interface Row { node: Node3D; depth: number; children: boolean; open: boolean }
@@ -183,6 +183,9 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     if (this.dialog()) { if (event.key === "Escape") { this.dialog.set(null); return true; } return false; }
     if (this.edgeTool() && event.key === "Escape") { this.edgeTool.set(null); return true; }
     if (this.featureTool() && event.key === "Escape") { this.featureTool.set(null); return true; }
+    // A line being drawn: Enter closes it into a shape, Escape leaves it out and keeps the sketch.
+    if (this.sketch()?.path?.length && event.key === "Enter" && !(event.target as HTMLElement | null)?.closest?.("button, input, select")) { this.closeSketchLine(); return true; }
+    if (this.sketch()?.path?.length && event.key === "Escape") { this.sketch.set({ ...this.sketch()!, path: [], hover: null }); this.snapMark.set(null); return true; }
     if (this.sketch() && event.key === "Escape") { const sketch = this.sketch()!; this.sketch.set(sketch.stage === "extrude" || sketch.stage === "revolve" ? { ...sketch, stage: "draw" } : null); return true; }
     if (this.sketch() && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && this.sketch()!.rings.length) { this.undoSketchShape(); return true; }
     if (this.edgeTool() && event.key === "Enter" && !(event.target as HTMLElement | null)?.closest?.("button")) { this.applyEdges(); return true; }
@@ -370,6 +373,8 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     edges?: Segment[]; centre?: [number, number] | null;
     /** A shape being moved: which one, where it was, and the corner that snaps. */
     grab?: { index: number; ring: Ring; from: [number, number]; anchor: [number, number] } | null;
+    /** A line drawn point by point and not yet closed, and where the pointer is, for its next segment (SC-0182). */
+    path?: number[]; hover?: [number, number] | null;
     /** The first section of a loft, while its end is drawn on a plane further along the normal (SC-0181). */
     loftBase?: { plane: SketchPlane; ring: Ring } | null } | null>(null);
   readonly loftDistance = signal(0.2);
@@ -403,7 +408,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     this.sketch.set(null);
     await this.commitFeature(sketch.id, feature, sketch.editing);
   }
-  readonly sketchShape = signal<"rectangle" | "circle" | "polygon" | "move">("rectangle");
+  readonly sketchShape = signal<"rectangle" | "circle" | "polygon" | "line" | "move">("rectangle");
   /** The kinds of point a sketch snaps to, each switched on or off with its icon. */
   readonly snapKinds = signal<ReadonlySet<SnapKind>>(new Set(SNAP_KINDS));
   readonly snapMark = signal<{ point: Vec3; kind: SnapKind } | null>(null);
@@ -416,7 +421,15 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   readonly symmetric = signal(false);
   readonly revolveAxis = signal<"x" | "y">("y");
   readonly revolveAngle = signal(360);
-  readonly sketchShapes: readonly { id: "rectangle" | "circle" | "polygon" | "move"; label: string; icon: string }[] = [{ id: "rectangle", label: "Rectangle", icon: "sketch-rectangle" }, { id: "circle", label: "Circle", icon: "sketch-circle" }, { id: "polygon", label: "Polygon", icon: "sketch-polygon" }, { id: "move", label: "Move a shape", icon: "sketch-move" }];
+  readonly sketchShapes: readonly { id: "rectangle" | "circle" | "polygon" | "line" | "move"; label: string; icon: string }[] = [{ id: "rectangle", label: "Rectangle", icon: "sketch-rectangle" }, { id: "circle", label: "Circle", icon: "sketch-circle" }, { id: "polygon", label: "Polygon", icon: "sketch-polygon" }, { id: "line", label: "Lines", icon: "sketch-line" }, { id: "move", label: "Move a shape", icon: "sketch-move" }];
+  /** Closes the line being drawn into a shape, as Enter does; a line without area is dropped. */
+  closeSketchLine() {
+    const sketch = this.sketch();
+    if (!sketch?.path?.length) return;
+    const ring = closePath(sketch.path);
+    this.sketch.set({ ...sketch, path: [], hover: null, rings: ring ? [...sketch.rings, ring] : sketch.rings });
+    this.snapMark.set(null);
+  }
   readonly extrudeKinds: readonly { id: "add" | "cut" | "intersect" | "new"; label: string; icon: string }[] = [{ id: "add", label: "Add", icon: "union" }, { id: "cut", label: "Cut", icon: "subtract" }, { id: "intersect", label: "Intersect", icon: "intersect" }, { id: "new", label: "New part", icon: "part-3d" }];
   openSketch() {
     const node = this.modeling.active();
@@ -449,6 +462,9 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     const plane = sketch.plane, raw = toPlane(plane, point), reach = 10 * (this.view?.unitsPerPixel(sketch.id, point) ?? 0.01), kinds = this.snapKinds();
     const others = sketch.grab ? sketch.rings.filter((_, index) => index !== sketch.grab!.index) : sketch.rings;
     const targets = snapTargets(others, sketch.edges ?? [], sketch.centre ?? null, kinds);
+    // The points of a line being drawn are corners too: its first one closes it.
+    const open = sketch.path ?? [];
+    if (kinds.has("vertex")) for (let i = 0; i < open.length; i += 2) targets.push({ at: [open[i], open[i + 1]], kind: "vertex" });
     const snapped = (at: [number, number]): [number, number] => { const hit = snapTo(at, targets, reach); this.snapMark.set(hit ? { point: fromPlane(plane, ...hit.at), kind: hit.kind } : null); return hit ? hit.at : at; };
     const shape = this.sketchShape();
     if (shape === "move") {
@@ -471,6 +487,14 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
       return;
     }
     const at = snapped(raw);
+    if (shape === "line") {
+      if (phase === "move") { this.sketch.set({ ...sketch, hover: at }); return; }
+      if (phase !== "down") return;
+      const next = addPathPoint(open, at, reach);
+      this.sketch.set({ ...sketch, path: next.path, hover: next.path.length ? at : null, rings: next.ring ? [...sketch.rings, next.ring] : sketch.rings });
+      if (!next.path.length) this.snapMark.set(null);
+      return;
+    }
     if (phase === "down") { this.sketch.set({ ...sketch, start: at, draft: null }); return; }
     if (!sketch.start) return;
     const start = sketch.start;
@@ -519,6 +543,9 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     for (const ring of [...sketch.rings, ...(sketch.draft ? [sketch.draft] : [])]) draw(sketch.plane, ring);
     // The first section of a loft stays in sight while its end is drawn.
     if (sketch.loftBase) draw(sketch.loftBase.plane, sketch.loftBase.ring);
+    // A line being drawn stays open, with a segment to the pointer for the next point.
+    const open = [...(sketch.path ?? []), ...(sketch.path?.length && sketch.hover ? sketch.hover : [])];
+    for (let i = 0; i + 3 < open.length; i += 2) out.push(...fromPlane(sketch.plane, open[i], open[i + 1]), ...fromPlane(sketch.plane, open[i + 2], open[i + 3]));
     return out;
   }
   // ---- Measures and drawings of the page in a sketch ---------------------------------------------
