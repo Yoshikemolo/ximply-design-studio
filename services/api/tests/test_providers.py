@@ -325,6 +325,29 @@ class FormatTests(HostCase):
                     os.environ.pop('XDS_MODEL_TIMEOUT_SECONDS', None)
                 self.assertEqual({seconds}, {provider.timeout for provider in providers.default_providers().values()}, value)
 
+    def test_a_3d_object_has_twenty_minutes_unless_the_server_says_otherwise(self):
+        for value, seconds in ((None, 1200), ('', 1200), ('1500', 1500), ('30', 30), ('3600', 3600), ('29', 1200), ('3601', 1200), ('soon', 1200)):
+            with mock.patch.dict(os.environ, {} if value is None else {'XDS_MODEL_3D_TIMEOUT_SECONDS': value}):
+                if value is None:
+                    os.environ.pop('XDS_MODEL_3D_TIMEOUT_SECONDS', None)
+                self.assertEqual({seconds}, {provider.timeout_3d for provider in providers.default_providers().values()}, value)
+
+    def test_only_3d_requests_wait_longer_for_the_model(self):
+        waits: list[float] = []
+
+        def silent(_request, timeout):
+            waits.append(timeout)
+            raise TimeoutError
+        with mock.patch.dict(os.environ, {'XDS_MODEL_TIMEOUT_SECONDS': '600', 'XDS_MODEL_3D_TIMEOUT_SECONDS': '1500'}), mock.patch.object(providers, 'open_url', side_effect=silent):
+            for name, (adapter, _, _) in ADAPTERS.items():
+                provider = adapter(text_model='one')
+                for ask, wait in ((lambda: provider.build3d(TOKENS[name], [PNG], 'Build'), 1500), (lambda: provider.plan(TOKENS[name], [PNG], 'Plan'), 600)):
+                    waits.clear()
+                    with self.subTest(provider=name, wait=wait), self.assertRaises(IdentityError) as caught:
+                        ask()
+                    self.assertEqual((504, [wait]), (caught.exception.status, waits), name)
+                self.assertEqual(600, provider.patience())
+
     def test_a_claude_stream_that_never_ends_meets_its_deadline(self):
         class Dripping:
             def readline(self, _):

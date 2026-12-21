@@ -32,7 +32,7 @@ None.
 
 ## Fixes
 
-None.
+- Generate 3D object from selection now waits up to 20 minutes for the model, instead of the 10 minutes of other requests, so a reasoning model that thinks over a large object with parts is no longer cut off with "did not answer in time or is unreachable". The server can set this wait from 30 to 3600 seconds with `XDS_MODEL_3D_TIMEOUT_SECONDS`; other requests keep `XDS_MODEL_TIMEOUT_SECONDS` (SC-0174).
 
 ## Security
 

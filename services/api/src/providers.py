@@ -7,6 +7,7 @@ followed, so a token never reaches another host, and drawings are screened (SEC-
 """
 import base64
 import binascii
+import contextvars
 import copy
 import hashlib
 import http.client
@@ -40,6 +41,25 @@ def model_timeout() -> float:
         return seconds
     LOG.warning('XDS_MODEL_TIMEOUT_SECONDS must be a whole number from 30 to 1800; using %s', MODEL_TIMEOUT_SECONDS)
     return MODEL_TIMEOUT_SECONDS
+
+
+# Building a 3D object from a drawing is one long answer that a reasoning model thinks over before
+# it sends anything, so it is given longer than other requests (SC-0174).
+MODEL_3D_TIMEOUT_SECONDS = 1200
+# The wait of the request being served, when it differs from that of the provider.
+WAIT: contextvars.ContextVar[float | None] = contextvars.ContextVar('model_wait', default=None)
+
+
+def model_3d_timeout() -> float:
+    """Seconds a 3D request waits for a model, as XDS_MODEL_3D_TIMEOUT_SECONDS says, from 30 to 3600."""
+    try:
+        seconds = int(os.environ.get('XDS_MODEL_3D_TIMEOUT_SECONDS') or MODEL_3D_TIMEOUT_SECONDS)
+    except ValueError:
+        seconds = 0
+    if 30 <= seconds <= 3600:
+        return seconds
+    LOG.warning('XDS_MODEL_3D_TIMEOUT_SECONDS must be a whole number from 30 to 3600; using %s', MODEL_3D_TIMEOUT_SECONDS)
+    return MODEL_3D_TIMEOUT_SECONDS
 
 
 ProviderId = Literal['openai', 'anthropic', 'openrouter']
@@ -286,6 +306,8 @@ class HttpProvider:
         self.fast_image_models = self.image_models if image_model else fast_image_models(self.id)
         self.text_models = tuple(model.strip() for model in text_model.split(',')) if text_model else pools['text']
         self.timeout = model_timeout() if timeout is None else timeout
+        # A provider made with its own wait keeps it for 3D requests too.
+        self.timeout_3d = model_3d_timeout() if timeout is None else timeout
         # The model that last worked for each token, by digest, tried first next time.
         self.working: dict[tuple[str, str], str] = {}
         self.last_model = ''
@@ -331,10 +353,22 @@ class HttpProvider:
             return result
         raise IdentityError(502, self._no_model(refused))
 
+    def patience(self) -> float:
+        """How long the request being served waits for the model."""
+        return WAIT.get() or self.timeout
+
+    def longer(self, work: Callable[[], Any]) -> Any:
+        """Runs a 3D request with the wait of 3D requests."""
+        mark = WAIT.set(self.timeout_3d)
+        try:
+            return work()
+        finally:
+            WAIT.reset(mark)
+
     def _exchange(self, request: urllib.request.Request, read: Callable[[Any], Any]) -> Any:
         """Sends one request and reads its answer, turning every failure into a reason."""
         try:
-            with open_url(request, self.timeout) as answer:
+            with open_url(request, self.patience()) as answer:
                 return read(answer)
         except urllib.error.HTTPError as error:
             refusal = self._refusal(error)
@@ -412,8 +446,8 @@ class OpenAiProvider(HttpProvider):
 
     def build3d(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
         # JSON mode makes the answer one object; its fields are still checked here (SC-0174).
-        return self._pooled('text', token, self.text_models, lambda model: generation_from(
-            self._write(model, token, images, prompt, shaped={'text': {'format': {'type': 'json_object'}}})), on_model)
+        return self.longer(lambda: self._pooled('text', token, self.text_models, lambda model: generation_from(
+            self._write(model, token, images, prompt, shaped={'text': {'format': {'type': 'json_object'}}})), on_model))
 
     def _write(self, model: str, token: str, images: list[bytes], prompt: str, temperature: float | None = None, shaped: dict | None = None) -> str:
         content = [{'type': 'input_text', 'text': prompt}, *({'type': 'input_image', 'image_url': png_url(image)} for image in images)]
@@ -456,7 +490,7 @@ class AnthropicProvider(HttpProvider):
 
     def build3d(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
         # The skill asks for one JSON object; what comes back is checked field by field (SC-0174).
-        return self._written(token, images, prompt, generation_from, on_model)
+        return self.longer(lambda: self._written(token, images, prompt, generation_from, on_model))
 
     def _written(self, token: str, images: list[bytes], prompt: str, read: Callable[[str], Any], on_model: OnModel | None) -> Any:
         encoded = [base64.b64encode(image).decode() for image in images]
@@ -472,7 +506,7 @@ class AnthropicProvider(HttpProvider):
 
     def _message(self, answer) -> str:
         """The text of a streamed message: complete, within its size and within its time."""
-        deadline = time.monotonic() + self.timeout * 2
+        deadline = time.monotonic() + self.patience() * 2
         text, size, reason, ended = [], 0, None, False
         while not ended:
             line = answer.readline(MAX_TEXT_ANSWER + 1)
@@ -561,7 +595,7 @@ class OpenRouterProvider(HttpProvider):
 
     def build3d(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
         # A model that cannot keep to JSON is still checked field by field (SC-0174).
-        return self._written(token, images, prompt, generation_from, on_model, {'response_format': {'type': 'json_object'}})
+        return self.longer(lambda: self._written(token, images, prompt, generation_from, on_model, {'response_format': {'type': 'json_object'}}))
 
     def _written(self, token: str, images: list[bytes], prompt: str, read: Callable[[str], Any], on_model: OnModel | None, shaped: dict | None = None) -> Any:
         content = [{'type': 'text', 'text': prompt}, *({'type': 'image_url', 'image_url': {'url': png_url(image)}} for image in images)]
