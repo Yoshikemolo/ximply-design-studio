@@ -16,7 +16,7 @@ capability_status: "local-preview"
 
 # Unreleased — Pending changes
 
-Changes after 0.28.0 are recorded here until the next release.
+Changes after 0.28.1 are recorded here until the next release.
 
 ## Breaking changes
 
@@ -32,7 +32,7 @@ None.
 
 ## Fixes
 
-- The choice buttons of the Thread, Mirror and Pattern tools in the side panel of 3D Modeling no longer cut their words: they share the width of the panel and show their whole label. Each of them now has a tooltip, in the language of the interface, that says what it does (SC-0175).
+None.
 
 ## Security
 

@@ -5,6 +5,7 @@ Application data and bundled Markdown are generated; do not edit them.
 
 [Unreleased](doc/changelog/Unreleased.md)
 
+- [0.28.1 — The choices of the Thread, Mirror and Pattern tools show their labels and tooltips](doc/changelog/0.28.1.md)
 - [0.28.0 — Generate 3D object builds parametric parts with the solid kernel](doc/changelog/0.28.0.md)
 - [0.27.3 — Generate 3D object reads point lists written point by point](doc/changelog/0.27.3.md)
 - [0.27.2 — AI Tools shows the progress, cancel button and outcome of 3D requests](doc/changelog/0.27.2.md)
