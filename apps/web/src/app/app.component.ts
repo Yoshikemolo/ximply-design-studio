@@ -1547,6 +1547,17 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     if (planned) parts.push(this.t("If you ask for several objects, each one is a request and stays separate."));
     return parts.join(" ");
   }
+  /** What a 3D request is doing (SC-0174), in the same footer as the other requests. */
+  readonly generate3dPhases: Record<string, string> = {
+    idle: "", capturing: "Capturing the context…", sending: "Waiting for the model…", building: "Building the 3D object…",
+  };
+  generate3dModelNote(): string {
+    const tried = this.generate3d.tried();
+    if (!tried.length) return "";
+    const current = tried[tried.length - 1];
+    if (tried.length === 1) return this.t("Trying the best model to do this: {model}").replace("{model}", current);
+    return this.t("{previous} is not available; trying {model}").replace("{previous}", tried[tried.length - 2]).replace("{model}", current);
+  }
   agentProgressNote(): string {
     const progress = this.agent.progress();
     return progress && progress.total > 1 ? " " + this.t("{done} of {total}").replace("{done}", String(progress.done)).replace("{total}", String(progress.total)) : "";
