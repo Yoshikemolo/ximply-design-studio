@@ -32,7 +32,7 @@ None.
 
 ## Fixes
 
-None.
+- The choice buttons of the Thread, Mirror and Pattern tools in the side panel of 3D Modeling no longer cut their words: they share the width of the panel and show their whole label. Each of them now has a tooltip, in the language of the interface, that says what it does (SC-0175).
 
 ## Security
 
