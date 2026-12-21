@@ -186,3 +186,4 @@
 | [SC-0181 — Lofts between sketched shapes](SC-0181.md) |
 | [SC-0182 — Lines drawn point by point in a sketch](SC-0182.md) |
 | [SC-0183 — Panorama light and smoothing of the effects](SC-0183.md) |
+| [SC-0184 — Stroke of a 3D object for its lines on the page](SC-0184.md) |

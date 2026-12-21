@@ -425,3 +425,16 @@ export function validScene(value: unknown): value is Scene3D {
   if ([scene.view, ...(scene.layout?.panes.map((pane) => pane.view) ?? [])].some((view) => view.camera && !cameras.has(view.camera))) return false;
   return scene.meshes.every(validMesh);
 }
+
+/**
+ * The colour and width, in pixels of a picture drawn scale times the size of the object, of the
+ * lines of a 3D object on the page (SC-0184). Only the wireframe and outline looks of its main
+ * view draw lines, and they take the stroke of the object in the Drawing workspace: its colour,
+ * or the usual ink when it has none, and its width, or one pixel when it is zero. An object
+ * without a stroke keeps the usual thin lines.
+ */
+export function pageInk(object: { stroke: string; strokeWidth: number; scene3d?: Scene3D }, scale: number): { color: string; width: number } | undefined {
+  const scene = object.scene3d, look = scene?.layout?.panes[scene.layout.main]?.shading;
+  if ((look !== "wire" && look !== "outline") || (object.stroke === "none" && !(object.strokeWidth > 0))) return undefined;
+  return { color: object.stroke !== "none" ? object.stroke : look === "wire" ? "#4b5a73" : "#1b2330", width: object.strokeWidth > 0 ? object.strokeWidth * scale : 1 };
+}

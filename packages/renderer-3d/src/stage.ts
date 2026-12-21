@@ -4,6 +4,9 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { Camera3D, MapSlot, Material3D, Mesh3D, Node3D, Scene3D, Texture3D, View3D } from '../../domain/src/scene3d';
 import { nodeGeometry } from './geometry';
 
@@ -309,16 +312,21 @@ export function graphicsCard(renderer: THREE.WebGLRenderer): { name: string; sof
   return { name, software: /swiftshader|llvmpipe|softpipe|basic render|software/i.test(name) };
 }
 
+/**
+ * The colour and width, in pixels of the picture, of every line of the wireframe and outline
+ * looks on the page (SC-0184), taken from the stroke of the 3D object in the Drawing workspace.
+ */
+export interface PageInk { color: string; width: number }
 /** Draws pictures of scenes off screen: what a 3D object looks like on the page. */
 export class SceneCamera {
   private renderer?: THREE.WebGLRenderer;
   private stage?: Stage;
   /** A PNG by default; a quick WebP while the picture changes many times a second. */
-  async picture(scene: Scene3D, width: number, height: number, quick = false): Promise<string> {
+  async picture(scene: Scene3D, width: number, height: number, quick = false, ink?: PageInk): Promise<string> {
     const renderer = (this.renderer ??= makeRenderer()), stage = (this.stage ??= new Stage());
     stage.update(scene);
     await stage.ready();
-    this.draw(scene, width, height);
+    this.draw(scene, width, height, ink);
     return quick ? renderer.domElement.toDataURL('image/webp', 0.9) : renderer.domElement.toDataURL('image/png');
   }
   private copy?: HTMLCanvasElement;
@@ -327,9 +335,9 @@ export class SceneCamera {
    * The scene drawn at once, as a canvas the page paints directly while it turns: no picture is
    * encoded or decoded between frames. Textures still loading appear on a later frame.
    */
-  live(scene: Scene3D, width: number, height: number): HTMLCanvasElement {
+  live(scene: Scene3D, width: number, height: number, ink?: PageInk): HTMLCanvasElement {
     (this.stage ??= new Stage()).update(scene);
-    const source = this.draw(scene, width, height), copy = (this.copy ??= document.createElement('canvas'));
+    const source = this.draw(scene, width, height, ink), copy = (this.copy ??= document.createElement('canvas'));
     if (copy.width !== source.width || copy.height !== source.height) { copy.width = source.width; copy.height = source.height; }
     const context = copy.getContext('2d')!;
     context.clearRect(0, 0, copy.width, copy.height);
@@ -343,7 +351,7 @@ export class SceneCamera {
    * preview, as plain solids, as wires, or as outlines (edges and silhouettes, hidden lines left
    * out). The page shows through every look but the rendered one, which keeps its background.
    */
-  private draw(scene: Scene3D, width: number, height: number): HTMLCanvasElement {
+  private draw(scene: Scene3D, width: number, height: number, ink?: PageInk): HTMLCanvasElement {
     const renderer = (this.renderer ??= makeRenderer()), stage = this.stage!, look = pageLook(scene), full = look === 'rendered';
     const looks = (this.looks ??= {
       flat: new THREE.MeshMatcapMaterial({ color: '#c8ced8', matcap: matcap() }),
@@ -381,24 +389,29 @@ export class SceneCamera {
     if (look === 'outline' || look === 'wire') {
       // Edges and silhouettes, tested against the hidden faces drawn first; wires show every
       // edge of the mesh but the diagonals of flat four-sided faces, seen through as in the views.
-      const lines: THREE.LineSegments[] = [], eye = camera.position, ahead = camera.getWorldDirection(new THREE.Vector3()), flat = camera instanceof THREE.OrthographicCamera;
+      // With a stroke of its own, every line takes its colour and width; thin lines otherwise.
+      const fat = ink ? new LineMaterial({ color: new THREE.Color(ink.color).getHex(), linewidth: Math.max(0.5, ink.width), resolution: new THREE.Vector2(Math.max(1, Math.round(width)), Math.max(1, Math.round(height))) }) : null;
+      const lines: THREE.Object3D[] = [], eye = camera.position, ahead = camera.getWorldDirection(new THREE.Vector3()), flat = camera instanceof THREE.OrthographicCamera;
       stage.root.updateMatrixWorld(true);
-      stage.root.traverse((item) => {
-        if (!(item instanceof THREE.Mesh) || !item.visible) return;
+      // The pieces are listed first: thick lines are meshes too, and must not get lines of their own.
+      const pieces: THREE.Mesh[] = [];
+      stage.root.traverse((item) => { if (item instanceof THREE.Mesh && item.visible) pieces.push(item); });
+      for (const item of pieces) {
         const back = item.matrixWorld.clone().invert(), edges = new THREE.EdgesGeometry(item.geometry, look === 'wire' ? 0.05 : 30);
         const sharp = Array.from(edges.getAttribute('position').array as ArrayLike<number>), outline = look === 'wire' ? [] : faceGraph(item.geometry).silhouette(flat ? null : eye.clone().applyMatrix4(back), ahead.clone().transformDirection(back));
         edges.dispose();
-        const line = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([...sharp, ...outline], 3)), look === 'wire' ? looks.wireInk : looks.ink);
+        const line = fat ? new LineSegments2(new LineSegmentsGeometry().setPositions([...sharp, ...outline]), fat) : new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([...sharp, ...outline], 3)), look === 'wire' ? looks.wireInk : looks.ink);
         line.layers.set(5);
         item.add(line);
         lines.push(line);
-      });
+      }
       renderer.autoClear = false;
       camera.layers.set(5);
       renderer.render(world, camera);
       camera.layers.set(0);
       renderer.autoClear = true;
-      for (const line of lines) { line.removeFromParent(); line.geometry.dispose(); }
+      for (const line of lines) { line.removeFromParent(); (line as THREE.LineSegments).geometry.dispose(); }
+      fat?.dispose();
     }
     for (const light of lit) light.intensity *= 1e9;
     world.background = background;

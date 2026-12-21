@@ -28,7 +28,7 @@ None.
 
 ## Improvements
 
-None.
+- In the wireframe and outline looks, the stroke colour and width of a 3D object in Drawing set the colour and width of all its lines on the page; the 3D views keep their own lines (SC-0184).
 
 ## Fixes
 

@@ -380,6 +380,7 @@ Generated titles and paths only; authoritative content remains in each linked do
 - [SC-0181 — SC-0181 — Lofts between sketched shapes](sc/SC-0181.md)
 - [SC-0182 — SC-0182 — Lines drawn point by point in a sketch](sc/SC-0182.md)
 - [SC-0183 — SC-0183 — Panorama light and smoothing of the effects](sc/SC-0183.md)
+- [SC-0184 — SC-0184 — Stroke of a 3D object for its lines on the page](sc/SC-0184.md)
 - [SEC-0001 — SEC-0001 — Identity and project isolation](sec/SEC-0001.md)
 - [SEC-0002 — SEC-0002 — Revocation and session lifetime](sec/SEC-0002.md)
 - [SEC-0003 — SEC-0003 — Plugin least privilege](sec/SEC-0003.md)
