@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Literal, Protocol
 
 from .identity import IdentityError
+from .scene_generation import generation_from
 
 LOG = logging.getLogger('xds.agent_tools')
 
@@ -119,6 +120,7 @@ class Provider(Protocol):
     def edit_image(self, token: str, images: list[bytes], prompt: str, transparent: bool, on_model: OnModel | None = None, size: Surface | None = None, quality: Quality = 'balanced') -> bytes: ...
     def vectorize(self, token: str, image: bytes, prompt: str, temperature: float, on_model: OnModel | None = None) -> str: ...
     def plan(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict: ...
+    def build3d(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict: ...
 
 
 class NoRedirects(urllib.request.HTTPRedirectHandler):
@@ -408,11 +410,16 @@ class OpenAiProvider(HttpProvider):
     def plan(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
         return self._pooled('text', token, self.text_models, lambda model: plan_from(self._write(model, token, images, prompt)), on_model)
 
-    def _write(self, model: str, token: str, images: list[bytes], prompt: str, temperature: float | None = None) -> str:
+    def build3d(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
+        # JSON mode makes the answer one object; its fields are still checked here (SC-0174).
+        return self._pooled('text', token, self.text_models, lambda model: generation_from(
+            self._write(model, token, images, prompt, shaped={'text': {'format': {'type': 'json_object'}}})), on_model)
+
+    def _write(self, model: str, token: str, images: list[bytes], prompt: str, temperature: float | None = None, shaped: dict | None = None) -> str:
         content = [{'type': 'input_text', 'text': prompt}, *({'type': 'input_image', 'image_url': png_url(image)} for image in images)]
 
         def ask(settings: dict) -> dict:
-            return self._json(post(OPENAI + '/responses', {'model': model, **settings, 'input': [{'role': 'user', 'content': content}]},
+            return self._json(post(OPENAI + '/responses', {'model': model, **settings, **(shaped or {}), 'input': [{'role': 'user', 'content': content}]},
                                    {'Authorization': 'Bearer ' + token}), MAX_TEXT_ANSWER)
         try:
             answer = ask({} if temperature is None else {'temperature': temperature})
@@ -446,6 +453,10 @@ class AnthropicProvider(HttpProvider):
 
     def plan(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
         return self._written(token, images, prompt, plan_from, on_model)
+
+    def build3d(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
+        # The skill asks for one JSON object; what comes back is checked field by field (SC-0174).
+        return self._written(token, images, prompt, generation_from, on_model)
 
     def _written(self, token: str, images: list[bytes], prompt: str, read: Callable[[str], Any], on_model: OnModel | None) -> Any:
         encoded = [base64.b64encode(image).decode() for image in images]
@@ -548,11 +559,15 @@ class OpenRouterProvider(HttpProvider):
     def plan(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
         return self._written(token, images, prompt, plan_from, on_model)
 
-    def _written(self, token: str, images: list[bytes], prompt: str, read: Callable[[str], Any], on_model: OnModel | None) -> Any:
+    def build3d(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
+        # A model that cannot keep to JSON is still checked field by field (SC-0174).
+        return self._written(token, images, prompt, generation_from, on_model, {'response_format': {'type': 'json_object'}})
+
+    def _written(self, token: str, images: list[bytes], prompt: str, read: Callable[[str], Any], on_model: OnModel | None, shaped: dict | None = None) -> Any:
         content = [{'type': 'text', 'text': prompt}, *({'type': 'image_url', 'image_url': {'url': png_url(image)}} for image in images)]
 
         def call(model: str) -> Any:
-            answer = self._ask('/chat/completions', {'model': model, 'messages': [{'role': 'user', 'content': content}]}, token, MAX_TEXT_ANSWER)
+            answer = self._ask('/chat/completions', {'model': model, 'messages': [{'role': 'user', 'content': content}], **(shaped or {})}, token, MAX_TEXT_ANSWER)
             try:
                 choice = answer['choices'][0]
                 self._raise_inner(choice)

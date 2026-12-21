@@ -26,7 +26,7 @@ function ellipsePoints(center: Point, rx: number, ry: number): Point[] {
   return Array.from({length:64}, (_, i) => { const angle = i * Math.PI / 32; return {x:center.x + rx*Math.cos(angle), y:center.y + ry*Math.sin(angle)}; });
 }
 /** World-space contours of a layer, whatever kind it is. */
-function layerContours(layer: Layer): {points:Point[];closed:boolean}[] {
+export function layerContours(layer: Layer): {points:Point[];closed:boolean}[] {
   let contours: {points:Point[];closed:boolean}[];
   if (layer.curves) contours = layer.curves.map(path => ({points:flatten(path),closed:path.closed}));
   else if (layer.kind === "path" && !layer.collapsed) contours = [{points:layer.points,closed:false}];

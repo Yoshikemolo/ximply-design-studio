@@ -1,0 +1,124 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { Layer, newLayer } from "../src/document";
+import { drawingOutlines, drawingPath, drawingProfile, drawingScale } from "../src/drawing3d";
+import { validScene } from "../src/scene3d";
+import { packNumbers } from "../src/space3d";
+
+/** Drawings of the page as the start of 3D pieces (FEAT-0014, SC-0171). */
+const rect = (id: string, x: number, y: number, width: number, height: number): Layer => ({ ...newLayer("rectangle", id, { x, y }), width, height });
+const path = (id: string, points: { x: number; y: number }[], closed = false): Layer => ({ ...newLayer("path", id, { x: 0, y: 0 }), points, ...(closed ? { closed: true } : {}) }) as Layer;
+const pairs = (flat: readonly number[]) => Array.from({ length: flat.length / 2 }, (_, i) => [flat[2 * i], flat[2 * i + 1]]);
+const signedArea = (flat: readonly number[]) => pairs(flat).reduce((sum, [x, y], i, all) => { const [u, v] = all[(i + 1) % all.length]; return sum + x * v - u * y; }, 0) / 2;
+
+describe("drawings as 3D pieces", () => {
+  it("makes the longest side one metre about the middle of the drawing", () => {
+    expect(drawingScale([rect("a", 100, 50, 200, 100)])).toEqual({ x: 200, y: 100, scale: 1 / 200 });
+    expect(drawingScale([])).toBeNull();
+  });
+
+  it("turns a ring into one outline with its hole, and a shape in the hole into a solid again", () => {
+    const layers = [rect("outer", 0, 0, 100, 100), rect("hole", 25, 25, 50, 50), rect("island", 40, 40, 20, 20)];
+    const outlines = drawingOutlines(layers, drawingScale(layers)!);
+    expect(outlines).toHaveLength(2);
+    const [outer, island] = outlines;
+    expect(outer.holes).toHaveLength(1);
+    expect(island.holes).toHaveLength(0);
+    // Outlines turn counterclockwise and holes clockwise, with y up as in space.
+    expect(signedArea(outer.points)).toBeCloseTo(1, 6);
+    expect(signedArea(outer.holes[0])).toBeCloseTo(-0.25, 6);
+    expect(signedArea(island.points)).toBeCloseTo(0.04, 6);
+    // The page grows down and space grows up: the top of the page is the top of the piece.
+    const ys = pairs(outer.points).map(([, y]) => y);
+    expect(Math.max(...ys)).toBeCloseTo(0.5, 6);
+  });
+
+  it("leaves open paths out of the outlines", () => {
+    const line = path("line", [{ x: 0, y: 0 }, { x: 10, y: 10 }]);
+    expect(drawingOutlines([line], drawingScale([line])!)).toEqual([]);
+  });
+
+  it("turns a profile about the axis chosen, never behind it", () => {
+    const layers = [rect("cup", 100, 0, 50, 100)], place = drawingScale(layers)!;
+    for (const axis of ["left", "middle", "right"] as const) {
+      const profile = drawingProfile(layers, place, axis)!, xs = pairs(profile).map(([x]) => x);
+      expect(Math.min(...xs)).toBeGreaterThanOrEqual(0);
+      expect(Math.max(...xs)).toBeCloseTo(axis === "middle" ? 0.25 : 0.5, 6);
+    }
+    // About its middle only half turns, as both halves would make the same body.
+    const middle = pairs(drawingProfile(layers, place, "middle")!);
+    expect(middle.filter(([x]) => x === 0).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("follows a path in space as it is drawn, with fewer points when it has many", () => {
+    const points = Array.from({ length: 1000 }, (_, i) => ({ x: i, y: Math.sin(i / 50) * 100 }));
+    const wave = path("wave", points), result = drawingPath([wave], drawingScale([wave])!)!;
+    expect(result.closed).toBe(false);
+    expect(result.path.length / 3).toBeLessThanOrEqual(401);
+    expect(result.path.slice(-3)).toEqual([expect.closeTo(0.5, 6), expect.any(Number), 0]);
+    const square = rect("square", 0, 0, 10, 10);
+    expect(drawingPath([square], drawingScale([square])!)!.closed).toBe(true);
+  });
+});
+
+describe("the shared 3D scene", () => {
+  const fixture = JSON.parse(readFileSync("packages/domain/tests/fixtures/scene3d.json", "utf8"));
+  it("is valid here as it is for the API", () => {
+    expect(validScene(fixture)).toBe(true);
+  });
+  it("is refused with the same breakages as the API", () => {
+    const broken = (edit: (scene: typeof fixture) => void) => { const scene = structuredClone(fixture); edit(scene); return validScene(scene); };
+    expect(broken((s) => (s.script = "alert(1)"))).toBe(false);
+    expect(broken((s) => (s.nodes[1].parent = "nobody"))).toBe(false);
+    expect(broken((s) => s.nodes.reverse())).toBe(false);
+    expect(broken((s) => (s.textures[0].source = "https://example.com/a.png"))).toBe(false);
+    expect(broken((s) => (s.nodes[4].rotation = [1, 1, 1, 1]))).toBe(false);
+    expect(broken((s) => (s.view.camera = "nobody"))).toBe(false);
+  });
+  it("refuses the same broken parts and layouts as the API", () => {
+    const broken = (edit: (scene: any) => void) => { const scene = structuredClone(fixture); edit(scene); return validScene(scene); };
+    const part = (s: any) => s.nodes.find((node: any) => node.id === "n-part").shape, features = (s: any) => part(s).features;
+    const edits: ((s: any) => void)[] = [
+      (s) => (part(s).rollback = 10),
+      (s) => (features(s)[1].id = "f-base"),
+      (s) => (features(s)[2].edges.feature = "f-ring"),
+      (s) => (features(s)[2].edges.feature = "nobody"),
+      (s) => features(s).push({ id: "f-x", name: "X", suppressed: false, type: "loft" }),
+      (s) => (features(s)[0].name = ""),
+      (s) => (features(s)[0].plane.normal = [0, 2, 0]),
+      (s) => (features(s)[0].plane.xAxis = [0, 1, 0]),
+      (s) => (features(s)[0].operation = "xor"),
+      (s) => (features(s)[0].draft = 90),
+      (s) => (features(s)[3].edges.points = [0, 0]),
+      (s) => (features(s)[6].count = 1),
+      (s) => (features(s)[1].matrix = [1, 0, 0]),
+      (s) => (features(s)[1].shape = { type: "capsule", radius: 1 }),
+      (s) => (features(s)[1].shape = { type: "mesh", mesh: "nothing" }),
+      (s) => (part(s).mesh = "nothing"),
+      (s) => (features(s)[0].script = "x"),
+      (s) => (features(s)[8].pitch = 0),
+      (s) => (features(s)[8].length = -0.01),
+      (s) => (features(s)[8].depth = 0),
+      (s) => (features(s)[8].depth = null),
+      (s) => (features(s)[8].edges.points = [0, 0, 0, 1, 1, 1]),
+      (s) => (features(s)[8].edges = { kind: "all" }),
+      (s) => (features(s)[8].turn = "both"),
+      (s) => (features(s)[8].external = "yes"),
+      (s) => delete features(s)[8].external,
+      (s) => (s.meshes.at(-1).lines = packNumbers([0, 0, 0])),
+      (s) => (s.meshes.at(-1).lines = packNumbers([Infinity, 0, 0, 0, 0, 0])),
+      (s) => (s.layout.split = "quad"),
+      (s) => (s.layout.main = 2),
+      (s) => (s.layout.panes[0].shading = "toon"),
+      (s) => (s.layout.panes[0].shading = null),
+      (s) => (s.layout.panes[0].name = ""),
+      (s) => (s.layout.panes[1].view.camera = "nobody"),
+      (s) => (s.nodes.at(-1).shape.detail = 7),
+      (s) => (s.nodes.at(-1).shape.radius = 0),
+    ];
+    expect(broken(() => undefined)).toBe(true);
+    // A thread may leave its depth out for the ISO metric one, or give it.
+    expect(broken((s) => (features(s)[8].depth = 0.001))).toBe(true);
+    edits.forEach((edit, index) => expect(broken(edit), `edit ${index}`).toBe(false));
+  });
+});

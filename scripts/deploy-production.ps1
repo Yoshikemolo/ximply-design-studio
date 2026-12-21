@@ -99,6 +99,12 @@ Write-Step "Building the application with Node $NodeVersion"
 if ($LASTEXITCODE -ne 0) { throw 'The build failed, so nothing was published.' }
 $build = Join-Path $repository 'dist/studio/browser'
 if (-not (Test-Path (Join-Path $build 'index.html'))) { throw "The build left no index.html in $build." }
+# The WebAssembly of the solid kernel is large; a copy compressed once here is what nginx sends to
+# browsers that accept it (gzip_static), so the host spends no time compressing it per download.
+Get-ChildItem -Path (Join-Path $build 'assets/cad-kernel') -Filter '*.wasm' -ErrorAction SilentlyContinue | ForEach-Object {
+  & npx -y "node@$NodeVersion" -e "const z=require('zlib'),f=require('fs');f.writeFileSync(process.argv[1]+'.gz',z.gzipSync(f.readFileSync(process.argv[1]),{level:9}))" $_.FullName
+  if ($LASTEXITCODE -ne 0) { throw "Compressing $($_.Name) failed, so nothing was published." }
+}
 
 Write-Step 'Reading how the sites answer before the release'
 $before = Get-SiteStatus (@($Domain) + $Neighbours)

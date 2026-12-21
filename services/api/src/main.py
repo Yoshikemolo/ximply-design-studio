@@ -22,6 +22,7 @@ from .administration import TIERS, administration_router, lift_expired_bans
 from .external_tokens import CHECKERS, TokenVault, tokens_router
 from .agent_tools import PromptStore, agent_router
 from .providers import Provider, default_providers
+from .scene3d import Scene
 from .vcs import ProjectStore, VcsError, vcs_router
 from .identity import (PERMISSIONS, AuditLog, IdentityConfig, IdentityError, KeycloakAdmin, KeycloakAdminClient,
                        TokenVerifier, require_free_space, require_permission, session_from_claims)
@@ -514,6 +515,7 @@ class Layer(Point):
     envelope: Envelope | None = None
     gradientMesh: GradientMesh | None = None
     collapsed: CollapsedGroup | None = None
+    scene3d: Scene | None = None
     dimension: Dimension | None = None
     procedural: Procedural | None = None
     regroupPath: Annotated[list[Annotated[str, Field(min_length=1, max_length=100)]], Field(max_length=16)] | None = None
@@ -531,7 +533,7 @@ class Layer(Point):
     @model_validator(mode='before')
     @classmethod
     def non_nullable_extensions(cls, value):
-        if isinstance(value, dict) and any(key in value and value[key] is None for key in ('curves', 'symbolId', 'traceSourceId', 'groupPath', 'flipX', 'flipY', 'skewX', 'guide', 'textLayout', 'typography', 'strokeStyle', 'lineEnds', 'brushStroke', 'fillPaint', 'envelope', 'gradientMesh', 'collapsed', 'dimension', 'regroupPath', 'procedural', 'paintLayer')):
+        if isinstance(value, dict) and any(key in value and value[key] is None for key in ('curves', 'symbolId', 'traceSourceId', 'groupPath', 'flipX', 'flipY', 'skewX', 'guide', 'textLayout', 'typography', 'strokeStyle', 'lineEnds', 'brushStroke', 'fillPaint', 'envelope', 'gradientMesh', 'collapsed', 'scene3d', 'dimension', 'regroupPath', 'procedural', 'paintLayer')):
             raise ValueError('Drawing extensions cannot be null')
         if isinstance(value, dict) and 'paintLayer' in value and (value['paintLayer'] is not True or value.get('kind') != 'image'):
             raise ValueError('Paint marker requires an image and true')
@@ -566,6 +568,8 @@ class Layer(Point):
         if self.collapsed is not None and (self.kind != 'path' or self.curves is not None or self.points or any(
                 value is not None for value in (self.envelope, self.gradientMesh, self.brushStroke, self.dimension, self.procedural, self.guide, self.symbolId, self.fillPaint, self.lineEnds))):
             raise ValueError('A collapsed group is a path layer without an outline of its own')
+        if self.scene3d is not None and (self.kind != 'image' or self.paintLayer is not None):
+            raise ValueError('A 3D object is a picture layer')
         return self
 
     @field_validator('source')
@@ -663,6 +667,8 @@ class Document(BaseModel):
         library += [content for layer in painted + library if layer.envelope for content in layer.envelope.contents]
         if any(layer.collapsed is not None for layer in library):
             raise ValueError('Only a layer of the document may hold a collapsed group')
+        if self.version == 1 and any(layer.scene3d is not None for layer in painted + library):
+            raise ValueError('3D objects require native format 2')
         if self.version == 1 and any(layer.gradientMesh is not None for layer in self.layers):
             raise ValueError('Gradient meshes require native format 2')
         for layer in self.layers:

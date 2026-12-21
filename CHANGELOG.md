@@ -5,6 +5,12 @@ Application data and bundled Markdown are generated; do not edit them.
 
 [Unreleased](doc/changelog/Unreleased.md)
 
+- [0.24.0 — Gears and threads in the Model group, STEP export of parts, and the page drawing a 3D object in the shading of its main view](doc/changelog/0.24.0.md)
+- [0.23.0 — Drawings and pictures of the page go into 3D, sketches carry measures and page drawings, and views can show outlines only](doc/changelog/0.23.0.md)
+- [0.22.3 — On a phone the workspace is chosen in the header and the account is in the menu](doc/changelog/0.22.3.md)
+- [0.22.2 — On a phone the header keeps only what is used all the time; the licence, workspace, language and theme are in the menu](doc/changelog/0.22.2.md)
+- [0.22.1 — The first part built in the 3D workspace downloads about 7 MB instead of 23 MB](doc/changelog/0.22.1.md)
+- [0.22.0 — A 3D Modeling workspace: 3D objects on the page, parametric parts with sketches, booleans, rounds and shells, divided views, and 3D generated from a drawing](doc/changelog/0.22.0.md)
 - [0.21.1 — The logo and the texts of an empty page read clearly on it, whatever the theme and the page colour](doc/changelog/0.21.1.md)
 - [0.21.0 — AI Tools use a more precise image model and let you choose the quality of a picture](doc/changelog/0.21.0.md)
 - [0.20.0 — Groups open and close in the Layers panel, have their own name and transparency, and collapse into one object or an image](doc/changelog/0.20.0.md)

@@ -46,3 +46,5 @@
 | [GitHub access through the Keycloak identity](ADR-0040.md) |
 | [Demo and advanced modes with licences kept in Keycloak](ADR-0041.md) |
 | [Group records and collapsed groups in the native format](ADR-0042.md) |
+| [3D objects as image layers that carry their scene in the native format](ADR-0043.md) |
+| [OpenCascade through replicad as the solid kernel of parts](ADR-0044.md) |

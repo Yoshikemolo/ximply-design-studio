@@ -9,6 +9,8 @@ import { SessionService, type Licence, type SessionState } from '../src/app/sess
 
 const template = readFileSync('apps/web/src/app/app.component.html', 'utf-8');
 const popover = template.slice(template.indexOf('<details #licenceMenu'), template.indexOf('</details>', template.indexOf('<details #licenceMenu')));
+// What the badge lists is one template, shown by the popover and by the menu of a phone.
+const shared = template.slice(template.indexOf('<ng-template #licenceContent'), template.indexOf('</ng-template>', template.indexOf('<ng-template #licenceContent')));
 
 function view(state: SessionState, licence?: Licence, locale = 'en') {
   const session = new SessionService();
@@ -102,10 +104,12 @@ describe('what the licence badge shows (SC-0170)', () => {
 
   it('is a labelled popover whose last control opens the licence types', () => {
     expect(popover).toContain('role="dialog" aria-labelledby="licence-type"');
-    expect(popover).toContain('id="licence-type"');
+    // The popover shows the shared content with the prefix that gives its title the id it is labelled by.
+    expect(popover).toMatch(/<ng-container \*ngTemplateOutlet="licenceContent; context: \{ prefix: 'licence' \}" \/>\s*<\/div>\s*$/);
+    expect(shared).toContain(`[id]="prefix + '-type'"`);
     // The state of each feature is written, not only drawn.
-    expect(popover).toContain('{{ feature.mark }}');
-    expect(popover).toMatch(/<button class="licence-types" \(click\)="openReading\('plans'\)">\{\{ t\("See other licences"\) \}\}<\/button>\s*<\/div>\s*$/);
+    expect(shared).toContain('{{ feature.mark }}');
+    expect(shared).toMatch(/<button class="licence-types" \(click\)="openReading\('plans'\)">\{\{ t\("See other licences"\) \}\}<\/button>\s*$/);
     const app = Object.assign(Object.create(AppComponent.prototype) as AppComponent, { licenceMenuOpen: signal(false) });
     const focus = vi.fn();
     app.licenceMenuToggled(true, { focus } as unknown as HTMLElement);

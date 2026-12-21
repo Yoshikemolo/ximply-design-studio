@@ -19,8 +19,8 @@ const COMPANY_EN = [
   "Registration: Companies Register (Registro Mercantil) of Madrid, electronic folio IRUS 1000448783810, sheet M-852835, entry 1, of 6 May 2025.",
   "Email: [info@ximplicity.es](mailto:info@ximplicity.es).",
 ];
-const UPDATED_ES = "Última actualización: 18 de diciembre de 2026";
-const UPDATED_EN = "Last updated: 18 December 2026";
+const UPDATED_ES = "Última actualización: 20 de diciembre de 2026";
+const UPDATED_EN = "Last updated: 20 December 2026";
 const TRANSLATION = "This is a translation for your convenience. If it differs from the Spanish text, the Spanish text prevails, without prejudice to the rights the law gives you as a consumer.";
 
 const ES: Record<LegalPage, ReadingDocument> = {
@@ -111,7 +111,8 @@ const ES: Record<LegalPage, ReadingDocument> = {
         "Debes tener al menos 14 años y, si eres menor de edad, el permiso de tus padres o tutores. Danos datos verdaderos, guarda tu contraseña en secreto y avísanos si crees que alguien ha entrado en tu cuenta. La cuenta es personal.",
       ] },
       { title: "4. Licencias de las funciones avanzadas", blocks: ["Un administrador puede concederte una licencia con un plan, unos permisos y una fecha de caducidad. Es personal e intransferible. Podemos ampliarla, suspenderla o retirarla; si termina, conservas la cuenta, pero no esas funciones."] },
-      { title: "5. Uso del software", blocks: ["El software pertenece a Ximplicity y a su autor, y se rige por su [licencia de uso limitado](https://github.com/Yoshikemolo/ximply-design-studio/blob/main/LICENSE). Puedes usarlo para evaluación, estudio o uso interno. Para usarlo con fines comerciales, incluidos los trabajos por los que te paguen, o para modificarlo o distribuirlo, necesitas permiso previo y por escrito. Pídelo en [info@ximplicity.es](mailto:info@ximplicity.es)."] },
+      { title: "5. Uso del software", blocks: ["El software pertenece a Ximplicity y a su autor, y se rige por su [licencia de uso limitado](https://github.com/Yoshikemolo/ximply-design-studio/blob/main/LICENSE). Puedes usarlo para evaluación, estudio o uso interno. Para usarlo con fines comerciales, incluidos los trabajos por los que te paguen, o para modificarlo o distribuirlo, necesitas permiso previo y por escrito. Pídelo en [info@ximplicity.es](mailto:info@ximplicity.es).",
+        "Los componentes de terceros se rigen por sus propias licencias, que prevalecen sobre estas condiciones en lo que les afecta. El módulo de modelado de sólidos, basado en Open CASCADE Technology, se distribuye bajo la licencia GNU LGPL 2.1: puedes modificarlo o sustituirlo por otra versión, modificar su combinación con el estudio para tu propio uso en lo que eso requiera y hacer la ingeniería inversa necesaria para depurar esas modificaciones. Durante al menos tres años te facilitaremos su código fuente completo si lo pides, como se explica en los [avisos de terceros](/assets/THIRD_PARTY_NOTICES.txt)."] },
       { title: "6. Tu trabajo es tuyo", blocks: ["Conservas todos los derechos sobre lo que creas y guardas. Solo nos autorizas a alojarlo, copiarlo y procesarlo en lo necesario para darte el servicio. Debes tener derecho a usar el contenido que importes o subas."] },
       { title: "7. Lo que no está permitido", blocks: [[
         "Usar el servicio para algo ilícito o que vulnere derechos de otras personas, incluidos los de autor, imagen y protección de datos.",
@@ -239,7 +240,8 @@ const EN: Record<LegalPage, ReadingDocument> = {
         "You must be at least 14 years old and, if you are a minor, have the permission of your parents or guardians. Give us true information, keep your password secret and tell us if you think someone has entered your account. The account is personal.",
       ] },
       { title: "4. Licences for the advanced features", blocks: ["An administrator may grant you a licence with a plan, permissions and an expiry date. It is personal and not transferable. We may extend, suspend or withdraw it; when it ends you keep the account, but not those features."] },
-      { title: "5. Use of the software", blocks: ["The software belongs to Ximplicity and its author and is governed by its [limited use licence](https://github.com/Yoshikemolo/ximply-design-studio/blob/main/LICENSE). You may use it for evaluation, study or internal use. To use it commercially, including for work you are paid for, or to modify or distribute it, you need prior written permission. Ask at [info@ximplicity.es](mailto:info@ximplicity.es)."] },
+      { title: "5. Use of the software", blocks: ["The software belongs to Ximplicity and its author and is governed by its [limited use licence](https://github.com/Yoshikemolo/ximply-design-studio/blob/main/LICENSE). You may use it for evaluation, study or internal use. To use it commercially, including for work you are paid for, or to modify or distribute it, you need prior written permission. Ask at [info@ximplicity.es](mailto:info@ximplicity.es).",
+        "Third-party components are governed by their own licences, which prevail over these terms as far as they concern them. The solid modelling module, based on Open CASCADE Technology, is distributed under the GNU LGPL 2.1: you may modify it or replace it with another build, modify its combination with the studio for your own use as far as that needs, and do the reverse engineering needed to debug such modifications. For at least three years we will give you its complete source code if you ask, as the [third-party notices](/assets/THIRD_PARTY_NOTICES.txt) explain."] },
       { title: "6. Your work is yours", blocks: ["You keep every right over what you create and save. You only authorise us to host, copy and process it as far as needed to give you the service. You must be entitled to use the content you import or upload."] },
       { title: "7. What is not allowed", blocks: [[
         "Using the service for anything unlawful or that infringes the rights of others, including copyright, image and data protection rights.",

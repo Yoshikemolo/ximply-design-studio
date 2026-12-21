@@ -7,6 +7,7 @@ import { ObjectBlend, syncBlends, validateBlends } from "./object-blend";
 import { Envelope, envelopeShell, mapMesh } from "./envelope";
 import { LayerGroup, Painted, isPaintedGroup, paintedTree, pruneGroups, validGroups } from "./groups";
 import { CollapsedGroup, collapsedShell, drawnDocument, hitsCollapsed } from "./collapsed-group";
+import { Scene3D, validScene } from "./scene3d";
 import { GradientMesh, meshFacets, validGradientMesh } from "./gradient-mesh";
 import { FONT_FAMILIES, layoutText, TextLayoutOptions, TextTypography, TextMeasurement } from "./text-layout";
 import {
@@ -72,6 +73,8 @@ export interface Layer {
   gradientMesh?: GradientMesh;
   /** A group collapsed into this one object; the layer has no outline of its own. */
   collapsed?: CollapsedGroup;
+  /** The scene of a 3D object, whose last render is the picture in `source`. */
+  scene3d?: Scene3D;
   dimension?: Dimension;
   procedural?: Procedural;
   points: Point[];
@@ -695,6 +698,7 @@ export function parseDocument(text: string): StudioDocument {
     )
       throw new Error("Unsupported layer.");
     if (layer["paintLayer"] !== undefined && (layer["paintLayer"] !== true || layer["kind"] !== "image" || value["version"] !== 2)) throw new Error("Invalid paint layer.");
+    if (layer["scene3d"] !== undefined && (layer["kind"] !== "image" || value["version"] !== 2 || layer["paintLayer"] !== undefined || !validScene(layer["scene3d"]))) throw new Error("Invalid 3D object.");
     for (const key of ["x", "y", "rotation"])
       if (!finite(layer[key], -100000, 100000))
         throw new Error("Invalid layer transform.");

@@ -1,4 +1,4 @@
-<div class="studio-shell">
+<div class="studio-shell" [class.in-3d]="modelingOpen()">
   <header class="menubar">
     <button class="menu-toggle" type="button" (click)="toggleMobileMenu()" [attr.aria-expanded]="mobileMenu()" [attr.aria-label]="t(mobileMenu() ? 'Close menu' : 'Open menu')" [title]="t(mobileMenu() ? 'Close menu' : 'Open menu')"><img [src]="'/assets/icons/' + (mobileMenu() ? 'close' : 'menu') + '.svg'" alt="" /></button>
     <a class="brand" href="/" aria-label="Ximply Design Studio"
@@ -9,21 +9,14 @@
     <details #licenceMenu class="account-menu licence-menu" (toggle)="licenceMenuToggled(licenceMenu.open, licencePopover)">
       <summary class="preview-badge" [class.licensed]="session.licensed()" [attr.data-tone]="modeTone()" aria-haspopup="dialog" [attr.aria-expanded]="licenceMenuOpen()" [title]="t('See what it includes')" [attr.aria-label]="modeBadge() + ': ' + t('See what it includes')">{{ modeBadge() }}</summary>
       <div #licencePopover class="menu-popover account-popover" role="dialog" aria-labelledby="licence-type" tabindex="-1">
-        @let badgeLicence = licenceView();
-        <strong id="licence-type">{{ badgeLicence.type }}</strong>
-        <span class="account-licence" [class.valid]="session.licensed()">{{ badgeLicence.state }}</span>
-        @for (group of badgeLicence.groups; track group.title) {
-          <span class="menu-section-label" [id]="'licence-' + $index">{{ group.title }}</span>
-          <ul class="licence-features" [attr.aria-labelledby]="'licence-' + $index">
-            @for (feature of group.features; track feature.label) {
-              <li><span class="licence-icon" [class.included]="feature.included" aria-hidden="true"></span><span>{{ feature.label }}</span><span class="licence-mark">{{ feature.mark }}</span></li>
-            }
-          </ul>
-        }
-        @if (badgeLicence.note) {<p class="account-detail">{{ badgeLicence.note }}</p>}
-        <button class="licence-types" (click)="openReading('plans')">{{ t("See other licences") }}</button>
+        <ng-container *ngTemplateOutlet="licenceContent; context: { prefix: 'licence' }" />
       </div>
     </details>
+    @if (mobile() && preferences.layoutBlocks().workspace) {
+      <select class="mobile-workspace" [attr.aria-label]="t('Workspace')" [title]="t('Workspace')" (change)="chooseWorkspace(text($event))">
+        @for (item of [['Drawing', 'Drawing'], ['Retouching', 'Retouching'], ['3D Modeling', '3D']]; track item[0]) {<option [value]="item[0]" [selected]="workspace() === item[0]">{{ t(item[1]) }}</option>}
+      </select>
+    }
     @if (mobile()) {
       <select class="mobile-documents" [attr.aria-label]="t('Documents')" [title]="t('Documents')" (change)="chooseDocument($event)">
         @for (tab of editor.tabs(); track tab.id) {
@@ -61,6 +54,8 @@
             {{ t("Export SVG") }}<kbd>{{ shortcut("exportSvg") }}</kbd></button
           ><button (click)="exportAsPdf()">{{ t("Export PDF") }}</button
           ><button (click)="openExport()">{{ t("Export") }}…</button
+          ><button (click)="modelFile.click()">{{ t("Import a 3D file") }}…</button
+          ><button [disabled]="!modeling.objects().length" (click)="exportModel()">{{ t("Export in 3D") }}…</button
           ><button (click)="printSelection()">{{ t("Print") }}</button>
           <hr />
           <button (click)="openServerDialog()">{{ t("Server") }}</button>
@@ -191,6 +186,42 @@
         </div>
       </details>
       @if (mobile()) {
+        <!-- On a phone the header keeps only what is used all the time; the rest is chosen here. -->
+        <section class="menu-preferences" [attr.aria-label]="t('Preferences')">
+          @switch (session.state()) {
+            @case ("signed-in") {
+              <div class="menu-profile">
+                <span class="avatar" aria-hidden="true">{{ initials(session.session()?.name || session.session()?.username || session.session()?.email || '') }}</span>
+                <span class="menu-profile-name"><strong>{{ session.session()?.name }}</strong><small>{{ session.session()?.email }}</small></span>
+              </div>
+              <div class="menu-profile-actions">
+                <a [href]="session.accountUrl()" target="_blank" rel="noopener">{{ t("Manage my account") }}</a>
+                <button type="button" (click)="session.changePassword()">{{ t("Change password") }}</button>
+                <button type="button" (click)="mobileMenu.set(false); session.signOut()">{{ t("Sign out") }}</button>
+              </div>
+            }
+            @case ("not-configured") {}
+            @case ("loading") {}
+            @default {
+              <div class="menu-profile-actions two">
+                <button type="button" class="primary" (click)="mobileMenu.set(false); session.signIn()">{{ t("Sign in") }}</button>
+                <button type="button" (click)="mobileMenu.set(false); session.register()">{{ t("Create account") }}</button>
+              </div>
+            }
+          }
+          <details class="menu-licence">
+            <summary><span class="menu-preference-label">{{ t("Licence") }}</span><span class="preview-badge" [class.licensed]="session.licensed()" [attr.data-tone]="modeTone()">{{ modeBadge() }}</span><span class="menu-licence-more">{{ t("See what it includes") }}</span></summary>
+            <div class="menu-licence-body"><ng-container *ngTemplateOutlet="licenceContent; context: { prefix: 'menu-licence' }" /></div>
+          </details>
+          <span class="menu-preference-label">{{ t("Language") }}</span>
+          <div class="segmented" role="radiogroup" [attr.aria-label]="t('Language')">
+            @for (item of [['en', 'English'], ['es', 'Español']]; track item[0]) {<button type="button" role="radio" [attr.lang]="item[0]" [attr.aria-checked]="locale() === item[0]" [class.active]="locale() === item[0]" (click)="locale.set(item[0])">{{ item[1] }}</button>}
+          </div>
+          <span class="menu-preference-label">{{ t("Theme") }}</span>
+          <div class="segmented" role="radiogroup" [attr.aria-label]="t('Theme')">
+            @for (item of [['light', 'Light look', 'sun'], ['dark', 'Dark look', 'moon']]; track item[0]) {<button type="button" role="radio" [attr.aria-checked]="theme() === item[0]" [class.active]="theme() === item[0]" (click)="theme.set($any(item[0]))"><span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + item[2] + '.svg)'" aria-hidden="true"></span>{{ locale() === 'es' ? t(item[1]) : item[1].replace(' look', '') }}</button>}
+          </div>
+        </section>
         <div class="menu-footer"><ng-container *ngTemplateOutlet="footerCredits"></ng-container></div>
       }
       @if (session.isAdmin()) {
@@ -206,7 +237,7 @@
     </nav>
     <div class="header-spacer"></div>
     @if (preferences.layoutBlocks().workspace) {
-      <label class="header-workspace">{{ t("Workspace") }}<select [value]="workspace()" (change)="workspace.set(text($event)); editor.tool.set(workspace() === 'Retouching' ? 'brush' : 'select')"><option value="Drawing">{{ t("Drawing") }}</option><option value="Retouching">{{ t("Retouching") }}</option></select></label>
+      <label class="header-workspace">{{ t("Workspace") }}<select [value]="workspace()" (change)="chooseWorkspace(text($event))"><option value="Drawing">{{ t("Drawing") }}</option><option value="Retouching">{{ t("Retouching") }}</option><option value="3D Modeling">{{ t("3D Modeling") }}</option></select></label>
     }
     <select
       class="language"
@@ -220,7 +251,7 @@
     @switch (session.state()) {
       @case ("signed-in") {
         <details class="account-menu">
-          <summary [title]="session.session()?.email || session.session()?.username || ''"><img src="/assets/icons/user.svg" alt="" /><span>{{ session.session()?.name }}</span></summary>
+          <summary [title]="session.session()?.email || session.session()?.username || ''" [attr.aria-label]="t('Account') + ': ' + (session.session()?.name ?? '')"><img src="/assets/icons/user.svg" alt="" /><span class="account-name">{{ session.session()?.name }}</span><span class="avatar" aria-hidden="true">{{ initials(session.session()?.name || session.session()?.username || session.session()?.email || '') }}</span></summary>
           <div class="menu-popover account-popover">
             <strong>{{ session.session()?.name }}</strong>
             <span class="account-detail">{{ session.session()?.email }}</span>
@@ -241,14 +272,14 @@
       @case ("not-configured") {}
       @case ("loading") {}
       @default {
-        <button class="sign-in" (click)="session.signIn()" [title]="t(session.message() || 'Sign in or register to use advanced capabilities.')"><span class="sign-in-icon" aria-hidden="true"></span>{{ t("Sign in") }}</button>
+        <button class="sign-in" (click)="session.signIn()" [attr.aria-label]="t('Sign in')" [title]="t(session.message() || 'Sign in or register to use advanced capabilities.')"><span class="sign-in-icon" aria-hidden="true"></span><span class="sign-in-text">{{ t("Sign in") }}</span></button>
         <button class="sign-in register" (click)="session.register()" [title]="t('Create an account to use advanced capabilities.')">{{ t("Create account") }}</button>
       }
     }
     @if (fullscreenAvailable) {
       <button class="theme-toggle" (click)="toggleFullscreen()" [title]="t(fullscreen() ? 'Exit full screen' : 'Full screen')" [attr.aria-label]="t(fullscreen() ? 'Exit full screen' : 'Full screen')" [attr.aria-pressed]="fullscreen()"><img [src]="'/assets/icons/' + (fullscreen() ? 'fullscreen-exit' : 'fullscreen') + '.svg'" alt="" /></button>
     }
-    <button class="theme-toggle" (click)="theme.set(theme() === 'dark' ? 'light' : 'dark')" [title]="t(theme() === 'dark' ? 'Light theme' : 'Dark theme')" [attr.aria-label]="t(theme() === 'dark' ? 'Light theme' : 'Dark theme')"><img [src]="'/assets/icons/' + (theme() === 'dark' ? 'moon' : 'sun') + '.svg'" alt="" /></button>
+    <button class="theme-toggle theme-switch" (click)="theme.set(theme() === 'dark' ? 'light' : 'dark')" [title]="t(theme() === 'dark' ? 'Light theme' : 'Dark theme')" [attr.aria-label]="t(theme() === 'dark' ? 'Light theme' : 'Dark theme')"><img [src]="'/assets/icons/' + (theme() === 'dark' ? 'moon' : 'sun') + '.svg'" alt="" /></button>
     <button class="primary small icon-action" [class.pressed]="inspectorTab() === 'ai' && panels()" [attr.aria-pressed]="inspectorTab() === 'ai' && panels()" (click)="showInspectorTab('ai')" [title]="t('AI Tools')" [attr.aria-label]="t('AI Tools')">
       <img src="/assets/icons/ai-tools.svg" alt="" />
     </button>
@@ -331,6 +362,9 @@
         </section>
       }
     </div>
+  }
+  @if (modelingOpen()) {
+    @defer (on immediate) {<xds-modeling #modelingView [locale]="locale()" [theme]="theme()" />} @placeholder {<div class="modeling-loading" role="status">{{ t("Loading…") }}</div>}
   }
   <main class="workspace" [class.no-panels]="!panels()" [class.no-tools]="!preferences.layoutBlocks().tools">
     @if (toolsDrawer()) {
@@ -571,6 +605,9 @@
                 <path class="pivot-cross" [attr.d]="'M' + (pivot.x - 9 / editor.zoom()) + ',' + pivot.y + 'H' + (pivot.x + 9 / editor.zoom()) + 'M' + pivot.x + ',' + (pivot.y - 9 / editor.zoom()) + 'V' + (pivot.y + 9 / editor.zoom())" vector-effect="non-scaling-stroke"></path>
               </svg>
             }
+            @if (viewGizmo(); as gizmo) {
+              <xds-view-gizmo [style.left.px]="gizmo.x" [style.top.px]="gizmo.y" [view]="gizmo.layer.scene3d!.view" [locale]="locale()" (turn)="modeling.turnView(gizmo.layer.id, $event.view, $event.done)" (pointerdown)="$event.stopPropagation()" />
+            }
             @if (editor.axisHandles(); as axis) {
               <svg class="dimension-overlay symmetry-overlay" [attr.viewBox]="'0 0 ' + editor.document().width + ' ' + editor.document().height" aria-hidden="true">
                 <path class="symmetry-axis" [attr.d]="'M' + axis.a.x + ',' + axis.a.y + 'L' + axis.b.x + ',' + axis.b.y" vector-effect="non-scaling-stroke"></path>
@@ -720,10 +757,12 @@
               <fieldset class="agent-block">
                 <legend>{{ t("Result") }}</legend>
                 <div class="segmented agent-scope" role="radiogroup" [attr.aria-label]="t('Result')">
-                  <button type="button" role="radio" [attr.aria-checked]="agent.result() === 'bitmap'" [class.active]="agent.result() === 'bitmap'" [disabled]="agent.busy() || agent.action() === 'vectorize' || !!ai.current()?.noBitmap" [title]="t(ai.current()?.noBitmap ?? '')" (click)="agent.output.set('bitmap')">{{ t("Bitmap") }}</button>
-                  <button type="button" role="radio" [attr.aria-checked]="agent.result() === 'vector'" [class.active]="agent.result() === 'vector'" [disabled]="agent.busy() || agent.action() === 'split'" (click)="agent.output.set('vector')">{{ t("Vector") }}</button>
+                  <button type="button" role="radio" [attr.aria-checked]="!agent3d() && agent.result() === 'bitmap'" [class.active]="!agent3d() && agent.result() === 'bitmap'" [disabled]="agent.busy() || agent.action() === 'vectorize' || !!ai.current()?.noBitmap" [title]="t(ai.current()?.noBitmap ?? '')" (click)="agent3d.set(false); agent.output.set('bitmap')">{{ t("Bitmap") }}</button>
+                  <button type="button" role="radio" [attr.aria-checked]="!agent3d() && agent.result() === 'vector'" [class.active]="!agent3d() && agent.result() === 'vector'" [disabled]="agent.busy() || agent.action() === 'split'" (click)="agent3d.set(false); agent.output.set('vector')">{{ t("Vector") }}</button>
+                  @if (generate3d.available()) {<button type="button" role="radio" [attr.aria-checked]="agent3d()" [class.active]="agent3d()" [disabled]="agent.busy() || generate3d.busy()" (click)="agent3d.set(true)">{{ t("3D") }}</button>}
                 </div>
-                <p class="hint">{{ t(agent.result() === 'vector' ? (agent.pictures() ? 'The model traces the pictures into editable paths and groups with flat colours.' : 'The model draws editable paths and groups from the drawing itself, sent as SVG.') : agent.action() === 'split' ? 'Each illustration is cut out with its own pixels and a transparent background.' : 'The model paints a picture, inserted as an image.') }}</p>
+                @if (agent3d()) {<p class="hint">{{ t("The model builds the selected illustration as 3D pieces with their materials, links and insertion points, added to the page as a new 3D object.") }}</p>} @else {
+                <p class="hint">{{ t(agent.result() === 'vector' ? (agent.pictures() ? 'The model traces the pictures into editable paths and groups with flat colours.' : 'The model draws editable paths and groups from the drawing itself, sent as SVG.') : agent.action() === 'split' ? 'Each illustration is cut out with its own pixels and a transparent background.' : 'The model paints a picture, inserted as an image.') }}</p>}
                 @if (agent.canSeparate()) {
                   <div class="agent-choice">
                     <label for="agent-separate">{{ t("Objects") }}</label>
@@ -827,7 +866,7 @@
                 } @else {
                   <button type="button" class="secondary" [disabled]="!agent.canRepeat()" (click)="agent.repeat()" [title]="t('Send the last request again')"><img src="/assets/icons/repeat.svg" alt="" />{{ t("Repeat") }}</button>
                 }
-                <button type="button" class="primary generate" [disabled]="agent.busy() || !!agent.problem()" (click)="agent.generate()" [title]="t('Generate') + ' (Ctrl+Enter)'"><img src="/assets/icons/ai-tools.svg" alt="" />{{ t("Generate") }}</button>
+                <button type="button" class="primary generate" [disabled]="agent3d() ? !generate3d.enabled() : agent.busy() || !!agent.problem()" (click)="agentGenerate()" [title]="t('Generate') + ' (Ctrl+Enter)'"><img src="/assets/icons/ai-tools.svg" alt="" />{{ t("Generate") }}</button>
               </div>
             </div>
           </section>
@@ -1374,8 +1413,12 @@
                 <div class="selected-kind">
                   <span class="kind-dot"></span>{{ grouped ? groupLabel(grouped, editor.selectedLayers()) : layer.name
                   }}<span class="header-spacer"></span
-                  ><small>{{ grouped ? t("Object group") : layer.collapsed ? t("Single object") : layer.kind }}</small>
+                  ><small>{{ grouped ? t("Object group") : layer.collapsed ? t("Single object") : layer.scene3d ? t("3D object") : layer.kind }}</small>
                 </div>
+                @if (layer.scene3d) {
+                  <div class="panel-buttons one"><button type="button" class="primary" (click)="openModeling()">{{ t("Edit in 3D") }}</button></div>
+                  <label class="wide-label">{{ t("The page shows") }}<select [disabled]="editor.isEffectivelyLocked(layer)" (change)="pageView(layer, text($event))">@for (item of pageViews(layer); track item.value) {<option [value]="item.value" [selected]="item.chosen">{{ item.label }}</option>}</select></label>
+                }
                 <fieldset [disabled]="editor.isEffectivelyLocked(layer)">
                   <div class="section-label">{{ t("Transform") }} · {{ preferences.distanceUnit() }}</div>
                   <div class="property-grid">
@@ -1701,7 +1744,7 @@
                         >@if (layer.collapsed) {<span class="row-icon collapsed-group" aria-hidden="true"></span>} @else {<img
                           [src]="
                             '/assets/icons/' +
-                            (layer.kind === 'path' ? 'pencil' : layer.kind) +
+                            (layer.scene3d ? 'cube' : layer.kind === 'path' ? 'pencil' : layer.kind) +
                             '.svg'
                           "
                           alt="" />}</span
@@ -1797,6 +1840,7 @@
       >
     </div>
 </ng-template>
+<input #modelFile class="visually-hidden" type="file" [accept]="modelAccept" (change)="modelInput($event)" />
 <input
   #imageFile
   class="visually-hidden"
@@ -2089,6 +2133,24 @@
           (change)="preferences.toggleCursor($any($event.target).checked)"
         />{{ t("Show tool icon beside cursor") }}</label
       >
+            }
+            @case ('modeling3d') {
+              @let options = modeling.settings();
+              <label class="setting-toggle">{{ t("Unit of length") }}<select [value]="options.unit" (change)="modeling.set({ unit: $any(text($event)) })">@for (unit of lengthUnits; track unit.id) {<option [value]="unit.id" [selected]="unit.id === options.unit">{{ t(unit.label) }}</option>}</select></label>
+              <label class="setting-toggle">{{ t("Detail of the picture on the page") }}<select (change)="modeling.set({ detail: $any(+text($event)) }); modeling.render()">@for (item of [[1, 'Light'], [2, 'Normal'], [3, 'Fine']]; track item[0]) {<option [value]="item[0]" [selected]="item[0] === options.detail">{{ t($any(item[1])) }}</option>}</select></label>
+              <label class="setting-toggle"><input type="checkbox" [checked]="options.grid" (change)="modeling.set({ grid: $any($event.target).checked })" />{{ t("Floor grid") }}</label>
+              <label class="setting-toggle"><input type="checkbox" [checked]="options.helpers" (change)="modeling.set({ helpers: $any($event.target).checked })" />{{ t("Show lights and cameras") }}</label>
+              <label class="setting-toggle"><input type="checkbox" [checked]="options.plainWires" (change)="modeling.set({ plainWires: $any($event.target).checked })" />{{ t("Hide the diagonals of four-sided faces") }}</label>
+              <label class="setting-toggle"><input type="checkbox" [checked]="options.frame" (change)="modeling.set({ frame: $any($event.target).checked })" />{{ t("Show the frame of the page") }}</label>
+              <label class="setting-toggle"><input type="checkbox" [checked]="options.snap" (change)="modeling.set({ snap: $any($event.target).checked })" />{{ t("Move in steps") }}</label>
+              <label class="setting-toggle">{{ t("Steps when moving") }} (m)<input type="number" min="0.001" step="any" [value]="options.snapMove" (change)="modeling.set({ snapMove: number($event) })" /></label>
+              <label class="setting-toggle">{{ t("Steps when rotating") }} (°)<input type="number" min="1" max="180" [value]="options.snapTurn" (change)="modeling.set({ snapTurn: number($event) })" /></label>
+              <label class="setting-toggle">{{ t("Steps when scaling") }}<input type="number" min="0.01" max="10" step="any" [value]="options.snapSize" (change)="modeling.set({ snapSize: number($event) })" /></label>
+              <p class="typography-note">{{ t("Files for other programs always use metres, and STL uses millimetres.") }}</p>
+              @if (modeling.card(); as card) {
+                <p class="typography-note">{{ t("Drawn by") }}: {{ card.name }}</p>
+                @if (card.software) {<p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("No graphics card is drawing: turn on hardware acceleration in the settings of the browser for smooth 3D.") }}</span></p>}
+              }
             }
             @case ('selection') {
       <label class="setting-toggle"
@@ -2877,4 +2939,19 @@
     </form>
   }
   @if (ai.message(); as message) {<p class="token-result" [class.ok]="message.outcome === 'ok'" [class.error]="message.outcome === 'error'" [class.pending]="message.outcome === 'pending'" role="status" aria-live="polite">{{ providerText(message.text, message.provider) }}</p>}
+</ng-template>
+<ng-template #licenceContent let-prefix="prefix">
+        @let badgeLicence = licenceView();
+        <strong [id]="prefix + '-type'">{{ badgeLicence.type }}</strong>
+        <span class="account-licence" [class.valid]="session.licensed()">{{ badgeLicence.state }}</span>
+        @for (group of badgeLicence.groups; track group.title) {
+          <span class="menu-section-label" [id]="prefix + '-' + $index">{{ group.title }}</span>
+          <ul class="licence-features" [attr.aria-labelledby]="prefix + '-' + $index">
+            @for (feature of group.features; track feature.label) {
+              <li><span class="licence-icon" [class.included]="feature.included" aria-hidden="true"></span><span>{{ feature.label }}</span><span class="licence-mark">{{ feature.mark }}</span></li>
+            }
+          </ul>
+        }
+        @if (badgeLicence.note) {<p class="account-detail">{{ badgeLicence.note }}</p>}
+        <button class="licence-types" (click)="openReading('plans')">{{ t("See other licences") }}</button>
 </ng-template>

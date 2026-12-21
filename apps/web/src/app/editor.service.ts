@@ -76,6 +76,7 @@ import { epsArtwork, epsPostScript } from "../../../../packages/domain/src/eps-i
 import { knifeCut, scissorCut } from "../../../../packages/domain/src/cut";
 import { areaBetween, cropHandles, cropPiece, dividePicture, dragCropHandle, moveCropArea, nearestEdge, pictureCrossing, pieceFrame, pixelArea, type CropHandle, type PicturePiece } from "../../../../packages/domain/src/cut-picture";
 import type { Box } from "../../../../packages/domain/src/rasterize";
+import { Scene3D, validScene } from "../../../../packages/domain/src/scene3d";
 import { detailPpi, largestPpi, type Pixels } from "../../../../packages/domain/src/agent-surfaces";
 import { AgentPixelsService } from "./agent-pixels";
 import { outlineStroke } from "../../../../packages/domain/src/outline-stroke";
@@ -909,6 +910,8 @@ export class EditorService {
   );
   history = new DocumentHistory();
   readonly renderer = new CanvasRenderer();
+  /** A 3D object being turned on the page, drawn straight from its scene until its picture is ready. */
+  liveScene?: { id: string; canvas: HTMLCanvasElement };
   painting?: { id: string; canvas: HTMLCanvasElement; initial: Uint8ClampedArray; selectedId: string | null; selectedIds: string[] };
   // Brush and eraser keep their own tip settings.
   readonly brushSettings = signal<Record<"brush" | "eraser", BrushSettings>>({ brush: { ...defaultBrush }, eraser: { ...defaultBrush } });
@@ -3348,6 +3351,10 @@ export class EditorService {
         this.status.set("Unlock the layer first");
         return;
       }
+      if (layer?.scene3d) {
+        if (tool === "eraser") { this.status.set("A 3D object is erased once it is a picture: use Convert to pixel image."); return; }
+        layer = null;
+      }
       if (tool === "eraser" && layer?.kind !== "image") {
         this.status.set("Select an image or paint layer to erase");
         return;
@@ -5146,12 +5153,48 @@ export class EditorService {
     this.activeNodes.set([]);
     this.changed();
   }
+  // ---- 3D objects (ADR-0043) ------------------------------------------------------------------
+  /** Puts a new 3D object in the middle of the page, as one step; its picture arrives when it is drawn. */
+  addScene(scene: Scene3D, name: string): string | null {
+    const before = this.document(), side = Math.min(before.width, before.height) * 0.6, width = Math.round(Math.min(before.width, (side * 4) / 3)), height = Math.round(side);
+    const layer = newLayer("image", crypto.randomUUID(), { x: Math.round((before.width - width) / 2), y: Math.round((before.height - height) / 2) }, "none", "none", 0);
+    Object.assign(layer, { name: name.slice(0, 150), width, height, scene3d: scene });
+    if (before.layers.length >= MAX_LAYERS) { this.status.set("The document cannot hold more layers."); return null; }
+    return this.keepScene(before, { ...before, layers: [...before.layers, layer] }, layer.id);
+  }
+  /** One step that changes the scene of a 3D object. */
+  changeScene(id: string, scene: Scene3D): string | null {
+    const before = this.document();
+    return this.keepScene(before, { ...before, layers: before.layers.map((layer) => (layer.id === id ? { ...layer, scene3d: scene } : layer)) }, id);
+  }
+  private keepScene(before: StudioDocument, next: StudioDocument, id: string): string | null {
+    if (!validScene(next.layers.find((layer) => layer.id === id)?.scene3d)) { this.status.set("This change does not fit in the 3D object."); return null; }
+    this.commitStep(before);
+    this.document.set(next);
+    this.selectedIds.set([id]);
+    this.selectedId.set(id);
+    this.activeNodes.set([]);
+    this.changed();
+    return id;
+  }
+  /** One step for a change that was shown as it went, undone back to how the document was before it began. */
+  settleScene(id: string, scene: Scene3D, before: StudioDocument): string | null {
+    const now = this.document();
+    return this.keepScene(before, { ...now, layers: now.layers.map((layer) => (layer.id === id ? { ...layer, scene3d: scene } : layer)) }, id);
+  }
+  /** What follows from a 3D object and is not a step to undo: its picture, and from where it is seen. */
+  refreshScene(id: string, scene: Scene3D, source?: string) {
+    const layer = this.document().layers.find((item) => item.id === id);
+    if (!layer?.scene3d || (source !== undefined && layer.scene3d !== scene) || (layer.scene3d === scene && layer.source === source)) return;
+    this.setLayer(id, { scene3d: scene, ...(source !== undefined ? { source } : {}) });
+    this.changed();
+  }
   // Cutting and cropping placed pictures (SC-0165). Reading the pixels takes a moment, so each
   // result is applied only if the document is still the one it was made from.
   /** Reads and writes pictures; it needs nothing injected, so the editor owns its own. */
   pictures: Pick<AgentPixelsService, "read" | "write"> = new AgentPixelsService();
   private editablePicture(layer: Layer | null | undefined): layer is Layer {
-    return layer?.kind === "image" && this.isShown(layer) && !layer.guide && !this.isEffectivelyLocked(layer);
+    return layer?.kind === "image" && !layer.scene3d && this.isShown(layer) && !layer.guide && !this.isEffectivelyLocked(layer);
   }
   /** A picture of a blend keeps its steps in place, so it is not divided. */
   private cuttablePicture(layer: Layer | null | undefined): layer is Layer {
@@ -5227,7 +5270,8 @@ export class EditorService {
   }
   /** Starts with the whole picture, so its handles show at once what can be dragged. */
   private offerCrop(layer: Layer | null | undefined) {
-    if (!this.editablePicture(layer)) { this.cropArea.set(null); this.status.set("Click on the picture to crop."); return; }
+    const solid = !!layer?.scene3d;
+    if (!this.editablePicture(layer)) { this.cropArea.set(null); this.status.set(solid ? "A 3D object is cut and cropped once it is a picture: use Convert to pixel image." : "Click on the picture to crop."); return; }
     this.cropArea.set({ id: layer.id, area: { x: 0, y: 0, width: layer.width, height: layer.height } });
     this.status.set("Drag the area to keep; Enter crops and Escape cancels.");
   }

@@ -4368,3 +4368,308 @@ option.destructive-option {
   .autosave-notice img,
   .autosave-notice:not(.problem) > span { animation: none; }
 }
+
+/* The 3D Modeling workspace (FEAT-0014): the frame of the drawing workspace with a scene in the middle. */
+.in-3d .contextbar, .in-3d main.workspace { display: none !important; }
+.tool-mask {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  background: currentColor;
+  mask: var(--icon-file) no-repeat center / contain;
+  -webkit-mask: var(--icon-file) no-repeat center / contain;
+}
+.tool-mask.small { width: 15px; height: 15px; }
+.modeling, .modeling-loading { position: relative; flex: 1; min-height: 0; }
+.view-gizmo {
+  position: absolute;
+  z-index: 6;
+  display: block;
+  touch-action: none;
+  svg { display: block; cursor: grab; border-radius: 50%; outline-offset: 2px; }
+  svg:active { cursor: grabbing; }
+  .gizmo-ground { fill: color-mix(in srgb, var(--panel) 72%, transparent); stroke: var(--border); }
+  .gizmo-axis { cursor: pointer; }
+  text { fill: #fff; font-size: 9px; font-weight: 700; pointer-events: none; }
+}
+.modeling-loading { display: grid; place-items: center; color: var(--muted); }
+.modeling {
+  display: grid;
+  grid-template-columns: 100px minmax(0, 1fr) 290px;
+  > .toolrail { grid-column: 1; grid-row: 1; overflow-y: auto; }
+  > .modeling-stage { grid-column: 2; grid-row: 1; }
+  > .inspector { grid-column: 3; grid-row: 1; display: flex; flex-direction: column; overflow-y: auto; }
+  > .drawer-handle { display: none; }
+  .toolrail .has-menu { position: relative; }
+  .toolrail .has-menu::after { content: ""; position: absolute; right: 3px; bottom: 3px; border: 2.5px solid; border-color: transparent currentColor currentColor transparent; opacity: 0.6; }
+  fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+}
+.modeling-backdrop { display: none; }
+.modeling-stage { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.modeling-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  select { max-width: 180px; font-size: 11px; }
+  .aid-pair button { font-size: 11px; min-height: 28px; }
+  .tool-mask { width: 17px; height: 17px; }
+}
+.bar-toggle { padding: 5px 7px; border-radius: 5px; border: 1px solid transparent; }
+.bar-toggle.active { background: var(--selected); border-color: var(--accent); }
+.viewport-grid { position: relative; flex: 1; min-height: 0; display: grid; gap: 2px; background: var(--border); }
+.viewport-grid[data-split="columns"] { grid-template-columns: 1fr 1fr; }
+.viewport-grid[data-split="rows"] { grid-template-rows: 1fr 1fr; }
+.viewport-grid[data-split="quad"] { grid-template: 1fr 1fr / 1fr 1fr; }
+.viewport-pane { position: relative; display: flex; min-width: 0; min-height: 0; outline: 1px solid transparent; outline-offset: -1px; }
+/* The view the keys act on has a thin edge; the main one, which the page shows, a thick blue frame over it. */
+.viewport-pane.active { outline-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+/* The name of the view in use is in the accent colour. */
+.viewport-pane.active .pane-label .pane-name { color: var(--accent); font-weight: 600; }
+.pane-name { gap: 6px; font-size: 10px; }
+/* Every control of the head of a view has the same height. */
+.pane-label .pane-name, .pane-label .pane-main, .pane-label .pane-shading { box-sizing: border-box; height: 26px; min-height: 26px; margin-top: 0; }
+.pane-label .pane-shading { padding: 2px; }
+.pane-label .pane-shading button { height: 22px; min-height: 22px; display: inline-flex; align-items: center; }
+.pane-caret { width: 0; height: 0; border: 3.5px solid transparent; border-top-color: currentColor; margin-top: 4px; }
+.viewport-grid:not([data-split="single"]) .viewport-pane.main::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border: 3px solid var(--accent);
+  pointer-events: none;
+}
+.pane-label {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 10px;
+  pointer-events: none;
+  button { pointer-events: auto; padding: 3px; border-radius: 4px; color: var(--muted); }
+  button.active { color: var(--accent); }
+  /* The camera of the view the page shows is filled and blue; the others are grey lines. */
+  .pane-main .tool-mask.small { width: 16px; height: 16px; }
+  /* The name and the camera sit on the same raised ground as the shading buttons. */
+  .pane-name, .pane-main { min-height: 24px; display: inline-flex; align-items: center; padding: 0 7px; border-radius: 5px; background: color-mix(in srgb, var(--panel) 80%, transparent); }
+  .pane-main { padding: 0 5px; margin-left: 4px; }
+  .pane-main.active { background: var(--selected); }
+}
+.view-gizmo.pane-gizmo { top: 8px; right: 8px; }
+.pane-shading {
+  display: inline-flex;
+  min-height: 24px;
+  align-items: center;
+  gap: 1px;
+  margin-left: 4px;
+  padding: 1px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--panel) 80%, transparent);
+  button.active { color: var(--accent); background: var(--selected); }
+  .tool-mask.small { width: 13px; height: 13px; }
+}
+.section-break { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--border); }
+.viewport-3d { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; }
+.viewport-3d-canvas { position: absolute; inset: 0; display: block; touch-action: none; outline: 0; }
+.page-frame-3d {
+  position: absolute;
+  inset: 0 auto;
+  left: 50%;
+  z-index: 1;
+  transform: translateX(-50%);
+  border: 1px dashed color-mix(in srgb, var(--muted) 70%, transparent);
+  border-width: 0 1px;
+  pointer-events: none;
+  span { position: absolute; bottom: 8px; left: 10px; color: var(--muted); font-size: 10px; }
+}
+.modeling-welcome {
+  position: absolute;
+  inset: auto 16px 12%;
+  z-index: 2;
+  text-align: center;
+  h2 { margin: 0 0 6px; font-size: 20px; font-weight: 600; }
+  p { margin: 0 0 14px; color: var(--muted); }
+  div { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; }
+  button { border: 1px solid var(--border); background: var(--panel); }
+  button.primary { background: var(--accent); }
+}
+.modeling-message {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 32px);
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 26px #0005;
+}
+.piece-list { max-height: 34vh; overflow-y: auto; padding: 4px 6px 8px; }
+.piece-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 0 4px 0 calc(var(--depth) * 14px + 2px);
+  border-left: 2px solid transparent;
+  border-radius: 4px;
+  &.selected { background: var(--selected); border-left-color: var(--accent); }
+  &.off > .tool-mask, &.off > .piece-name { opacity: 0.45; }
+}
+.group-toggle-space { width: 20px; flex-shrink: 0; }
+.piece-name { flex: 1; min-width: 0; justify-content: flex-start; padding: 6px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.modeling-properties {
+  padding: 12px 14px 24px;
+  .hint { margin: 8px 0; }
+  .property-grid { margin-bottom: 8px; }
+  .property-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .property-grid input[type="color"] { height: 28px; padding: 3px 4px; }
+  .selected-kind { gap: 8px; margin-bottom: 4px; }
+}
+.slider-row { display: grid; grid-template-columns: 1fr 34px; align-items: center; gap: 2px 8px; margin: 9px 0; font-size: 11px; color: var(--muted); input { grid-column: 1; width: 100%; } small { text-align: right; } }
+.panel-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0 12px; button { justify-content: center; width: 100%; border: 1px solid var(--border); font-size: 11px; } button.active { background: var(--selected); border-color: var(--accent); } }
+.panel-buttons.one { grid-template-columns: 1fr; }
+.swatch-row { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 10px; }
+.material-swatch {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: radial-gradient(circle at 32% 28%, color-mix(in srgb, var(--swatch) 45%, white), var(--swatch) 48%, color-mix(in srgb, var(--swatch) 62%, black));
+  &.metal { background: conic-gradient(from 200deg, color-mix(in srgb, var(--swatch) 45%, black), color-mix(in srgb, var(--swatch) 50%, white), var(--swatch), color-mix(in srgb, var(--swatch) 45%, black)); }
+  &.active { outline: 2px solid var(--accent); outline-offset: 2px; }
+}
+.map-list {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  li { display: flex; align-items: center; gap: 7px; min-height: 36px; border-bottom: 1px solid var(--border); }
+  img, .map-empty { width: 26px; height: 26px; border-radius: 4px; border: 1px solid var(--border); object-fit: cover; flex-shrink: 0; }
+  .map-name { flex: 1; min-width: 0; font-size: 11px; small { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+  button { padding: 5px; }
+}
+.menu-shade { position: fixed; inset: 0; z-index: 94; }
+.modeling-dialog { max-width: 460px; width: calc(100vw - 32px); }
+.format-list, .drawing-list { display: grid; gap: 6px; max-height: 46vh; overflow-y: auto; margin: 12px 0; }
+.format-list label, .drawing-list label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  cursor: pointer;
+  &.active { border-color: var(--accent); background: var(--selected); }
+  small { color: var(--muted); }
+  strong { display: block; font-weight: 600; }
+}
+.drawing-list label small { margin-left: auto; }
+.drawing-color { width: 18px; height: 18px; border-radius: 4px; border: 1px solid var(--border); }
+@media (max-width: 1000px) {
+  .modeling { grid-template-columns: 0 minmax(0, 1fr) 0; }
+  .modeling > .drawer-handle { display: block; }
+  .modeling > .toolrail, .modeling > .inspector {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 55;
+    visibility: hidden;
+    transition: transform 0.22s ease, visibility 0s linear 0.22s;
+  }
+  .modeling > .toolrail { left: 0; width: 100px; transform: translateX(-105%); box-shadow: 10px 0 30px #0006; }
+  .modeling > .inspector { right: 0; width: min(300px, 86vw); transform: translateX(105%); box-shadow: -10px 0 30px #0006; }
+  .modeling > .drawer-open { visibility: visible; transform: none; transition: transform 0.22s ease; }
+  .modeling-backdrop { display: block; position: absolute; inset: 0; z-index: 50; background: #0003; }
+}
+/*
+ * On a phone the header keeps the menu, the brand, the document, full screen, sign in as an
+ * icon and the agent; workspace, language, theme and a new account are chosen in the menu.
+ */
+@media (width <= 720px) {
+  .menubar > .language, .menubar > .theme-switch, .menubar .sign-in, .menubar > .header-workspace, .menubar > .account-menu:not(.licence-menu) { display: none !important; }
+  /* The workspace stays in the header, short; the document takes what is left. */
+  .mobile-workspace { flex: 0 0 auto; max-width: 104px; min-height: 36px; font-size: 13px; padding-right: 22px; }
+  .mobile-documents { min-width: 0; flex: 1 1 auto; }
+  .menu-profile { display: flex; align-items: center; gap: 12px; padding: 4px 0 8px; .avatar { display: grid; width: 40px; height: 40px; font-size: 14px; flex-shrink: 0; } }
+  .menu-profile-name { display: grid; min-width: 0; small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; } }
+  .menu-profile-actions { display: grid; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--border); margin-bottom: 4px; a, button { min-height: 40px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 8px; width: 100%; } button.primary { background: var(--accent); border-color: var(--accent); color: #fff; } }
+  .menu-profile-actions.two { grid-template-columns: 1fr 1fr; }
+  .menubar .sign-in { padding: 0; width: 36px; height: 36px; justify-content: center; border-radius: 8px; }
+  .menubar .sign-in .sign-in-text { display: none; }
+  /* The licence goes into the menu; the brand stands alone, centred. */
+  .menubar > .licence-menu { display: none !important; }
+  .menubar > .brand { align-self: center; margin-top: 0; }
+  /* The account is a round avatar with two initials. */
+  .menubar .account-menu > summary > img, .menubar .account-menu > summary > .account-name { display: none; }
+  .menubar .account-menu > summary > .avatar { display: grid; }
+  .menu-licence {
+    padding-bottom: 4px;
+    summary { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 !important; list-style: none; cursor: pointer; }
+    summary::-webkit-details-marker { display: none; }
+    .menu-preference-label { margin: 0; }
+    .menu-licence-more { margin-left: auto; color: var(--accent); font-size: 12px; }
+    .menu-licence-body { display: grid; gap: 6px; padding-top: 8px; }
+  }
+  .menu-preferences {
+    display: grid;
+    gap: 6px;
+    padding: 14px 18px 18px;
+    border-top: 1px solid var(--border);
+    .segmented { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+    .segmented { padding: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+    /* The buttons of the menu reach across it; these share one row instead. */
+    .segmented button { width: auto; min-width: 0; margin: 0; padding: 8px 6px; border: 0; border-radius: 0; justify-content: center; text-align: center; gap: 6px; min-height: 42px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .segmented button + button { border-left: 1px solid var(--border); }
+    .segmented button.wrap { white-space: normal; line-height: 1.15; font-size: 12px; }
+    .segmented button.active { background: var(--selected); color: var(--accent); }
+
+  }
+  .menu-preference-label { margin-top: 8px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; }
+}
+
+/* The features of a part, listed in order as a CAD program does (SC-0175). */
+.feature-list {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  li { display: flex; align-items: center; gap: 6px; min-height: 32px; border-bottom: 1px solid var(--border); }
+  li.off .feature-name, li.off > .tool-mask { opacity: 0.45; }
+  li.failed .feature-name { color: var(--danger, #e5484d); }
+  .feature-name { flex: 1; min-width: 0; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; small { display: block; font-size: 9px; white-space: normal; } }
+  input { width: 64px; padding: 4px 6px; font-size: 11px; text-align: right; }
+  button { padding: 4px; }
+}
+.feature-tool .segmented { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); width: 100%; margin: 4px 0 8px; button { min-width: 0; padding: 6px 4px; font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } }
+.feature-tool { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--border); .panel-buttons button.primary { background: var(--accent); } }
+.feature-count { margin: 6px 0 10px; font-size: 11px; color: var(--accent); }
+.feature-list button.feature-name { justify-content: flex-start; text-align: left; padding: 4px 2px; display: block; }
+.feature-list button.feature-name:hover { color: var(--accent); }
+.feature-tool .selected-kind small { margin-left: 6px; color: var(--muted); font-size: 10px; }
+/* Tools inside a panel look like the tools of the rail: square icon buttons in a grid. */
+.tool-grid { display: grid; grid-template-columns: repeat(auto-fill, 38px); gap: 6px; margin: 6px 0 10px; }
+.tool-grid .family-primary { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 7px; border: 1px solid var(--border); background: var(--panel); }
+.tool-grid .family-primary.active { background: var(--selected); border-color: var(--accent); color: var(--accent); }
+/* A round avatar with the initials of the person signed in; shown where the header is narrow. */
+.avatar { display: none; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; letter-spacing: 0.3px; }
+/* The shapes of a sketch with their measures, typed to fix them. */
+.shape-list { margin: 0 0 10px; padding: 0; list-style: none; display: grid; gap: 4px; }
+.shape-list li { display: flex; align-items: center; gap: 6px; }
+.shape-list .shape-name { width: 18px; color: var(--muted); font-size: 11px; text-align: right; }
+.shape-list label { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; font-size: 10px; color: var(--muted); background: var(--input); border: 1px solid var(--border); border-radius: 5px; padding-left: 6px; }
+.shape-list input { width: 100%; min-width: 0; border: 0; padding: 5px 4px; text-align: right; font-size: 11px; }

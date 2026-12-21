@@ -1,0 +1,115 @@
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import * as THREE from 'three';
+import { Mesh3D, Node3D, Outline3D, Shape3D } from '../../domain/src/scene3d';
+import { packNumbers, unpackFloats, unpackIndices } from '../../domain/src/space3d';
+
+/** Turns the shapes of a scene into Three.js geometry and back (ADR-0043). */
+
+function outlineShape({ points, holes }: Outline3D): THREE.Shape {
+  const pairs = (values: number[]) => Array.from({ length: values.length / 2 }, (_, i) => new THREE.Vector2(values[i * 2], values[i * 2 + 1]));
+  const shape = new THREE.Shape(pairs(points));
+  shape.holes = holes.map((hole) => new THREE.Path(pairs(hole)));
+  return shape;
+}
+/** A picture covers the front and the back of an extruded drawing once, and runs along its sides. */
+function drawnUvs(outlines: readonly Outline3D[], depth: number): THREE.UVGenerator {
+  const box = new THREE.Box2();
+  for (const { points } of outlines) for (let i = 0; i < points.length; i += 2) box.expandByPoint(new THREE.Vector2(points[i], points[i + 1]));
+  const size = box.getSize(new THREE.Vector2()), width = size.x || 1, height = size.y || 1;
+  const corner = (v: ArrayLike<number>, i: number) => new THREE.Vector2((v[i * 3] - box.min.x) / width, (v[i * 3 + 1] - box.min.y) / height);
+  return {
+    generateTopUV: (_, v, a, b, c) => [corner(v, a), corner(v, b), corner(v, c)],
+    generateSideWallUV: (_, v, a, b, c, d) => {
+      const along = Math.hypot(v[b * 3] - v[a * 3], v[b * 3 + 1] - v[a * 3 + 1]) / width, start = ((v[a * 3] + v[a * 3 + 1]) / width) % 1, up = (i: number) => v[i * 3 + 2] / (depth || 1);
+      return [new THREE.Vector2(start, up(a)), new THREE.Vector2(start + along, up(b)), new THREE.Vector2(start + along, up(c)), new THREE.Vector2(start, up(d))];
+    },
+  };
+}
+/** A box whose corners are pushed onto a sphere: even faces all over, the best start for sculpting. */
+function quadSphere(radius: number, segments: number): THREE.BufferGeometry {
+  const geometry = new THREE.BoxGeometry(2, 2, 2, segments, segments, segments), at = geometry.getAttribute('position'), p = new THREE.Vector3();
+  for (let i = 0; i < at.count; i++) {
+    p.fromBufferAttribute(at, i);
+    const x = p.x * p.x, y = p.y * p.y, z = p.z * p.z;
+    // Evens the faces out more than scaling each corner to the same length would.
+    p.set(p.x * Math.sqrt(1 - y / 2 - z / 2 + (y * z) / 3), p.y * Math.sqrt(1 - z / 2 - x / 2 + (z * x) / 3), p.z * Math.sqrt(1 - x / 2 - y / 2 + (x * y) / 3));
+    geometry.getAttribute('normal').setXYZ(i, p.x, p.y, p.z);
+    at.setXYZ(i, p.x * radius, p.y * radius, p.z * radius);
+  }
+  return geometry;
+}
+function sweep(shape: Extract<Shape3D, { type: 'sweep' }>): THREE.BufferGeometry {
+  const points = Array.from({ length: shape.path.length / 3 }, (_, i) => new THREE.Vector3(shape.path[i * 3], shape.path[i * 3 + 1], shape.path[i * 3 + 2]));
+  const curve = points.length === 2 ? new THREE.LineCurve3(points[0], points[1]) : new THREE.CatmullRomCurve3(points, shape.closed, 'centripetal');
+  if (shape.section.length < 6) return new THREE.TubeGeometry(curve, shape.segments, shape.radius, shape.sides, shape.closed && points.length > 2);
+  return new THREE.ExtrudeGeometry(outlineShape({ points: shape.section, holes: [] }), { steps: shape.segments, extrudePath: curve, bevelEnabled: false });
+}
+/** A profile in the direction that leaves the outside of the turned body out, whichever way it was drawn. */
+function upwards(profile: readonly number[]): THREE.Vector2[] {
+  const points = Array.from({ length: profile.length / 2 }, (_, i) => new THREE.Vector2(Math.max(0, profile[i * 2]), profile[i * 2 + 1]));
+  // Twice the area between the profile and the axis, with its sign.
+  const turn = points.reduce((sum, p, i) => sum + (i ? (p.y - points[i - 1].y) * (p.x + points[i - 1].x) : 0), 0);
+  return turn < 0 ? points.reverse() : points;
+}
+export function meshGeometry(mesh: Mesh3D): THREE.BufferGeometry {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(unpackFloats(mesh.positions), 3));
+  if (mesh.uvs) geometry.setAttribute('uv', new THREE.BufferAttribute(unpackFloats(mesh.uvs), 2));
+  if (mesh.colors) geometry.setAttribute('color', new THREE.BufferAttribute(unpackFloats(mesh.colors), 3));
+  geometry.setIndex(new THREE.BufferAttribute(unpackIndices(mesh.indices), 1));
+  if (mesh.normals) geometry.setAttribute('normal', new THREE.BufferAttribute(unpackFloats(mesh.normals), 3));
+  else geometry.computeVertexNormals();
+  return geometry;
+}
+export function buildShape(shape: Shape3D, meshes: readonly Mesh3D[]): THREE.BufferGeometry {
+  switch (shape.type) {
+    case 'box': return new THREE.BoxGeometry(...shape.size, ...shape.segments);
+    case 'sphere': return new THREE.SphereGeometry(shape.radius, shape.segments, shape.rings);
+    case 'quadSphere': return quadSphere(shape.radius, shape.segments);
+    // Its corners are shared, so the ball is smooth unless the piece asks for flat faces.
+    case 'icoSphere': return mergeVertices(new THREE.IcosahedronGeometry(shape.radius, shape.detail).deleteAttribute('normal').deleteAttribute('uv'));
+    case 'cylinder': return new THREE.CylinderGeometry(shape.top, shape.bottom, shape.height, shape.segments, 1, shape.open);
+    case 'torus': return new THREE.TorusGeometry(shape.radius, shape.tube, shape.sides, shape.segments);
+    case 'capsule': return new THREE.CapsuleGeometry(shape.radius, shape.length, Math.max(2, Math.round(shape.segments / 4)), shape.segments);
+    case 'plane': return new THREE.PlaneGeometry(shape.width, shape.height, shape.segments, shape.segments);
+    case 'extrude': {
+      const bevel = Math.min(shape.bevel, shape.depth / 2), depth = shape.depth - bevel * 2;
+      const geometry = new THREE.ExtrudeGeometry(shape.outlines.map(outlineShape), {
+        depth, steps: 1, curveSegments: 1, bevelEnabled: bevel > 0 && shape.bevelSegments > 0, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: shape.bevelSegments,
+        UVGenerator: drawnUvs(shape.outlines, shape.depth),
+      });
+      // The middle of the thickness is where the drawing was.
+      return geometry.translate(0, 0, -depth / 2);
+    }
+    case 'lathe': return new THREE.LatheGeometry(upwards(shape.profile), shape.segments, 0, (shape.angle * Math.PI) / 180);
+    case 'sweep': return sweep(shape);
+    case 'mesh': case 'part': {
+      const mesh = meshes.find((item) => item.id === shape.mesh);
+      return mesh ? meshGeometry(mesh) : new THREE.BufferGeometry();
+    }
+  }
+}
+/** The geometry of a piece about its insertion point. */
+export function nodeGeometry(node: Pick<Node3D, 'shape' | 'pivot' | 'smooth'>, meshes: readonly Mesh3D[]): THREE.BufferGeometry {
+  let geometry = buildShape(node.shape!, meshes);
+  if (node.smooth === false) {
+    const flat = geometry.index ? geometry.toNonIndexed() : geometry;
+    if (flat !== geometry) geometry.dispose();
+    flat.computeVertexNormals();
+    geometry = flat;
+  }
+  return geometry.translate(-node.pivot[0], -node.pivot[1], -node.pivot[2]);
+}
+/** Geometry as a scene stores it, with an index whether it had one or not. */
+export function storedMesh(id: string, geometry: THREE.BufferGeometry): Mesh3D {
+  const read = (name: string, width: number) => {
+    const attribute = geometry.getAttribute(name);
+    if (!attribute) return undefined;
+    const values = new Float32Array(attribute.count * width), get = [attribute.getX, attribute.getY, attribute.getZ];
+    for (let i = 0; i < attribute.count; i++) for (let part = 0; part < width; part++) values[i * width + part] = get[part].call(attribute, i);
+    return packNumbers(values);
+  };
+  const count = geometry.getAttribute('position').count, index = geometry.index ? geometry.index.array : Uint32Array.from({ length: count - (count % 3) }, (_, i) => i);
+  const normals = read('normal', 3), uvs = read('uv', 2), colors = read('color', 3);
+  return { id, positions: read('position', 3)!, indices: packNumbers(index, 'index'), ...(normals ? { normals } : {}), ...(uvs ? { uvs } : {}), ...(colors ? { colors } : {}) };
+}

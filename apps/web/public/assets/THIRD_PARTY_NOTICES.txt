@@ -56,3 +56,55 @@ files shipped under /assets/fonts are unmodified copies taken from the Fontsourc
 distribution of those projects, and each one keeps the metrics of the family it
 stands for: Arimo for Arial, Tinos for Times New Roman and Cousine for Courier
 New. The full licence text is available at https://openfontlicense.org.
+
+
+replicad 1.2.2
+https://github.com/sgenoud/replicad
+
+Copyright 2023 QuaroTech Sàrl
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+flatbush 4.10.0
+https://github.com/mourner/flatbush
+
+ISC License
+
+Copyright (c) 2022, Vladimir Agafonkin
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright notice
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
+
+
+replicad-opencascadejs 1.2.1 (Open CASCADE Technology compiled to WebAssembly)
+https://github.com/sgenoud/replicad
+https://github.com/Open-Cascade-SAS/OCCT
+
+Licensed under the GNU Lesser General Public License, version 2.1 (LGPL-2.1-only);
+Open CASCADE Technology is distributed by Open Cascade SAS under that licence with the
+Open CASCADE Exception 1.0. It is a separate module served unchanged under
+/assets/cad-kernel, with the full licence text in /assets/cad-kernel/LICENSE and, in
+/assets/cad-kernel/NOTICE.txt, where its source is and how to replace it. The
+application loads it at run time and does not include it in its own code.
+
+For at least three years after the last time Ximplicity Software Solutions serves this
+version of the module, it will give anyone who asks a complete copy of its corresponding
+source code, including the scripts used to build it, for no more than the cost of
+providing it: ask at info@ximplicity.es with "OpenCascade source" in the subject. The
+licence of Ximply Design Studio does not limit the rights that the GNU Lesser General
+Public License gives over this module, including modifying or replacing it and the
+reverse engineering needed to debug such modifications.

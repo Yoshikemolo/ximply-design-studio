@@ -1,0 +1,415 @@
+<button class="drawer-handle left" type="button" [attr.aria-expanded]="toolsOpen()" (click)="toolsOpen.set(!toolsOpen())" [attr.aria-label]="t('3D tools')" [title]="t('3D tools')"><span></span></button>
+<button class="drawer-handle right" type="button" [attr.aria-expanded]="panelsOpen()" (click)="panelsOpen.set(!panelsOpen())" [attr.aria-label]="t('3D panels')" [title]="t('3D panels')"><span></span></button>
+@if (toolsOpen() || panelsOpen()) {<div class="modeling-backdrop" (click)="toolsOpen.set(false); panelsOpen.set(false)" aria-hidden="true"></div>}
+
+<aside class="toolrail" [class.drawer-open]="toolsOpen()" [attr.aria-label]="t('3D tools')">
+  <div class="tool-section" role="group" [attr.aria-label]="t('Select and transform')">
+    @for (item of gizmos; track item.id) {
+      <button class="family-primary" [class.active]="modeling.gizmo() === item.id" [attr.aria-pressed]="modeling.gizmo() === item.id" [title]="t(item.label) + ' (' + item.key + ')'" [attr.aria-label]="t(item.label)" (click)="modeling.gizmo.set(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>
+    }
+  </div>
+  <div class="tool-section" role="group" [attr.aria-label]="t('Add')">
+    <ng-container *ngTemplateOutlet="tool; context: { icon: 'cube', label: 'Add a shape', menu: 'shapes' }" />
+    <ng-container *ngTemplateOutlet="tool; context: { icon: 'extrude', label: 'From a drawing of the page', menu: 'drawing' }" />
+    <ng-container *ngTemplateOutlet="tool; context: { icon: 'light', label: 'Add a light', menu: 'lights' }" />
+    <ng-container *ngTemplateOutlet="tool; context: { icon: 'camera', label: 'Cameras', menu: 'cameras' }" />
+  </div>
+  <div class="tool-section" role="group" [attr.aria-label]="t('Arrange')">
+    <button class="family-primary" [disabled]="!counts().chosen" [title]="t('Group') + ' (Ctrl+G)'" [attr.aria-label]="t('Group')" (click)="modeling.group()"><span class="tool-mask" style="--icon-file: url(/assets/icons/group.svg)"></span></button>
+    <ng-container *ngTemplateOutlet="tool; context: { icon: 'link-3d', label: 'Link to another piece', menu: 'link', needs: true }" />
+    <button class="family-primary" [disabled]="!counts().chosen" [title]="t('Duplicate') + ' (Shift+D)'" [attr.aria-label]="t('Duplicate')" (click)="modeling.duplicate()"><span class="tool-mask" style="--icon-file: url(/assets/icons/duplicate.svg)"></span></button>
+    <button class="family-primary destructive" [disabled]="!counts().chosen" [title]="t('Delete') + ' (X)'" [attr.aria-label]="t('Delete')" (click)="modeling.remove()"><span class="destructive-icon alone" aria-hidden="true"></span></button>
+  </div>
+  <div class="tool-section" role="group" [attr.aria-label]="t('Model')">
+    @for (item of booleans; track item.id) {
+      <button class="family-primary" [disabled]="counts().chosen < 2 || !!modeling.busy()" [title]="t(item.label) + ' · ' + t('The first piece chosen stays; the others act on it.')" [attr.aria-label]="t(item.label)" (click)="modeling.combine(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.id + '.svg)'"></span></button>
+    }
+    <button class="family-primary" [class.active]="!!sketch()" [disabled]="!modeling.active()?.shape || !!modeling.busy()" [title]="t('Sketch on a face')" [attr.aria-label]="t('Sketch on a face')" (click)="openSketch()"><span class="tool-mask" style="--icon-file: url(/assets/icons/sketch-3d.svg)"></span></button>
+    <button class="family-primary" [class.active]="featureTool()?.kind === 'gear'" [disabled]="!!modeling.busy()" [title]="t('Gear')" [attr.aria-label]="t('Gear')" (click)="openTool('gear')"><span class="tool-mask" style="--icon-file: url(/assets/icons/gear-3d.svg)"></span></button>
+    @for (item of [['shell', 'Hollow out', 'shell-3d'], ['mirror', 'Mirror', 'mirror-3d'], ['pattern', 'Repeat', 'pattern-3d'], ['thread', 'Thread', 'thread-3d']]; track item[0]) {
+      <button class="family-primary" [class.active]="featureTool()?.kind === item[0]" [disabled]="!modeling.active()?.shape || !!modeling.busy()" [title]="t(item[1])" [attr.aria-label]="t(item[1])" (click)="openTool($any(item[0]))"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item[2] + '.svg)'"></span></button>
+    }
+    <button class="family-primary" [disabled]="!modeling.active()?.shape || !!modeling.busy()" [title]="t('Round the edges')" [attr.aria-label]="t('Round the edges')" (click)="openEdges('fillet')"><span class="tool-mask" style="--icon-file: url(/assets/icons/fillet.svg)"></span></button>
+    <button class="family-primary" [disabled]="!modeling.active()?.shape || !!modeling.busy()" [title]="t('Bevel the edges')" [attr.aria-label]="t('Bevel the edges')" (click)="openEdges('chamfer')"><span class="tool-mask" style="--icon-file: url(/assets/icons/chamfer.svg)"></span></button>
+  </div>
+  <div class="tool-section" role="group" [attr.aria-label]="t('3D files')">
+    <button class="family-primary" [title]="t('Import a 3D file')" [attr.aria-label]="t('Import a 3D file')" (click)="pickModel()"><span class="tool-mask" style="--icon-file: url(/assets/icons/import-3d.svg)"></span></button>
+    <button class="family-primary" [disabled]="!counts().pieces" [title]="t('Export in 3D')" [attr.aria-label]="t('Export in 3D')" (click)="openDialog('export')"><span class="tool-mask" style="--icon-file: url(/assets/icons/export.svg)"></span></button>
+  </div>
+</aside>
+
+<section class="modeling-stage" [attr.aria-label]="t('3D scene')" (dragover)="$event.preventDefault()" (drop)="dropModel($event)">
+  <div class="modeling-bar">
+    @if (modeling.objects().length) {
+      <select [attr.aria-label]="t('3D object')" [title]="t('3D object')" (change)="modeling.open(text($event) || null)">
+        @for (item of modeling.objects(); track item.id) {<option [value]="item.id" [selected]="item.id === modeling.layerId()">{{ item.name }}</option>}
+        <option value="" [selected]="!modeling.layer()">{{ t("New 3D object") }}</option>
+      </select>
+    }
+    <div class="aid-pair" role="group" [attr.aria-label]="t('Axes of the handles')">
+      <button type="button" [class.active]="!modeling.local()" [attr.aria-pressed]="!modeling.local()" (click)="modeling.local.set(false)">{{ t("World") }}</button>
+      <button type="button" [class.active]="modeling.local()" [attr.aria-pressed]="modeling.local()" (click)="modeling.local.set(true)">{{ t("Local") }}</button>
+    </div>
+    <button type="button" class="bar-toggle" [class.active]="modeling.settings().snap" [attr.aria-pressed]="modeling.settings().snap" [title]="t('Move in steps')" [attr.aria-label]="t('Move in steps')" (click)="modeling.set({ snap: !modeling.settings().snap })"><span class="tool-mask" style="--icon-file: url(/assets/icons/magnet.svg)"></span></button>
+    <button type="button" class="bar-toggle" [class.active]="modeling.settings().grid" [attr.aria-pressed]="modeling.settings().grid" [title]="t('Floor grid')" [attr.aria-label]="t('Floor grid')" (click)="modeling.set({ grid: !modeling.settings().grid })"><span class="tool-mask" style="--icon-file: url(/assets/icons/grid.svg)"></span></button>
+    <span class="header-spacer"></span>
+    <div class="aid-pair" role="group" [attr.aria-label]="t('Divide the screen')">
+      @for (item of splits; track item.id) {
+        <button type="button" [class.active]="modeling.layout().split === item.id" [attr.aria-pressed]="modeling.layout().split === item.id" [disabled]="!modeling.layer()" [title]="t(item.label)" [attr.aria-label]="t(item.label)" (click)="modeling.split(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>
+      }
+    </div>
+    <button type="button" class="bar-toggle" [title]="t('Frame what is chosen') + ' (F)'" [attr.aria-label]="t('Frame what is chosen')" (click)="frame()"><span class="tool-mask" style="--icon-file: url(/assets/icons/fit-view.svg)"></span></button>
+  </div>
+  @let layout = modeling.layout();
+  <div class="viewport-grid" [attr.data-split]="layout.split">
+    @for (pane of layout.panes; track $index; let index = $index) {
+      <div class="viewport-pane" [class.main]="index === layout.main" [class.active]="index === activePane() && layout.panes.length > 1" (pointerdown)="activePane.set(index)">
+        <div class="viewport-3d" #pane>
+          @if (index === layout.main && frameBox(); as box) {<div class="page-frame-3d" [style.width.px]="box.width" aria-hidden="true"><span>{{ t("On the page") }}</span></div>}
+        </div>
+        @if (modeling.layer()) {<xds-view-gizmo class="pane-gizmo" [view]="paneView(index)" [locale]="locale()" (turn)="turnPane(index, $event.view)" />}
+        <div class="pane-label">
+          <button type="button" class="pane-name" aria-haspopup="menu" [attr.aria-expanded]="menu() === 'views' && activePane() === index" [title]="t('Views')" (click)="paneMenu(index, $event)">{{ paneName(index) }}<span class="pane-caret" aria-hidden="true"></span></button>
+            <span class="pane-shading" role="group" [attr.aria-label]="t('Shading') + ': ' + paneName(index)">
+              @for (item of shadings; track item.id) {<button type="button" [class.active]="modeling.paneShading(index) === item.id" [attr.aria-pressed]="modeling.paneShading(index) === item.id" [title]="t(item.label)" [attr.aria-label]="t(item.label) + ': ' + paneName(index)" (click)="activePane.set(index); modeling.setShading(index, item.id)"><span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>}
+            </span>
+          @if (layout.panes.length > 1) {<button type="button" class="pane-main" [class.active]="index === layout.main" [attr.aria-pressed]="index === layout.main" [title]="t(index === layout.main ? 'Main view: the page shows it' : 'Make it the main view, shown on the page')" [attr.aria-label]="t('Main view') + ': ' + paneName(index)" (click)="modeling.setMain(index)"><span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + (index === layout.main ? 'camera-solid' : 'camera') + '.svg)'"></span></button>}
+        </div>
+      </div>
+    }
+    @if (!counts().pieces) {
+      <div class="modeling-welcome">
+        <h2>{{ t("Start a 3D object") }}</h2>
+        <p>{{ t("Add a shape, give depth to a drawing of the page, or drop a 3D file here.") }}</p>
+        <div>
+          <button type="button" class="primary" (click)="modeling.addPrimitive('box')">{{ t("Add a cube") }}</button>
+          <button type="button" (click)="openDialog('extrude')">{{ t("Use a drawing") }}</button>
+          <button type="button" (click)="pickModel()">{{ t("Import a 3D file") }}</button>
+        </div>
+      </div>
+    }
+  </div>
+  @if (modeling.busy() || modeling.message(); as text) {
+    <p class="modeling-message" role="status"><span>{{ t(text) }}</span>@if (!modeling.busy()) {<button type="button" class="icon-only" [title]="t('Close')" [attr.aria-label]="t('Close')" (click)="modeling.message.set('')">×</button>}</p>
+  }
+</section>
+
+<aside class="inspector" [class.drawer-open]="panelsOpen()" [attr.aria-label]="t('3D panels')">
+  <details class="panel" open>
+    <summary><span>{{ t("Pieces") }}</span></summary>
+    <div class="piece-list" role="tree" [attr.aria-label]="t('Pieces')" (dragover)="$event.preventDefault()" (drop)="dropRow($event, null)">
+      <div class="piece-row scene-row" role="treeitem" aria-level="1" [attr.aria-selected]="sceneChosen()" aria-expanded="true" [class.selected]="sceneChosen()" (dragover)="$event.preventDefault()" (drop)="dropRow($event, null)">
+        <span class="group-toggle-space"></span>
+        <span class="tool-mask small" style="--icon-file: url(/assets/icons/scene-3d.svg)"></span>
+        <button type="button" class="piece-name" [attr.aria-pressed]="sceneChosen()" (click)="chooseScene()">{{ t("Scene") }}</button>
+      </div>
+      @for (row of rows(); track row.node.id) {
+        @let chosen = modeling.selection().includes(row.node.id);
+        <div class="piece-row" role="treeitem" [attr.aria-level]="row.depth + 1" [attr.aria-selected]="chosen" [attr.aria-expanded]="row.children ? row.open : null" [class.selected]="chosen" [class.off]="!row.node.visible" [style.--depth]="row.depth + 1" [draggable]="renaming() !== row.node.id"
+          (dragstart)="dragRow($event, row.node)" (dragover)="$event.preventDefault()" (drop)="dropRow($event, row.node.id)">
+          @if (row.children) {<button type="button" class="group-toggle" [attr.aria-expanded]="row.open" [attr.aria-label]="t('Contents') + ': ' + row.node.name" (click)="fold(row.node.id)"></button>} @else {<span class="group-toggle-space"></span>}
+          <span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + icon(row.node) + '.svg)'"></span>
+          @if (renaming() === row.node.id) {
+            <input class="layer-name-input piece-name-input" maxlength="150" [value]="row.node.name" [attr.aria-label]="t('Rename') + ': ' + row.node.name" (keydown)="renameKey($event, row.node)" (blur)="endRename(row.node, text($event))" />
+          } @else {
+            <button type="button" class="piece-name" [attr.aria-pressed]="chosen" (click)="sceneChosen.set(false); modeling.pick(row.node.id, $event.shiftKey || $event.ctrlKey)" (dblclick)="startRename(row.node.id)" (contextmenu)="$event.preventDefault(); startRename(row.node.id)">{{ row.node.name }}</button>
+          }
+          <button type="button" class="visibility" [class.muted]="!row.node.visible" [title]="t(row.node.visible ? 'Hide' : 'Show')" [attr.aria-label]="t(row.node.visible ? 'Hide' : 'Show') + ': ' + row.node.name" (click)="modeling.patch(row.node.id, { visible: !row.node.visible })"><span class="row-icon eye" aria-hidden="true"></span></button>
+          <button type="button" class="lock" [class.muted]="!row.node.locked" [title]="t(row.node.locked ? 'Unlock' : 'Lock')" [attr.aria-label]="t(row.node.locked ? 'Unlock' : 'Lock') + ': ' + row.node.name" (click)="modeling.patch(row.node.id, { locked: !row.node.locked })"><span class="row-icon" [class.closed]="row.node.locked" [class.open]="!row.node.locked" aria-hidden="true"></span></button>
+        </div>
+      }
+    </div>
+  </details>
+  <div class="modeling-properties">
+    @if (sketch(); as sk) {
+      <section class="feature-tool" [attr.aria-label]="t('Sketch on a face')">
+        <div class="selected-kind"><span class="tool-mask small" style="--icon-file: url(/assets/icons/sketch-3d.svg)"></span>{{ t(sk.stage === "extrude" ? "Extrude the sketch" : sk.stage === "revolve" ? "Revolve the sketch" : "Sketch on a face") }}@if (sk.editing !== undefined) {<small>{{ t("Changing a step") }}</small>}</div>
+        @switch (sk.stage) {
+          @case ("face") {<p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Press a face of the piece to sketch on it.") }}</span></p>}
+          @case ("draw") {
+            <div class="tool-grid" role="radiogroup" [attr.aria-label]="t('Shape')">@for (item of sketchShapes; track item.id) {<button type="button" class="family-primary" role="radio" [attr.aria-checked]="sketchShape() === item.id" [class.active]="sketchShape() === item.id" [title]="t(item.label)" [attr.aria-label]="t(item.label)" (click)="sketchShape.set(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>}</div>
+            @if (sketchShape() === "polygon") {<label class="wide-label">{{ t("Sides") }}<input type="number" min="3" max="64" step="1" [value]="polygonSides()" (input)="polygonSides.set(+text($event) || 6)" /></label>}
+            <div class="section-label">{{ t("Snap to") }}</div>
+            <div class="tool-grid snaps" role="group" [attr.aria-label]="t('Snap to')">@for (item of snapIcons; track item.id) {<button type="button" class="family-primary" [attr.aria-pressed]="snapKinds().has(item.id)" [class.active]="snapKinds().has(item.id)" [title]="t(item.label)" [attr.aria-label]="t(item.label)" (click)="toggleSnap(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/snap-' + item.id + '.svg)'"></span></button>}</div>
+            <p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t(sketchShape() === "move" ? "Drag a shape to move it; its nearest corner snaps." : "Drag on the face to draw. A shape inside another makes a hole in it.") }}</span></p>
+            <p class="feature-count">{{ t("Shapes") }}: {{ sk.rings.length }}</p>
+            @if (sk.rings.length) {
+              <ol class="shape-list">
+                @for (item of sketchSizes(); track item.index) {
+                  <li>
+                    <span class="shape-name">{{ item.index + 1 }}</span>
+                    @if (item.size.kind === "circle") {
+                      <label>Ø<input type="number" min="0" step="any" [value]="shown(item.size.diameter, unitScale())" [attr.aria-label]="t('Diameter') + ' ' + (item.index + 1)" (change)="setShapeSize(item.index, 'diameter', $event)" /></label>
+                    } @else {
+                      <label>{{ t("W") }}<input type="number" min="0" step="any" [value]="shown(item.size.width, unitScale())" [attr.aria-label]="t('Width') + ' ' + (item.index + 1)" (change)="setShapeSize(item.index, 'width', $event)" /></label>
+                      <label>{{ t("H") }}<input type="number" min="0" step="any" [value]="shown(item.size.height, unitScale())" [attr.aria-label]="t('Height') + ' ' + (item.index + 1)" (change)="setShapeSize(item.index, 'height', $event)" /></label>
+                    }
+                    <button type="button" class="icon-only destructive" [title]="t('Delete')" [attr.aria-label]="t('Delete') + ' ' + (item.index + 1)" (click)="removeShape(item.index)"><span class="destructive-icon alone" aria-hidden="true"></span></button>
+                  </li>
+                }
+              </ol>
+            }
+            <div class="panel-buttons one"><button type="button" (click)="openPageForSketch()">{{ t("Add drawings of the page") }}</button></div>
+            <div class="panel-buttons"><button type="button" [disabled]="!sk.rings.length" (click)="undoSketchShape()">{{ t("Undo the last shape") }}</button><button type="button" (click)="sketch.set(null)">{{ t("Cancel") }}</button></div>
+            <div class="panel-buttons"><button type="button" class="primary" [disabled]="!sk.rings.length" (click)="sketch.set({ ...sk, stage: 'extrude' })">{{ t("Extrude") }}</button><button type="button" class="primary" [disabled]="!sk.rings.length" (click)="sketch.set({ ...sk, stage: 'revolve' })">{{ t("Revolve") }}</button></div>
+          }
+          @default {
+            <div class="tool-grid" role="radiogroup" [attr.aria-label]="t('Operation')">@for (item of extrudeKinds; track item.id) {<button type="button" class="family-primary" role="radio" [attr.aria-checked]="extrudeHow() === item.id" [class.active]="extrudeHow() === item.id" [title]="t(item.label)" [attr.aria-label]="t(item.label)" (click)="extrudeHow.set(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>}</div>
+            @if (sk.stage === "extrude") {<p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Drag the round handle of the arrow in the view to set the depth, or type it.") }}</span></p>}
+            @if (sk.stage === "extrude") {
+              @if (!(throughAll() && extrudeHow() === "cut")) {<label class="wide-label">{{ t("Depth") }} ({{ modeling.settings().unit }})<input type="number" min="0" step="any" [value]="extrudeDepth()" (input)="extrudeDepth.set(+text($event))" /></label>}
+              @if (extrudeHow() === "cut") {<label class="wide-label toggle-row">{{ t("Through all") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="throughAll()" (change)="throughAll.set(checked($event))" /></label>}
+              <label class="wide-label toggle-row">{{ t("Both ways alike") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="symmetric()" (change)="symmetric.set(checked($event))" /></label>
+              <div class="panel-buttons"><button type="button" (click)="sketch.set({ ...sk, stage: 'draw' })">{{ t("Go back") }}</button><button type="button" class="primary" [disabled]="!!modeling.busy()" (click)="applyExtrude()">{{ t("Apply") }}</button></div>
+            } @else {
+              <label class="wide-label">{{ t("Axis") }}<select (change)="revolveAxis.set($any(text($event)))"><option value="y" [selected]="revolveAxis() === 'y'">{{ t("Upright axis of the sketch") }}</option><option value="x" [selected]="revolveAxis() === 'x'">{{ t("Level axis of the sketch") }}</option></select></label>
+              <label class="wide-label">{{ t("Angle") }} °<input type="number" min="1" max="360" [value]="revolveAngle()" (input)="revolveAngle.set(+text($event))" /></label>
+              <div class="panel-buttons"><button type="button" (click)="sketch.set({ ...sk, stage: 'draw' })">{{ t("Go back") }}</button><button type="button" class="primary" [disabled]="!!modeling.busy()" (click)="applyRevolve()">{{ t("Apply") }}</button></div>
+            }
+          }
+        }
+      </section>
+    } @else if (featureTool(); as tl) {
+      <section class="feature-tool" [attr.aria-label]="t(tl.kind === 'shell' ? 'Hollow out' : tl.kind === 'mirror' ? 'Mirror' : 'Repeat')">
+        <div class="selected-kind"><span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + tl.kind + '-3d.svg)'"></span>{{ t(tl.kind === "shell" ? "Hollow out" : tl.kind === "mirror" ? "Mirror" : tl.kind === "gear" ? "Gear" : tl.kind === "thread" ? "Thread" : "Repeat") }}</div>
+        @switch (tl.kind) {
+          @case ("gear") {
+            <p class="hint">{{ t("A spur gear with involute teeth, lying on the floor; gears of the same module mesh.") }}</p>
+            <div class="property-grid">
+              <label>{{ t("Teeth") }}<input type="number" min="6" max="300" step="1" [value]="$any(tl).teeth" (input)="patchTool({ teeth: +text($event) })" /></label>
+              <label>{{ t("Module") }}<input type="number" min="0" step="any" [value]="$any(tl).module" (input)="patchTool({ module: +text($event) })" /></label>
+              <label>{{ t("Pressure angle") }} °<input type="number" min="14.5" max="30" step="0.5" [value]="$any(tl).pressureAngle" (input)="patchTool({ pressureAngle: +text($event) })" /></label>
+              <label>{{ t("Thickness") }}<input type="number" min="0" step="any" [value]="$any(tl).width" (input)="patchTool({ width: +text($event) })" /></label>
+              <label>{{ t("Bore") }} Ø<input type="number" min="0" step="any" [value]="$any(tl).bore" (input)="patchTool({ bore: +text($event) })" /></label>
+            </div>
+            <p class="feature-count">{{ t("Pitch diameter") }}: {{ shown($any(tl).module * $any(tl).teeth, 1) }} {{ modeling.settings().unit }}</p>
+          }
+          @case ("thread") {
+            <p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Press the round rim where the thread starts: the edge of a cylinder for a screw, or of a hole for a nut.") }}</span></p>
+            <p class="feature-count">{{ t($any(tl).points.length ? "Rim chosen" : "No rim chosen yet") }}</p>
+            <div class="segmented" role="radiogroup" [attr.aria-label]="t('Kind')"><button type="button" role="radio" [attr.aria-checked]="$any(tl).external" [class.active]="$any(tl).external" (click)="patchTool({ external: true })">{{ t("Screw (outside)") }}</button><button type="button" role="radio" [attr.aria-checked]="!$any(tl).external" [class.active]="!$any(tl).external" (click)="patchTool({ external: false })">{{ t("Nut (inside)") }}</button></div>
+            <div class="segmented" role="radiogroup" [attr.aria-label]="t('Hand')"><button type="button" role="radio" [attr.aria-checked]="$any(tl).turn === 'right'" [class.active]="$any(tl).turn === 'right'" (click)="patchTool({ turn: 'right' })">{{ t("Right hand") }}</button><button type="button" role="radio" [attr.aria-checked]="$any(tl).turn === 'left'" [class.active]="$any(tl).turn === 'left'" (click)="patchTool({ turn: 'left' })">{{ t("Left hand") }}</button></div>
+            <div class="property-grid">
+              <label>{{ t("Pitch") }}<input type="number" min="0" step="any" [value]="$any(tl).pitch" (input)="patchTool({ pitch: +text($event) })" /></label>
+              <label>{{ t("Length") }}<input type="number" min="0" step="any" [value]="$any(tl).length" (input)="patchTool({ length: +text($event) })" /></label>
+            </div>
+          }
+          @case ("shell") {
+            <p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Press the faces to leave open; a second press closes one again. The walls keep the thickness below.") }}</span></p>
+            <p class="feature-count">{{ t("Open faces") }}: {{ $any(tl).points.length / 3 }}</p>
+            <label class="wide-label">{{ t("Thickness") }} ({{ modeling.settings().unit }})<input type="number" step="any" [value]="$any(tl).thickness" (input)="patchTool({ thickness: +text($event) })" /></label>
+          }
+          @case ("mirror") {
+            <div class="segmented" role="radiogroup" [attr.aria-label]="t('Plane')">@for (item of [['x', 'YZ'], ['y', 'XZ'], ['z', 'XY'], ['face', 'A face']]; track item[0]) {<button type="button" role="radio" [attr.aria-checked]="$any(tl).plane === item[0]" [class.active]="$any(tl).plane === item[0]" (click)="patchTool({ plane: item[0] })">{{ t(item[1]) }}</button>}</div>
+            @if ($any(tl).plane === "face") {<p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t($any(tl).face ? "The plane of the face pressed. Press another face to change it." : "Press the face whose plane mirrors the piece.") }}</span></p>}
+            @else {<p class="hint">{{ t("The plane goes through the insertion point of the piece.") }}</p>}
+          }
+          @case ("pattern") {
+            <div class="segmented" role="radiogroup" [attr.aria-label]="t('Kind')"><button type="button" role="radio" [attr.aria-checked]="$any(tl).mode === 'linear'" [class.active]="$any(tl).mode === 'linear'" (click)="patchTool({ mode: 'linear', step: +(1.2 * unitScale()).toFixed(4) })">{{ t("In a row") }}</button><button type="button" role="radio" [attr.aria-checked]="$any(tl).mode === 'circular'" [class.active]="$any(tl).mode === 'circular'" (click)="patchTool({ mode: 'circular', step: 360 })">{{ t("Around an axis") }}</button></div>
+            <div class="segmented" role="radiogroup" [attr.aria-label]="t('Axis')">@for (item of axisNames; track item.id) {<button type="button" role="radio" [attr.aria-checked]="$any(tl).axis === item.id" [class.active]="$any(tl).axis === item.id" (click)="patchTool({ axis: item.id })">{{ item.label }}</button>}</div>
+            <label class="wide-label">{{ t("Copies, the piece included") }}<input type="number" min="2" max="500" step="1" [value]="$any(tl).count" (input)="patchTool({ count: +text($event) })" /></label>
+            <label class="wide-label">{{ t($any(tl).mode === "linear" ? "Distance between copies" : "Whole angle") }} ({{ $any(tl).mode === "linear" ? modeling.settings().unit : "°" }})<input type="number" step="any" [value]="$any(tl).step" (input)="patchTool({ step: +text($event) })" /></label>
+          }
+        }
+        <div class="panel-buttons"><button type="button" (click)="featureTool.set(null)">{{ t("Cancel") }}</button><button type="button" class="primary" [disabled]="!!modeling.busy() || ((tl.kind === 'shell' || tl.kind === 'thread') && !$any(tl).points.length) || (tl.kind === 'mirror' && $any(tl).plane === 'face' && !$any(tl).face)" (click)="applyTool()">{{ t("Apply") }}</button></div>
+      </section>
+    } @else if (edgeTool(); as tool) {
+      <section class="feature-tool" [attr.aria-label]="t(tool.type === 'fillet' ? 'Round the edges' : 'Bevel the edges')">
+        <div class="selected-kind"><span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + tool.type + '.svg)'"></span>{{ t(tool.type === "fillet" ? "Round the edges" : "Bevel the edges") }}</div>
+        <p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Press the edges in the view; a second press gives one back. With none chosen, every edge changes.") }}</span></p>
+        <p class="feature-count">{{ tool.points.length ? t("Edges chosen") + ": " + tool.points.length / 3 : t("Every edge") }}</p>
+        <label class="wide-label">{{ t(tool.type === "fillet" ? "Radius" : "Distance") }} ({{ modeling.settings().unit }})<input type="number" min="0" step="any" [value]="edgeSize()" (input)="edgeSize.set(+text($event))" /></label>
+        <div class="panel-buttons"><button type="button" (click)="edgeTool.set(null)">{{ t("Cancel") }}</button><button type="button" class="primary" [disabled]="!(edgeSize() > 0) || !!modeling.busy()" (click)="applyEdges()">{{ t("Apply") }}</button></div>
+      </section>
+    } @else if (sceneChosen() || !modeling.active()) {
+      <div class="selected-kind"><span class="tool-mask small" style="--icon-file: url(/assets/icons/scene-3d.svg)"></span>{{ t("Scene") }}</div>
+        @let world = modeling.scene().world;
+        <fieldset [disabled]="!modeling.layer()">
+          <label class="wide-label">{{ t("Light from around") }}<select (change)="modeling.patchWorld({ environment: $any(text($event)) })">@for (item of environments; track item.id) {<option [value]="item.id" [selected]="item.id === world.environment">{{ t(item.label) }}</option>}</select></label>
+          <label class="slider-row">{{ t("Its strength") }}<input type="range" min="0" max="3" step="0.05" [value]="world.intensity" (change)="setWorld('intensity', $event, 0, 20)" /><small>{{ world.intensity }}</small></label>
+          <label class="slider-row">{{ t("Exposure") }}<input type="range" min="0.1" max="3" step="0.05" [value]="world.exposure" (change)="setWorld('exposure', $event, 0.01, 20)" /><small>{{ world.exposure }}</small></label>
+          <label class="wide-label toggle-row">{{ t("See-through background") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="!world.background" (change)="modeling.patchWorld({ background: checked($event) ? null : '#e8ecf2' })" /></label>
+          @if (world.background) {<div class="property-grid"><label>{{ t("Background") }}<input type="color" [value]="world.background" (change)="modeling.patchWorld({ background: text($event) })" /></label></div>}
+          @if (modeling.paneShading(activePane()) !== "rendered") {<p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Choose Rendered in the view to see it as on the page.") }}</span></p>}
+        </fieldset>
+      @if (modeling.layer(); as layer) {
+        <div class="section-label">{{ t("On the page") }}</div>
+        <ng-container *ngTemplateOutlet="pageView; context: { layer: layer }" />
+      }
+      @if (!counts().pieces) {<p class="hint">{{ t("Nothing in the scene yet.") }}</p>} @else if (!sceneChosen()) {<p class="hint">{{ t("Choose a piece to see its properties.") }}</p>}
+    } @else {
+        @if (modeling.active(); as node) {
+          <fieldset [disabled]="node.locked">
+            <div class="selected-kind"><span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + icon(node) + '.svg)'"></span>{{ node.name }}</div>
+            <div class="section-label">{{ t("Position") }} · {{ modeling.settings().unit }}</div>
+            <div class="property-grid three">@for (axis of [0, 1, 2]; track axis) {<label>{{ 'XYZ'[axis] }}<input type="number" step="any" [value]="shown(node.position[axis], unitScale())" (change)="place('position', axis, $event)" /></label>}</div>
+            <div class="section-label">{{ t("Rotation") }} · °</div>
+            <div class="property-grid three">@for (axis of [0, 1, 2]; track axis) {<label>{{ 'XYZ'[axis] }}<input type="number" step="any" [value]="shown(turn()![axis])" (change)="turnTo(axis, $event)" /></label>}</div>
+            @if (!node.light && !node.camera) {
+              <div class="section-label">{{ t("Scale") }}</div>
+              <div class="property-grid three">@for (axis of [0, 1, 2]; track axis) {<label>{{ 'XYZ'[axis] }}<input type="number" step="0.1" [value]="shown(node.scale[axis])" (change)="place('scale', axis, $event)" /></label>}</div>
+            }
+            @if (node.shape) {
+              <div class="section-label">{{ t("Insertion point") }} · {{ modeling.settings().unit }}</div>
+              <div class="property-grid three">@for (axis of [0, 1, 2]; track axis) {<label>{{ 'XYZ'[axis] }}<input type="number" step="any" [value]="shown(node.pivot[axis], unitScale())" (change)="place('pivot', axis, $event)" /></label>}</div>
+              <div class="panel-buttons"><button type="button" (click)="centreInsertion('middle')">{{ t("To its middle") }}</button><button type="button" (click)="centreInsertion('base')">{{ t("To its base") }}</button></div>
+            }
+            <label class="wide-label">{{ t("Linked to") }}<select (change)="modeling.linkTo([node.id], text($event) || null)"><option value="" [selected]="!node.parent">{{ t("Nothing") }}</option>@for (item of parents(); track item.id) {<option [value]="item.id" [selected]="item.id === node.parent">{{ item.name }}</option>}</select></label>
+            @if (node.shape; as shape) {
+              @if (shapeFields().length) {
+                <div class="section-label">{{ t("Shape") }}</div>
+                @if (isSphere(shape.type)) {<label class="wide-label">{{ t("Type") }}<select (change)="modeling.sphereKind(node.id, $any(text($event)))">@for (kind of sphereKinds; track kind.id) {<option [value]="kind.id" [selected]="kind.id === shape.type">{{ t(kind.label) }}</option>}</select></label>}
+                <div class="property-grid">@for (field of shapeFields(); track field.key + field.index) {<label>{{ t(field.label) }}<input type="number" [min]="field.plain ? field.min : 0" [step]="field.whole ? 1 : 'any'" [value]="shapeValue(field)" (change)="setShape(field, $event)" /></label>}</div>
+              }
+              @if (shape.type === "cylinder") {<label class="wide-label toggle-row">{{ t("Open ends") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="shape.open" (change)="modeling.patchShape(node.id, { open: checked($event) })" /></label>}
+              @if (shape.type === "part") {
+                <div class="section-label">{{ t("Features") }}</div>
+                <ol class="feature-list">
+                  @for (feature of shape.features; track feature.id; let at = $index) {
+                    @let failed = featureError(node.id, feature.id);
+                    <li [class.off]="feature.suppressed || at >= shape.rollback" [class.failed]="!!failed" [title]="failed ? t(failed) : ''">
+                      <span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + featureIcon(feature) + '.svg)'"></span>
+                      @if (feature.type === "body") {<span class="feature-name">{{ feature.name }}@if (failed) {<small>{{ t(failed) }}</small>}</span>}
+                      @else {<button type="button" class="feature-name" [title]="t('Change this step')" [attr.aria-label]="t('Change this step') + ': ' + feature.name" (click)="editFeature(node.id, at)">{{ feature.name }}@if (failed) {<small>{{ t(failed) }}</small>}</button>}
+                      @if (featureSize(feature); as size) {<input type="number" min="0" step="any" [value]="shown(size.value, unitScale())" [attr.aria-label]="t(size.label) + ': ' + feature.name" [title]="t(size.label)" (change)="setFeatureSize(node.id, at, $event)" />}
+                      <button type="button" class="visibility" [class.muted]="feature.suppressed" [title]="t(feature.suppressed ? 'Use it again' : 'Leave it out')" [attr.aria-label]="t(feature.suppressed ? 'Use it again' : 'Leave it out') + ': ' + feature.name" [disabled]="at === 0" (click)="toggleFeature(node.id, at)"><span class="row-icon eye" aria-hidden="true"></span></button>
+                      <button type="button" class="icon-only destructive" [title]="t('Delete')" [attr.aria-label]="t('Delete') + ': ' + feature.name" [disabled]="at === 0" (click)="removeFeature(node.id, at)"><span class="destructive-icon alone" aria-hidden="true"></span></button>
+                    </li>
+                  }
+                </ol>
+              }
+              <label class="wide-label toggle-row">{{ t("Smooth surface") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="node.smooth !== false" (change)="modeling.patch(node.id, { smooth: checked($event) })" /></label>
+            }
+            @if (node.light; as light) {
+              <div class="section-label">{{ t(lightNames[light.type]) }}</div>
+              <label class="wide-label">{{ t("Type") }}<select (change)="modeling.patchLight(node.id, { type: $any(text($event)) })">@for (type of lights; track type) {<option [value]="type" [selected]="type === light.type">{{ t(lightNames[type]) }}</option>}</select></label>
+              <div class="property-grid">
+                <label>{{ t("Color") }}<input type="color" [value]="light.color" (change)="modeling.patchLight(node.id, { color: text($event) })" /></label>
+                <label>{{ t("Intensity") }}<input type="number" min="0" step="0.5" [value]="light.intensity" (change)="setLight('intensity', $event)" /></label>
+                @if (light.type === "spot") {<label>{{ t("Opening") }} °<input type="number" min="1" max="89" [value]="light.angle" (change)="setLight('angle', $event, 1, 89)" /></label><label>{{ t("Soft edge") }}<input type="number" min="0" max="1" step="0.1" [value]="light.softness" (change)="setLight('softness', $event, 0, 1)" /></label>}
+                @if (light.type === "spot" || light.type === "point") {<label>{{ t("Reach (0: no end)") }}<input type="number" min="0" step="any" [value]="light.distance" (change)="setLight('distance', $event)" /></label>}
+                @if (light.type === "area") {<label>{{ t("Width") }}<input type="number" min="0.01" step="any" [value]="light.width" (change)="setLight('width', $event, 0.01)" /></label><label>{{ t("Height") }}<input type="number" min="0.01" step="any" [value]="light.height" (change)="setLight('height', $event, 0.01)" /></label>}
+              </div>
+              @if (light.type !== "area") {<label class="wide-label toggle-row">{{ t("Casts shadows") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="light.shadow" (change)="modeling.patchLight(node.id, { shadow: checked($event) })" /></label>}
+              @if (modeling.paneShading(activePane()) !== "rendered") {<p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Choose Rendered in the view to see the lights of the scene.") }}</span></p>}
+            }
+            @if (node.camera; as camera) {
+              <div class="section-label">{{ t("Camera") }}</div>
+              <label class="wide-label">{{ t("Type") }}<select (change)="modeling.patchCamera(node.id, { type: $any(text($event)) })"><option value="perspective" [selected]="camera.type === 'perspective'">{{ t("Perspective") }}</option><option value="orthographic" [selected]="camera.type === 'orthographic'">{{ t("Parallel") }}</option></select></label>
+              <div class="property-grid">@if (camera.type === "perspective") {<label>{{ t("Angle of view") }} °<input type="number" min="5" max="150" [value]="camera.fov" (change)="setCamera('fov', $event, 1, 170)" /></label>} @else {<label>{{ t("Height it takes in") }}<input type="number" min="0.01" step="any" [value]="camera.size" (change)="setCamera('size', $event, 0.001, 100000)" /></label>}</div>
+              <div class="panel-buttons one"><button type="button" [class.active]="modeling.scene().view.camera === node.id" (click)="through(modeling.scene().view.camera === node.id ? null : node.id)">{{ t(modeling.scene().view.camera === node.id ? "Leave this camera" : "Look through it") }}</button></div>
+            }
+          </fieldset>
+        }
+      @if (modeling.active()?.shape) {
+        <div class="section-label section-break">{{ t("Material") }}</div>
+        <div class="swatch-row" role="group" [attr.aria-label]="t('Materials of the object')">
+          @for (item of modeling.scene().materials; track item.id) {<button type="button" class="material-swatch" [class.active]="item.id === modeling.material()?.id" [style.--swatch]="item.color" [class.metal]="item.metalness > 0.5" [title]="item.name" [attr.aria-label]="item.name" (click)="modeling.useMaterial(item.id)"></button>}
+        </div>
+        <label class="wide-label">{{ t("New material") }}<select (change)="modeling.addMaterial(presets[+text($event)]); $any($event.target).value = ''"><option value="" selected disabled>{{ t("Choose a start") }}</option>@for (item of presets; track item.name; let index = $index) {<option [value]="index">{{ t(item.name) }}</option>}</select></label>
+        @if (modeling.material(); as material) {
+          <label class="wide-label">{{ t("Name") }}<input type="text" maxlength="150" [value]="material.name" (change)="modeling.patchMaterial(material.id, { name: text($event).trim() || material.name })" /></label>
+          <div class="property-grid">
+            <label>{{ t("Color") }}<input type="color" [value]="material.color" (change)="modeling.patchMaterial(material.id, { color: text($event) })" /></label>
+            <label>{{ t("Glow") }}<input type="color" [value]="material.emissive" (change)="modeling.patchMaterial(material.id, { emissive: text($event) })" /></label>
+          </div>
+          @for (item of [['roughness', 'Roughness'], ['metalness', 'Metal'], ['opacity', 'Opacity'], ['transmission', 'See-through, as glass'], ['clearcoat', 'Varnish']]; track item[0]) {
+            <label class="slider-row">{{ t(item[1]) }}<input type="range" min="0" max="1" step="0.01" [value]="$any(material)[item[0]]" (change)="setMaterial($any(item[0]), $event)" /><small>{{ ($any(material)[item[0]] * 100).toFixed(0) }}%</small></label>
+          }
+          @if (material.emissive !== "#000000") {<label class="slider-row">{{ t("Strength of the glow") }}<input type="range" min="0" max="10" step="0.1" [value]="material.emissiveIntensity" (change)="setMaterial('emissiveIntensity', $event, 0, 1000)" /><small>{{ material.emissiveIntensity }}</small></label>}
+          <label class="wide-label toggle-row">{{ t("Visible from both sides") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="material.doubleSided" (change)="modeling.patchMaterial(material.id, { doubleSided: checked($event) })" /></label>
+          <div class="section-label">{{ t("Textures") }}</div>
+          <ul class="map-list">
+            @for (slot of slots; track slot) {
+              @let map = picture(material, slot);
+              <li>
+                @if (map) {<img [src]="map.source" alt="" />} @else {<span class="map-empty"></span>}
+                <span class="map-name">{{ t(slotNames[slot]) }}@if (map) {<small>{{ map.name }}</small>}</span>
+                <button type="button" class="icon-only" [title]="t('Texture from a picture file')" [attr.aria-label]="t('Texture from a picture file') + ': ' + t(slotNames[slot])" (click)="pickMap(slot)"><span class="tool-mask small" style="--icon-file: url(/assets/icons/image.svg)"></span></button>
+                <button type="button" class="icon-only" [title]="t('Texture from the page')" [attr.aria-label]="t('Texture from the page') + ': ' + t(slotNames[slot])" (click)="mapFromPage(slot)"><span class="tool-mask small" style="--icon-file: url(/assets/icons/pen.svg)"></span></button>
+                @if (map) {<button type="button" class="icon-only destructive" [title]="t('Remove')" [attr.aria-label]="t('Remove') + ': ' + t(slotNames[slot])" (click)="modeling.setMap(material.id, slot, null)"><span class="destructive-icon alone" aria-hidden="true"></span></button>}
+              </li>
+            }
+          </ul>
+          <div class="property-grid">
+            <label>{{ t("Repeat X") }}<input type="number" min="0.001" step="0.5" [value]="material.repeat[0]" (change)="setPair('repeat', 0, $event)" /></label><label>{{ t("Repeat Y") }}<input type="number" min="0.001" step="0.5" [value]="material.repeat[1]" (change)="setPair('repeat', 1, $event)" /></label>
+            <label>{{ t("Offset X") }}<input type="number" step="0.05" [value]="material.offset[0]" (change)="setPair('offset', 0, $event)" /></label><label>{{ t("Offset Y") }}<input type="number" step="0.05" [value]="material.offset[1]" (change)="setPair('offset', 1, $event)" /></label>
+            <label>{{ t("Turn") }} °<input type="number" min="-360" max="360" [value]="material.turn" (change)="setMaterial('turn', $event, -360, 360)" /></label>
+            @if (material.maps.normal) {<label>{{ t("Relief") }}<input type="number" min="0" max="10" step="0.1" [value]="material.normalScale" (change)="setMaterial('normalScale', $event, 0, 10)" /></label>}
+            @if (material.maps.displacement) {<label>{{ t("Displacement") }}<input type="number" step="0.01" [value]="material.displacementScale" (change)="setMaterial('displacementScale', $event, -1000, 1000)" /></label>}
+          </div>
+          <div class="panel-buttons one"><button type="button" class="destructive" (click)="modeling.removeMaterial(material.id)"><span class="destructive-icon" aria-hidden="true"></span>{{ t("Delete the material") }}</button></div>
+        }
+      }
+    }
+  </div>
+</aside>
+
+<ng-template #pageView let-layer="layer">
+  <label class="wide-label">{{ t("The page shows") }}<select [attr.aria-label]="t('The page shows')" (change)="pageChoice(layer.id, text($event))">
+    @for (pane of modeling.layout().panes; track $index; let index = $index) {<option [value]="'pane:' + index" [selected]="!layer.scene3d.view.camera && index === modeling.layout().main">{{ t("3D view") }}: {{ paneName(index) }}</option>}
+    @for (camera of cameras(); track camera.id) {<option [value]="'camera:' + camera.id" [selected]="layer.scene3d.view.camera === camera.id">{{ t("Camera") }}: {{ camera.name }}</option>}
+  </select></label>
+</ng-template>
+<ng-template #tool let-icon="icon" let-label="label" let-menuId="menu" let-needs="needs">
+  <button class="family-primary has-menu" [disabled]="needs && !counts().chosen" [title]="t(label)" [attr.aria-label]="t(label)" aria-haspopup="menu" [attr.aria-expanded]="menu() === menuId" (click)="openMenu(menuId, $event)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + icon + '.svg)'"></span></button>
+</ng-template>
+@if (menu(); as open) {
+  <div class="menu-shade" (click)="menu.set(null)" aria-hidden="true"></div>
+  <div class="tool-flyout modeling-menu" role="menu" [style.left.px]="menuPlace().x" [style.top.px]="menuPlace().y">
+    @switch (open) {
+      @case ("shapes") {@for (type of primitives; track type) {<button role="menuitem" (click)="modeling.addPrimitive(type); menu.set(null)">{{ t(primitiveNames[type]) }}</button>}}
+      @case ("drawing") {
+        <button role="menuitem" (click)="openDialog('extrude')">{{ t("Give depth to a shape") }}</button>
+        <button role="menuitem" (click)="openDialog('lathe')">{{ t("Turn a profile around an axis") }}</button>
+        <button role="menuitem" (click)="openDialog('sweep')">{{ t("Tube along a path") }}</button>
+        <button role="menuitem" (click)="openDialog('picture')">{{ t("Picture on a plane") }}</button>
+      }
+      @case ("lights") {@for (type of lights; track type) {<button role="menuitem" (click)="modeling.addLight(type); menu.set(null)">{{ t(lightNames[type]) }}</button>}}
+      @case ("cameras") {
+        <button role="menuitem" (click)="addCamera()">{{ t("Camera from this view") }}</button>
+        @for (camera of cameras(); track camera.id) {<button role="menuitemradio" [attr.aria-checked]="modeling.scene().view.camera === camera.id" [class.active]="modeling.scene().view.camera === camera.id" (click)="through(camera.id)">{{ t("Look through") }}: {{ camera.name }}</button>}
+        @if (modeling.scene().view.camera) {<button role="menuitem" (click)="through(null)">{{ t("Leave the camera") }}</button>}
+      }
+      @case ("link") {
+        <button role="menuitem" (click)="modeling.link(null); menu.set(null)">{{ t("Not linked") }}</button>
+        @for (item of parents(); track item.id) {<button role="menuitem" (click)="modeling.link(item.id); menu.set(null)">{{ item.name }}</button>}
+      }
+      @case ("views") {
+        @for (side of sides; track side.id) {<button role="menuitem" (click)="look(side.id)">{{ t(side.label) }}</button>}
+        @for (camera of cameras(); track camera.id) {<button role="menuitem" (click)="paneCamera(camera.id)">{{ t("Look through") }}: {{ camera.name }}</button>}
+        <button role="menuitemcheckbox" [attr.aria-checked]="modeling.settings().plainWires" (click)="modeling.set({ plainWires: !modeling.settings().plainWires }); menu.set(null)"><span aria-hidden="true">{{ modeling.settings().plainWires ? "✓" : "○" }}</span> {{ t("Hide the diagonals of four-sided faces") }}</button>
+        <button role="menuitemcheckbox" [attr.aria-checked]="modeling.scene().view.orthographic" (click)="flatten(); menu.set(null)">{{ t(modeling.scene().view.orthographic ? "With perspective" : "Without perspective") }}</button>
+      }
+    }
+  </div>
+}
+@if (dialog(); as kind) {
+  <div class="modal-backdrop">
+    <form class="server-dialog modeling-dialog" role="dialog" aria-modal="true" aria-labelledby="modeling-dialog-title" (submit)="$event.preventDefault(); applyDialog()">
+      <h2 id="modeling-dialog-title">{{ t(kind === "extrude" ? "Give depth to a shape" : kind === "lathe" ? "Turn a profile around an axis" : kind === "sweep" ? "Tube along a path" : kind === "texture" ? "Texture from the page" : kind === "fillet" ? "Round the edges" : kind === "chamfer" ? "Bevel the edges" : kind === "picture" ? "Picture on a plane" : kind === "sketchDrawing" ? "Add drawings of the page" : "Export in 3D") }}</h2>
+      @if (kind === "fillet" || kind === "chamfer") {
+        <p class="typography-note">{{ t("Every edge of the piece is changed; the step is kept in its list of features, where it can be changed or left out.") }}</p>
+        <label class="wide-label">{{ t(kind === "fillet" ? "Radius" : "Distance") }} ({{ modeling.settings().unit }})<input type="number" min="0" step="any" [value]="edgeSize()" (input)="edgeSize.set(+text($event))" /></label>
+      } @else if (kind === "export") {
+        <div class="format-list" role="radiogroup" [attr.aria-label]="t('Format')">
+          @for (item of formats; track item.id) {<label [class.active]="exportFormat() === item.id"><input type="radio" name="format-3d" [value]="item.id" [checked]="exportFormat() === item.id" (change)="exportFormat.set(item.id)" /><span><strong>{{ t(item.label) }}</strong><small>{{ t(item.note) }}</small></span></label>}
+          @if (hasParts()) {<label [class.active]="exportFormat() === $any('step')"><input type="radio" name="format-3d" value="step" [checked]="exportFormat() === $any('step')" (change)="exportFormat.set($any('step'))" /><span><strong>STEP</strong><small>{{ t("The chosen part, exact, in millimetres, for CAD programs such as Onshape, FreeCAD or Fusion.") }}</small></span></label>}
+        </div>
+        @if (counts().chosen) {<label class="wide-label toggle-row">{{ t("Only what is chosen") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="exportChosen()" (change)="exportChosen.set(checked($event))" /></label>}
+      } @else {
+        <p class="typography-note">{{ t(kind === "texture" ? "Choose what to use of the page; it becomes a picture on the piece." : kind === "picture" ? "Choose drawings or pictures of the page; they stand in the scene as a picture on a plane, see-through where the page shows through." : kind === "sketchDrawing" ? "Choose closed shapes of the page; they come into the sketch, centred where it was opened." : "Choose the drawings of the page to start from. They stay as they are.") }}</p>
+        @if (kind === "sketchDrawing") {<label class="wide-label">{{ t("Longest side") }} ({{ modeling.settings().unit }})<input type="number" min="0" step="any" [value]="drawingSize()" (input)="drawingSize.set(+text($event))" /></label>}
+        <div class="drawing-list">
+          @for (item of modeling.drawings(); track item.id) {<label [class.active]="chosenDrawings().includes(item.id)"><input type="checkbox" [checked]="chosenDrawings().includes(item.id)" (change)="chooseDrawing(item.id)" /><span class="drawing-color" [style.background]="item.fill.startsWith('#') ? item.fill : 'transparent'"></span><span>{{ item.name }}</span><small>{{ t(item.kind) }}</small></label>}
+          @empty {<p class="hint">{{ t("The page has no drawings. Draw something in the Drawing workspace first.") }}</p>}
+        </div>
+        @if (kind === "lathe") {<label class="wide-label">{{ t("Axis") }}<select (change)="axis.set($any(text($event)))">@for (item of axes; track item.id) {<option [value]="item.id" [selected]="item.id === axis()">{{ t(item.label) }}</option>}</select></label>}
+      }
+      @if (modeling.message(); as text) {<p class="token-result error" role="alert">{{ t(text) }}</p>}
+      <div class="dialog-actions"><button type="button" (click)="dialog.set(null)">{{ t("Cancel") }}</button><button type="submit" class="primary" [disabled]="(kind === 'fillet' || kind === 'chamfer') ? !(edgeSize() > 0) : kind !== 'export' && !chosenDrawings().length">{{ t(kind === "export" ? "Export" : kind === "fillet" || kind === "chamfer" || kind === "sketchDrawing" ? "Apply" : "Create") }}</button></div>
+    </form>
+  </div>
+}
+<input #modelFile type="file" hidden [accept]="accepts" (change)="readModel($event)" />
+<input #mapFile type="file" hidden accept="image/png,image/jpeg,image/webp" (change)="readMap($event)" />

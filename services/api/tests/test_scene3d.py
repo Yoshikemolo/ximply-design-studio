@@ -1,0 +1,158 @@
+"""The 3D objects of a document (FEAT-0014, ADR-0043): the API checks them as strictly as the editor and keeps their meshes once in a history."""
+import base64
+import copy
+import json
+from pathlib import Path
+import struct
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from pydantic import ValidationError
+from src.main import Layer
+from src.scene3d import Scene
+from src.vcs import extract_resources, restore_resources
+
+ROOT = Path(__file__).resolve().parents[3]
+# The same scene that the TypeScript checks read: both sides must agree on it.
+FIXTURE = json.loads((ROOT / 'packages/domain/tests/fixtures/scene3d.json').read_text(encoding='utf-8'))
+PICTURE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+
+
+def layer(scene=None, kind='image'):
+    return {'id': 'object', 'name': '3D object', 'kind': kind, 'x': 0, 'y': 0, 'width': 640, 'height': 480, 'rotation': 0,
+            'opacity': 1, 'visible': True, 'locked': False, 'blend': 'source-over', 'fill': '#000000', 'stroke': '#000000',
+            'strokeWidth': 0, 'points': [], 'text': '', 'fontSize': 48, 'source': PICTURE,
+            'adjustments': {'brightness': 100, 'contrast': 100, 'saturation': 100, 'blur': 0},
+            'scene3d': copy.deepcopy(FIXTURE) if scene is None else scene}
+
+
+def changed(edit):
+    scene = copy.deepcopy(FIXTURE)
+    edit(scene)
+    return scene
+
+
+class SceneTests(unittest.TestCase):
+    def test_the_shared_scene_is_valid(self):
+        Scene.model_validate(FIXTURE)
+        self.assertEqual(Layer.model_validate(layer()).scene3d.nodes[1].parent, 'n-group')
+
+    def test_the_shared_scene_holds_a_part_and_a_divided_layout(self):
+        scene = Scene.model_validate(FIXTURE)
+        part = next(node for node in scene.nodes if node.id == 'n-part').shape
+        self.assertEqual((part.type, part.rollback, len(part.features)), ('part', 1, 9))
+        self.assertEqual(part.meshes(), ['g-part'])
+        self.assertEqual(len(base64.b64decode(scene.meshes[-1].lines)) % 24, 0)
+        self.assertEqual(scene.nodes[-1].shape.type, 'icoSphere')
+        self.assertEqual((scene.layout.split, scene.layout.main, scene.layout.panes[0].shading, scene.layout.panes[1].shading), ('columns', 1, 'wire', None))
+
+    def test_broken_parts_and_layouts_are_refused(self):
+        part = lambda s: next(node for node in s['nodes'] if node['id'] == 'n-part')['shape']
+        features = lambda s: part(s)['features']
+        broken = {
+            'rollback past the end': lambda s: part(s).update(rollback=10),
+            'repeated feature': lambda s: features(s)[1].update(id='f-base'),
+            'edge query names a later feature': lambda s: features(s)[2]['edges'].update(feature='f-ring'),
+            'edge query names nothing': lambda s: features(s)[2]['edges'].update(feature='nobody'),
+            'unknown feature': lambda s: features(s).append({'id': 'f-x', 'name': 'X', 'suppressed': False, 'type': 'loft'}),
+            'feature without a name': lambda s: features(s)[0].update(name=''),
+            'normal not unit': lambda s: features(s)[0]['plane'].update(normal=[0, 2, 0]),
+            'x axis off the plane': lambda s: features(s)[0]['plane'].update(xAxis=[0, 1, 0]),
+            'unknown operation': lambda s: features(s)[0].update(operation='xor'),
+            'draft too steep': lambda s: features(s)[0].update(draft=90),
+            'odd picked points': lambda s: features(s)[3]['edges'].update(points=[0, 0]),
+            'pattern of one': lambda s: features(s)[6].update(count=1),
+            'short matrix': lambda s: features(s)[1].update(matrix=[1, 0, 0]),
+            'unknown body': lambda s: features(s)[1].update(shape={'type': 'capsule', 'radius': 1}),
+            'body mesh missing': lambda s: features(s)[1].update(shape={'type': 'mesh', 'mesh': 'nothing'}),
+            'part mesh missing': lambda s: part(s).update(mesh='nothing'),
+            'unknown field in a feature': lambda s: features(s)[0].update(script='x'),
+            'thread without pitch': lambda s: features(s)[8].update(pitch=0),
+            'thread of negative length': lambda s: features(s)[8].update(length=-0.01),
+            'thread without depth': lambda s: features(s)[8].update(depth=0),
+            'thread with null depth': lambda s: features(s)[8].update(depth=None),
+            'thread on two points': lambda s: features(s)[8]['edges'].update(points=[0, 0, 0, 1, 1, 1]),
+            'thread on all edges': lambda s: features(s)[8].update(edges={'kind': 'all'}),
+            'thread of unknown turn': lambda s: features(s)[8].update(turn='both'),
+            'thread side not a flag': lambda s: features(s)[8].update(external='yes'),
+            'thread side missing': lambda s: features(s)[8].pop('external'),
+            'lines not in pairs': lambda s: s['meshes'][-1].update(lines=base64.b64encode(struct.pack('<3f', 0, 0, 0)).decode()),
+            'lines not numbers': lambda s: s['meshes'][-1].update(lines=base64.b64encode(struct.pack('<6f', *[float('inf')] * 6)).decode()),
+            'panes do not fit the split': lambda s: s['layout'].update(split='quad'),
+            'main view outside': lambda s: s['layout'].update(main=2),
+            'unknown shading': lambda s: s['layout']['panes'][0].update(shading='toon'),
+            'null shading': lambda s: s['layout']['panes'][0].update(shading=None),
+            'pane without a name': lambda s: s['layout']['panes'][0].update(name=''),
+            'pane camera unknown': lambda s: s['layout']['panes'][1]['view'].update(camera='nobody'),
+            'ico sphere too fine': lambda s: s['nodes'][-1]['shape'].update(detail=7),
+            'ico sphere without radius': lambda s: s['nodes'][-1]['shape'].update(radius=0),
+        }
+        for name, edit in broken.items():
+            with self.subTest(name), self.assertRaises(ValidationError):
+                Scene.model_validate(changed(edit))
+
+    def test_a_thread_takes_the_iso_depth_or_a_given_one(self):
+        thread = lambda s: next(node for node in s['nodes'] if node['id'] == 'n-part')['shape']['features'][8]
+        part = lambda scene: next(node for node in scene.nodes if node.id == 'n-part').shape
+        default = part(Scene.model_validate(FIXTURE)).features[8]
+        self.assertEqual((default.type, default.depth, default.external, default.turn, default.edges.points), ('thread', None, True, 'right', [0.25, 0.05, 0]))
+        given = part(Scene.model_validate(changed(lambda s: thread(s).update(depth=0.001, external=False, turn='left')))).features[8]
+        self.assertEqual((given.depth, given.external, given.turn), (0.001, False, 'left'))
+
+    def test_an_ico_sphere_has_a_radius_and_a_detail_up_to_six(self):
+        def ico(**shape):
+            node = {**copy.deepcopy(FIXTURE['nodes'][1]), 'id': 'n-ico-test', 'parent': None, 'shape': {'type': 'icoSphere', 'radius': 0.5, 'detail': 3, **shape}}
+            return changed(lambda s: s['nodes'].append(node))
+        self.assertEqual(Scene.model_validate(ico()).nodes[-1].shape.detail, 3)
+        for shape in ({'detail': 7}, {'detail': -1}, {'detail': 2.5}, {'radius': 0}, {'segments': 8}):
+            with self.subTest(shape), self.assertRaises(ValidationError):
+                Scene.model_validate(ico(**shape))
+
+    def test_a_scene_belongs_only_to_a_picture(self):
+        with self.assertRaises(ValidationError):
+            Layer.model_validate(layer(kind='rectangle'))
+
+    def test_broken_scenes_are_refused(self):
+        broken = {
+            'unknown field': lambda s: s.update(script='alert(1)'),
+            'parent missing': lambda s: s['nodes'][1].update(parent='nobody'),
+            'child before parent': lambda s: s['nodes'].reverse(),
+            'repeated id': lambda s: s['nodes'][2].update(id='n-base'),
+            'material missing': lambda s: s['nodes'][1].update(material='nothing'),
+            'texture missing': lambda s: s['materials'][0]['maps'].update(normal='nothing'),
+            'remote texture': lambda s: s['textures'][0].update(source='https://example.com/a.png'),
+            'svg texture': lambda s: s['textures'][0].update(source='data:image/svg+xml;base64,PHN2Zy8+'),
+            'mesh missing': lambda s: s['nodes'][4]['shape'].update(mesh='nothing'),
+            'corner out of range': lambda s: s['meshes'][0].update(indices=base64.b64encode(struct.pack('<3I', 0, 1, 9)).decode()),
+            'not a number': lambda s: s['meshes'][0].update(positions=base64.b64encode(struct.pack('<9f', *[float('nan')] * 9)).decode()),
+            'odd outline': lambda s: s['nodes'][3]['shape']['outlines'][0].update(points=[0, 0, 1]),
+            'quaternion not unit': lambda s: s['nodes'][4].update(rotation=[1, 1, 1, 1]),
+            'light and shape': lambda s: s['nodes'][5].update(shape={'type': 'sphere', 'radius': 1, 'segments': 8, 'rings': 8}),
+            'camera unknown': lambda s: s['view'].update(camera='nobody'),
+            'too fine': lambda s: s['nodes'][2]['shape'].update(segments=100000),
+        }
+        for name, edit in broken.items():
+            with self.subTest(name), self.assertRaises(ValidationError):
+                Scene.model_validate(changed(edit))
+
+    def test_a_history_keeps_the_numbers_of_a_mesh_as_one_file(self):
+        big = base64.b64encode(struct.pack('<300f', *range(300))).decode()
+        document = {'layers': [layer(changed(lambda s: s['meshes'][0].update(positions=big)))]}
+        resources = {}
+        stored = extract_resources(document, resources)
+        positions = stored['layers'][0]['scene3d']['meshes'][0]['positions']
+        self.assertRegex(positions, r'^xds-resource:[0-9a-f]{64}\.bin$')
+        self.assertEqual(resources[positions.split(':')[1]], base64.b64decode(big))
+        # Short numbers stay in the document: a file for each would cost more than it saves.
+        self.assertEqual(stored['layers'][0]['scene3d']['meshes'][0]['indices'], FIXTURE['meshes'][0]['indices'])
+        self.assertEqual(restore_resources(stored, lambda name: resources[name]), document)
+
+    def test_only_mesh_numbers_become_binary_files(self):
+        text = 'A' * 400
+        stored = extract_resources({'layers': [{'name': text, 'positions': 1}]}, {})
+        self.assertEqual(stored['layers'][0]['name'], text)
+
+
+if __name__ == '__main__':
+    unittest.main()
