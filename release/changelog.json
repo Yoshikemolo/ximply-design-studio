@@ -1,11 +1,26 @@
 {
-  "currentVersion": "0.28.0",
+  "currentVersion": "0.28.1",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.28.1",
+      "date": "2026-12-21",
+      "summary": "The choices of the Thread, Mirror and Pattern tools show their labels and tooltips",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Fix",
+          "description": "The choice buttons of the Thread, Mirror and Pattern tools in the side panel of 3D Modeling no longer cut their words: they share the width of the panel and show their whole label. Each of them now has a tooltip, in the language of the interface, that says what it does (SC-0175)."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.28.1.md",
+      "source": "doc/changelog/0.28.1.md"
+    },
     {
       "version": "0.28.0",
       "date": "2026-12-21",

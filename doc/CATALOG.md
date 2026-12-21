@@ -102,6 +102,7 @@ Generated titles and paths only; authoritative content remains in each linked do
 - [REL-0069 — Progress of 3D requests in AI Tools](changelog/0.27.2.md)
 - [REL-0070 — 3D answers with point by point lists](changelog/0.27.3.md)
 - [REL-0071 — Parametric parts in generated 3D objects](changelog/0.28.0.md)
+- [REL-0072 — Readable 3D tool choices](changelog/0.28.1.md)
 - [REL-0006 — Drawing workbench preview](changelog/0.3.0-alpha.1.md)
 - [REL-0007 — Preview identification and menu focus fix](changelog/0.3.1-alpha.1.md)
 - [REL-0016 — Editable object blends](changelog/0.3.10-alpha.1.md)
