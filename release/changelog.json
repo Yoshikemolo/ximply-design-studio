@@ -1,11 +1,26 @@
 {
-  "currentVersion": "0.28.1",
+  "currentVersion": "0.28.2",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.28.2",
+      "date": "2026-12-21",
+      "summary": "Generate 3D object waits up to 20 minutes for the model",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Fix",
+          "description": "Generate 3D object from selection now waits up to 20 minutes for the model, instead of the 10 minutes of other requests, so a reasoning model that thinks over a large object with parts is no longer cut off with \"did not answer in time or is unreachable\". The server can set this wait from 30 to 3600 seconds with `XDS_MODEL_3D_TIMEOUT_SECONDS`; other requests keep `XDS_MODEL_TIMEOUT_SECONDS` (SC-0174)."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.28.2.md",
+      "source": "doc/changelog/0.28.2.md"
+    },
     {
       "version": "0.28.1",
       "date": "2026-12-21",
