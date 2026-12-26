@@ -38,10 +38,16 @@ describe('polygons from triangles', () => {
   it('gives a cylinder two round caps and as many sides as segments', () => {
     const mesh = from(new THREE.CylinderGeometry(1, 1, 2, 12));
     expect(mesh.faces.filter((face) => face.length === 4)).toHaveLength(12);
-    // Three.js puts a point in the middle of each cap, which the caps keep as a fan of triangles.
-    expect(mesh.faces.filter((face) => face.length === 3)).toHaveLength(24);
+    // Three.js puts a point in the middle of each cap; the cap is one face without it, as in Blender.
+    expect(mesh.faces.filter((face) => face.length === 12)).toHaveLength(2);
+    expect([mesh.faces.length, mesh.points.length]).toEqual([14, 24]);
     whole(mesh);
     expect(solid(mesh).volume).toBeCloseTo(2 * 6 * Math.sin(Math.PI / 6), 4);
+  });
+  it('keeps the point of a pyramid and of a cone, which is not in the plane of the fan', () => {
+    const cone = from(new THREE.ConeGeometry(1, 2, 12));
+    expect([cone.faces.length, cone.points.length]).toEqual([13, 13]);
+    whole(cone);
   });
   it('keeps a ball closed with its volume, and a flat face with a hole in triangles', () => {
     const ball = from(new THREE.SphereGeometry(1, 24, 16)), reference = new THREE.SphereGeometry(1, 24, 16).toNonIndexed().getAttribute('position');

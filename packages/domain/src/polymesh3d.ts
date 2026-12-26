@@ -153,13 +153,14 @@ function parallelograms(points: readonly Vec3[], triangles: readonly number[][],
   }
   return quads;
 }
-/** The one loop around some faces, or null when they have holes, meet at a point or enclose points. */
+/** The one loop around some faces, or null when they have holes, meet at a point or enclose points. The middle of a fan, as in the cap of a cylinder, is not a point anybody drew: it goes. */
 function outline(faces: readonly (readonly number[])[], members: readonly number[], uses: ReadonlyMap<string, number[]>): number[][] | null {
   const inside = new Set(members), rim = members.flatMap((at) => sides(faces[at]).filter(([a, b]) => uses.get(edgeKey(a, b))!.filter((other) => inside.has(other)).length === 1));
   const found = loopsOf(rim);
   if (!found || found.open.length || found.loops.length !== 1 || found.loops[0].length < 3) return null;
   const on = new Set(found.loops[0]);
-  return members.every((at) => faces[at].every((p) => on.has(p))) ? found.loops : null;
+  const within = new Set(members.flatMap((at) => faces[at].filter((p) => !on.has(p))));
+  return !within.size || (within.size === 1 && members.length > 4 && members.every((at) => faces[at].some((p) => within.has(p)))) ? found.loops : null;
 }
 /**
  * A face as triangles that use every one of its points, even those along a straight side: a point
