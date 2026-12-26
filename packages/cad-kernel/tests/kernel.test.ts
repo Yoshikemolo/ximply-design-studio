@@ -562,3 +562,32 @@ describe('parts a model answers with (SC-0174)', () => {
     expect(made).toBeGreaterThan(pad + stud * 0.7 - socket - 0.02 * 2 * Math.PI * 0.001 ** 2);
   });
 });
+
+describe('steps built already', () => {
+  const place = (x: number, y: number, z: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
+  const step = (id: string, shape: object, operation: Operation, x = 0, y = 0, z = 0) => ({ id, name: id, suppressed: false, type: 'body', shape, matrix: place(x, y, z), operation }) as Feature3D;
+  const base = [step('plate', { type: 'box', size: [4, 1, 4] }, 'new'), step('hole', { type: 'cylinder', radius: 0.3, height: 3 }, 'remove', 1, 0, 1)];
+  const next = step('hole 2', { type: 'cylinder', radius: 0.4, height: 3 }, 'remove', -1, 0, -1), area = (r: number) => Math.PI * r * r;
+  it('give the same part when one is added, changed or left out', () => {
+    close(volume(buildPartNow(base, {}, FINE)), 16 - area(0.3));
+    close(volume(buildPartNow([...base, next], {}, FINE)), 16 - area(0.3) - area(0.4));
+    // The solid it went on from was not changed by it.
+    close(volume(buildPartNow(base, {}, FINE)), 16 - area(0.3));
+    close(volume(buildPartNow([base[0], { ...base[1], suppressed: true } as Feature3D, next], {}, FINE)), 16 - area(0.4));
+    close(volume(buildPartNow([{ ...base[0], shape: { type: 'box', size: [4, 2, 4] } } as Feature3D, base[1]], {}, FINE)), 32 - 2 * area(0.3));
+  });
+  it('tell meshes with the same name apart', () => {
+    const mesh = (size: number): Mesh3D => storedMesh('m', new THREE.BoxGeometry(size, size, size)), part = [step('m', { type: 'mesh', mesh: 'm' }, 'new')];
+    close(volume(buildPartNow(part, { m: mesh(1) }, FINE)), 1);
+    close(volume(buildPartNow(part, { m: mesh(2) }, FINE)), 8);
+  });
+  it('find the edges of an earlier step that a later one names, and keep its errors', () => {
+    buildPartNow(base, {}, FINE);
+    const round = { id: 'round', name: 'round', suppressed: false, type: 'fillet', radius: 0.05, edges: { kind: 'feature', feature: 'hole' } } as Feature3D, once = buildPartNow([...base, round], {}, FINE), fresh = evaluateFeatures([...base, round], {}, FINE);
+    expect([once.errors, fresh.errors]).toEqual([[], []]);
+    expect(volume(once)).toBeLessThan(16 - area(0.3) - 1e-3);
+    const away = step('away', { type: 'box', size: [1, 1, 1] }, 'remove', 50);
+    buildPartNow([...base, away], {}, FINE);
+    expect(buildPartNow([...base, away, next], {}, FINE).errors.map((error) => error.feature)).toEqual(['away']);
+  });
+});

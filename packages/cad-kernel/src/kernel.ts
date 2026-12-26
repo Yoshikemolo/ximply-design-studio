@@ -563,14 +563,15 @@ function threadTool(shape: Solid3D, feature: Thread, tolerance: number): Solid3D
 }
 
 // ---- Evaluation ---------------------------------------------------------------------------------
-interface Evaluation { shape: Solid3D | null; errors: FeatureError[] }
+interface Evaluation { shape: Solid3D | null; errors: FeatureError[]; made: ReadonlyMap<string, readonly number[]> }
+/** The steps whose new edges a later fillet or chamfer names. */
+const referencedBy = (features: readonly Feature3D[]) => new Set(features.flatMap((item) => ((item.type === "fillet" || item.type === "chamfer") && item.edges.kind === "feature" ? [item.edges.feature] : [])));
 /** Builds the features in order; a feature that fails is reported and left out, and the rest go on. */
-export function evaluateFeatures(features: readonly Feature3D[], bodies: Readonly<Record<string, Mesh3D>>, options: BuildOptions = {}, facets = manyFaces(features, bodies)): Evaluation {
+export function evaluateFeatures(features: readonly Feature3D[], bodies: Readonly<Record<string, Mesh3D>>, options: BuildOptions = {}, facets = manyFaces(features, bodies), from?: { at: number; shape: Solid3D | null; made: ReadonlyMap<string, readonly number[]>; errors: readonly FeatureError[] }): Evaluation {
   if (!loaded) throw new Error("The solid kernel is not loaded");
-  const referenced = new Set(features.flatMap((item) => ((item.type === "fillet" || item.type === "chamfer") && item.edges.kind === "feature" ? [item.edges.feature] : [])));
-  const made = new Map<string, number[]>(), errors: FeatureError[] = [];
-  let current: Solid3D | null = null;
-  for (const feature of features) {
+  const referenced = referencedBy(features), made = new Map<string, readonly number[]>(from?.made), errors: FeatureError[] = [...(from?.errors ?? [])];
+  let current: Solid3D | null = from?.shape ?? null;
+  for (const feature of features.slice(from?.at ?? 0)) {
     if (feature.suppressed) continue;
     try {
       const tolerance = options.pickTolerance ?? (current ? Math.max(1e-6, diagonal(current) / 100) : 1e-6);
@@ -581,9 +582,9 @@ export function evaluateFeatures(features: readonly Feature3D[], bodies: Readonl
       errors.push({ feature: feature.id, ...describe(error) });
     }
   }
-  return { shape: current, errors };
+  return { shape: current, errors, made };
 }
-function apply(feature: Feature3D, current: Solid3D | null, bodies: Readonly<Record<string, Mesh3D>>, made: ReadonlyMap<string, number[]>, tolerance: number, facets: boolean): Solid3D {
+function apply(feature: Feature3D, current: Solid3D | null, bodies: Readonly<Record<string, Mesh3D>>, made: ReadonlyMap<string, readonly number[]>, tolerance: number, facets: boolean): Solid3D {
   const solid = (): Solid3D => current ?? fail("nothing-to-change", "There is no solid yet to change");
   switch (feature.type) {
     case "extrude": return combine(current, extrudeTool(feature), feature.operation);
@@ -640,10 +641,36 @@ function meshOf(shape: Solid3D, options: BuildOptions): Omit<PartMesh, "errors">
   const faces = shape.mesh({ tolerance, angularTolerance }), edges = shape.meshEdges({ tolerance, angularTolerance });
   return { positions: packNumbers(faces.vertices), normals: packNumbers(faces.normals), indices: packNumbers(faces.triangles, "index"), lines: packNumbers(edges.lines) };
 }
+/** What a part was after its last step, to go on from it: a step added to a part does not build the ones before it again. */
+interface Built { key: string; shape: Solid3D | null; made: ReadonlyMap<string, readonly number[]>; errors: readonly FeatureError[] }
+/** Each solid holds memory of the kernel, so only those of the last parts are kept. */
+const MAX_BUILT = 4;
+let built: Built[] = [];
+/** Two different hashes of a text, enough to tell one stored mesh from another without keeping both. */
+function printOf(text: string): string {
+  let a = 0x811c9dc5, b = 0x1b873593;
+  for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); a = Math.imul(a ^ code, 0x01000193); b = Math.imul(b ^ code, 0x5bd1e995) ^ (b >>> 13); }
+  return `${text.length}.${a >>> 0}.${b >>> 0}`;
+}
+/** Names of a part after each of its steps: everything that says what is built goes into them. */
+function stepKeys(features: readonly Feature3D[], bodies: Readonly<Record<string, Mesh3D>>, options: BuildOptions, facets: boolean): string[] {
+  const prints = new Map<string, string>(), body = (id: string) => {
+    let print = prints.get(id);
+    if (print === undefined) { const mesh = Object.hasOwn(bodies, id) ? bodies[id] : undefined; print = mesh ? printOf(mesh.positions) + printOf(mesh.indices) : "none"; prints.set(id, print); }
+    return print;
+  };
+  let key = `${facets}|${options.pickTolerance ?? ""}`;
+  return features.map((feature) => (key = printOf(key + JSON.stringify(feature, (name, value: unknown) => (name === "mesh" && typeof value === "string" ? body(value) : value)))));
+}
 /** The mesh of a part: its faces, its edges as lines and the features that failed. Empty lists when nothing was built. */
 export function buildPartNow(features: readonly Feature3D[], bodies: Readonly<Record<string, Mesh3D>>, options: BuildOptions = {}): PartMesh {
-  const { shape, errors } = evaluateFeatures(features, bodies, options);
-  return shape ? { ...meshOf(shape, options), errors } : { positions: "", normals: "", indices: "", lines: "", errors };
+  const facets = manyFaces(features, bodies), keys = stepKeys(features, bodies, options, facets), referenced = referencedBy(features);
+  // The furthest step built already; the edges that later steps ask for must have been noted then.
+  let from: Built | undefined, at = keys.length;
+  while (at > 0 && !(from = built.find((item) => item.key === keys[at - 1] && features.slice(0, at).every(({ id, suppressed }) => suppressed || !referenced.has(id) || item.made.has(id) || item.errors.some((error) => error.feature === id))))) at--;
+  const { shape, errors, made } = evaluateFeatures(features, bodies, options, facets, from && { ...from, at });
+  if (keys.length) built = [{ key: keys.at(-1)!, shape, made, errors }, ...built.filter((item) => item.key !== keys.at(-1))].slice(0, MAX_BUILT);
+  return shape ? { ...meshOf(shape, options), errors: [...errors] } : { positions: "", normals: "", indices: "", lines: "", errors };
 }
 /**
  * The solids of a STEP file as one mesh in metres (SC-0180). OpenCascade converts what it reads
