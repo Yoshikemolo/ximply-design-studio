@@ -17,6 +17,15 @@
       @if (item.id !== "select") {<button class="family-primary" [class.active]="modeling.gizmo() === item.id" [attr.aria-pressed]="modeling.gizmo() === item.id" [title]="t(item.label) + ' (' + item.key + ')'" [attr.aria-label]="t(item.label)" (click)="setGizmo(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>}
     }
   </div>
+  <div class="tool-section" role="group" [attr.aria-label]="t('Edit the mesh')">
+    <button class="family-primary" [class.active]="edit.editing()" [disabled]="!modeling.active()?.shape || !!modeling.busy()" [attr.aria-pressed]="edit.editing()" [title]="t(edit.editing() ? 'Leave Edit mode' : 'Edit the mesh') + ' (Tab)'" [attr.aria-label]="t('Edit the mesh')" (click)="toggleEdit()"><span class="tool-mask" style="--icon-file: url(/assets/icons/mesh-edit.svg)"></span></button>
+    @if (edit.editing()) {
+      @for (item of editTools; track item.id) {
+        <button class="family-primary" [class.destructive]="item.destructive" [class.active]="edit.pull()?.how === item.id" [disabled]="!edit.can(item.id) && edit.pull()?.how !== item.id" [title]="t(item.label) + (item.key ? ' (' + item.key + ')' : '')" [attr.aria-label]="t(item.label)" (click)="editTool(item.id)">@if (item.destructive) {<span class="destructive-icon alone" aria-hidden="true"></span>} @else {<span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span>}</button>
+      }
+    }
+  </div>
+  @if (!edit.editing()) {
   <div class="tool-section" role="group" [attr.aria-label]="t('Add')">
     <ng-container *ngTemplateOutlet="tool; context: { icon: 'cube', label: 'Add a shape', menu: 'shapes' }" />
     <ng-container *ngTemplateOutlet="tool; context: { icon: 'extrude', label: 'From a drawing of the page', menu: 'drawing' }" />
@@ -44,6 +53,7 @@
     <button class="family-primary" [disabled]="!modeling.active()?.shape || !!modeling.busy()" [title]="t('Round the edges')" [attr.aria-label]="t('Round the edges')" (click)="openEdges('fillet')"><span class="tool-mask" style="--icon-file: url(/assets/icons/fillet.svg)"></span></button>
     <button class="family-primary" [disabled]="!modeling.active()?.shape || !!modeling.busy()" [title]="t('Bevel the edges')" [attr.aria-label]="t('Bevel the edges')" (click)="openEdges('chamfer')"><span class="tool-mask" style="--icon-file: url(/assets/icons/chamfer.svg)"></span></button>
   </div>
+  }
   <div class="tool-section" role="group" [attr.aria-label]="t('3D files')">
     <button class="family-primary" [title]="t('Import a 3D file')" [attr.aria-label]="t('Import a 3D file')" (click)="pickModel()"><span class="tool-mask" style="--icon-file: url(/assets/icons/import-3d.svg)"></span></button>
     <button class="family-primary" [disabled]="!counts().pieces" [title]="t('Export in 3D')" [attr.aria-label]="t('Export in 3D')" (click)="openDialog('export')"><span class="tool-mask" style="--icon-file: url(/assets/icons/export.svg)"></span></button>
@@ -69,6 +79,12 @@
       <button type="button" [class.active]="preferences.areaSelectionMode() === 'intersect'" [attr.aria-pressed]="preferences.areaSelectionMode() === 'intersect'" [title]="t('Intersection') + ' · ' + t('Select every object the area touches')" [attr.aria-label]="t('Intersection')" (click)="preferences.setMeasurement('areaSelectionMode', 'intersect')"><span class="tool-mask" style="--icon-file: url(/assets/icons/select-intersect.svg)"></span></button>
       <button type="button" [class.active]="preferences.areaSelectionMode() === 'inside'" [attr.aria-pressed]="preferences.areaSelectionMode() === 'inside'" [title]="t('Inner') + ' · ' + t('Select only objects fully inside the area')" [attr.aria-label]="t('Inner')" (click)="preferences.setMeasurement('areaSelectionMode', 'inside')"><span class="tool-mask" style="--icon-file: url(/assets/icons/select-inner.svg)"></span></button>
     </div>
+    @if (edit.editing()) {
+      <div class="aid-pair" role="group" [attr.aria-label]="t('What is edited')">
+        @for (item of editKinds; track item.id; let index = $index) {<button type="button" [class.active]="edit.kind() === item.id" [attr.aria-pressed]="edit.kind() === item.id" [title]="t(item.label) + ' (' + (index + 1) + ')'" [attr.aria-label]="t(item.label)" (click)="edit.setKind(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>}
+      </div>
+      <button type="button" class="bar-toggle" [class.active]="edit.xray()" [attr.aria-pressed]="edit.xray()" [title]="t('See and choose what is behind') + ' (Alt+Z)'" [attr.aria-label]="t('See and choose what is behind')" (click)="edit.xray.set(!edit.xray())"><span class="tool-mask" style="--icon-file: url(/assets/icons/xray.svg)"></span></button>
+    }
     <span class="header-spacer"></span>
     <div class="aid-pair" role="group" [attr.aria-label]="t('Divide the screen')">
       @for (item of splits; track item.id) {
@@ -277,6 +293,13 @@
         @if (modeling.active(); as node) {
           <fieldset [disabled]="node.locked">
             <div class="selected-kind"><span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + icon(node) + '.svg)'"></span>{{ node.name }}</div>
+            @if (edit.editing()) {
+              <div class="section-label">{{ t("Edit the mesh") }}</div>
+              <p class="hint">{{ editCounts().points }} {{ t("points") }} · {{ editCounts().faces }} {{ t("faces") }} · {{ edit.count() }} {{ t("chosen") }}</p>
+              <label class="wide-label">{{ t("Sew points nearer than") }} ({{ modeling.settings().unit }})<input type="number" min="0" step="any" [value]="shown(edit.nearness(), unitScale())" (change)="setNearness($event)" /></label>
+              <div class="panel-buttons one"><button type="button" (click)="toggleEdit()">{{ t("Leave Edit mode") }}</button></div>
+              <p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t(edit.pull() ? "Move the pointer to pull and press to keep it. Escape or the right button leaves it." : "Press a point, an edge or a face, or drag an area with the Select tools; Shift adds. The handles move what is chosen: G, R and S.") }}</span></p>
+            }
             <div class="section-label">{{ t("Position") }} · {{ modeling.settings().unit }}</div>
             <div class="property-grid three">@for (axis of [0, 1, 2]; track axis) {<label>{{ 'XYZ'[axis] }}<input type="number" step="any" [value]="shown(node.position[axis], unitScale())" (change)="place('position', axis, $event)" /></label>}</div>
             <div class="section-label">{{ t("Rotation") }} · °</div>
@@ -476,6 +499,15 @@
       }
       @if (modeling.message(); as text) {<p class="token-result error" role="alert">{{ t(text) }}</p>}
       <div class="dialog-actions"><button type="button" (click)="dialog.set(null)">{{ t("Cancel") }}</button><button type="submit" class="primary" [disabled]="(kind === 'fillet' || kind === 'chamfer') ? !(edgeSize() > 0) : kind !== 'export' && !chosenDrawings().length">{{ t(kind === "export" ? "Export" : kind === "fillet" || kind === "chamfer" || kind === "sketchDrawing" ? "Apply" : "Create") }}</button></div>
+    </form>
+  </div>
+}
+@if (edit.asking()) {
+  <div class="modal-backdrop">
+    <form class="server-dialog modeling-dialog" role="alertdialog" aria-modal="true" aria-labelledby="edit-ask-title" aria-describedby="edit-ask-text" (submit)="$event.preventDefault(); edit.enter(true)">
+      <h2 id="edit-ask-title">{{ t("Edit the mesh") }}</h2>
+      <p id="edit-ask-text" class="typography-note">{{ t("Changing this mesh loses the place of its textures and the colours of its points, which are not kept yet. Undo brings them back.") }}</p>
+      <div class="dialog-actions"><button type="button" (click)="edit.asking.set(null)">{{ t("Cancel") }}</button><button type="submit" class="primary">{{ t("Edit anyway") }}</button></div>
     </form>
   </div>
 }

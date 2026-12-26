@@ -1,0 +1,121 @@
+// @vitest-environment happy-dom
+import '@angular/compiler';
+import { Injector, runInInjectionContext, ɵChangeDetectionScheduler as Scheduler, ɵINJECTOR_SCOPE as SCOPE } from '@angular/core';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { EDIT_TOOLS, MeshEditService } from '../src/app/mesh-edit.service';
+import { EditorService } from '../src/app/editor.service';
+import { ModelingService } from '../src/app/modeling.service';
+import { translate } from '../src/app/i18n';
+import { NO_CHOICE } from '../../../packages/domain/src/mesh-edit3d';
+import { isClosed, volume } from '../../../packages/domain/src/polymesh3d';
+import { PRIMITIVES, emptyScene, newMaterial, newNode, validScene } from '../../../packages/domain/src/scene3d';
+
+/** SC-0188: Edit mode of the 3D workspace, from the choice of a piece to the document. */
+function workspace(extra: object = {}) {
+  const editor = new EditorService(), injector = Injector.create({ providers: [{ provide: SCOPE, useValue: 'root' }, { provide: Scheduler, useValue: { notify() {}, runningTick: false } }] });
+  const modeling = runInInjectionContext(injector, () => new ModelingService(editor)), edit = runInInjectionContext(injector, () => new MeshEditService(modeling));
+  modeling.commit({ ...emptyScene(), nodes: [newNode('cube', 'Cube', { shape: { ...PRIMITIVES.box, size: [1, 1, 1] } as never }), newNode('other', 'Other', { shape: PRIMITIVES.sphere })], ...extra }, ['cube']);
+  return { editor, modeling, edit };
+}
+const shape = (modeling: ModelingService, id = 'cube') => modeling.scene().nodes.find((node) => node.id === id)!.shape!;
+const top = (edit: MeshEditService) => ({ ...NO_CHOICE, faces: [edit.mesh()!.faces.findIndex((face) => face.every((p) => edit.mesh()!.points[p][1] === Math.max(...edit.mesh()!.points.map((at) => at[1]))))] });
+const frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+beforeEach(() => localStorage.clear());
+
+describe('Edit mode', () => {
+  it('opens a cube as six faces without changing the document', async () => {
+    const { modeling, edit } = workspace(), before = modeling.layer()!.scene3d;
+    expect(await edit.enter()).toBe(true);
+    expect([edit.mesh()!.points.length, edit.mesh()!.faces.length]).toEqual([8, 6]);
+    expect(modeling.layer()!.scene3d).toBe(before);
+    expect(modeling.message()).toMatch(/first change/);
+    edit.leave();
+    expect([edit.editing(), modeling.layer()!.scene3d === before]).toEqual([false, true]);
+  });
+  it('makes it a mesh with the first change, in one step that undo takes back', async () => {
+    const { editor, modeling, edit } = workspace();
+    await edit.enter();
+    edit.pick({ ...NO_CHOICE, points: [0] }, 'set');
+    edit.move([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1], true);
+    expect(shape(modeling).type).toBe('mesh');
+    expect(modeling.scene().meshes[0].polygons).toBeDefined();
+    expect(validScene(modeling.scene())).toBe(true);
+    expect(edit.choice().points).toEqual([0]);
+    editor.undo();
+    expect(shape(modeling).type).toBe('box');
+    expect(edit.mesh()!.faces).toHaveLength(6);
+  });
+  it('pulls a face with the pointer: nothing is kept until a press, and Escape leaves it as it was', async () => {
+    const { modeling, edit } = workspace();
+    await edit.enter();
+    edit.setKind('face');
+    edit.pick(top(edit), 'set');
+    const before = modeling.layer()!.scene3d, choice = edit.choice();
+    expect(edit.run('extrude')).toBe(true);
+    edit.pullTo([0, 2, 0], 2, 'no');
+    await frame();
+    expect(edit.mesh()!.faces).toHaveLength(10);
+    expect(modeling.layer()!.scene3d).toBe(before);
+    edit.cancelPull();
+    expect([edit.mesh()!.faces.length, modeling.layer()!.scene3d === before]).toEqual([6, true]);
+    expect(edit.choice()).toEqual(choice);
+    edit.run('extrude');
+    edit.pullTo([0, 2, 0], 2, 'keep');
+    expect([edit.pull(), isClosed(edit.mesh()!)]).toEqual([null, true]);
+    expect(volume(edit.mesh()!)).toBeCloseTo(3);
+    expect(edit.choice().faces).toHaveLength(1);
+  });
+  it('keeps nothing of an extrusion that did not move', async () => {
+    const { modeling, edit } = workspace(), before = modeling.layer()!.scene3d;
+    await edit.enter(); edit.setKind('face'); edit.pick(top(edit), 'set');
+    edit.run('extrude'); edit.pullTo([0, 0, 0], 0, 'keep');
+    expect([edit.pull(), modeling.layer()!.scene3d === before]).toEqual([null, true]);
+  });
+  it('insets, and stays at the last distance that fits', async () => {
+    const { edit } = workspace();
+    await edit.enter(); edit.setKind('face'); edit.pick(top(edit), 'set');
+    edit.run('inset'); edit.pullTo([0, 0, 0], 0.2, 'no'); edit.pullTo([0, 0, 0], 5, 'keep');
+    expect(edit.mesh()!.faces).toHaveLength(10);
+  });
+  it('separates faces into a piece of their own', async () => {
+    const { modeling, edit } = workspace();
+    await edit.enter(); edit.setKind('face'); edit.pick(top(edit), 'set');
+    expect(edit.run('separate')).toBe(true);
+    expect(modeling.scene().nodes.map((node) => node.name)).toEqual(['Cube', 'Cube 2', 'Other']);
+    expect(edit.mesh()!.faces).toHaveLength(5);
+    expect(validScene(modeling.scene())).toBe(true);
+  });
+  it('says why when a tool cannot be used, and does not empty a piece', async () => {
+    const { modeling, edit } = workspace();
+    await edit.enter();
+    edit.run('connect');
+    expect(modeling.message()).toBe('Choose two points to connect.');
+    edit.pickAll();
+    expect(edit.run('delete')).toBe(false);
+    expect(modeling.message()).toMatch(/^Nothing would be left/);
+    expect(shape(modeling).type).toBe('box');
+  });
+  it('asks first when a texture would lose its place', async () => {
+    const { modeling, edit } = workspace({ textures: [{ id: 't', name: 'T', source: 'data:image/png;base64,AAAA' }], materials: [newMaterial('m', 'M', { maps: { color: 't' } })], nodes: [newNode('cube', 'Cube', { shape: PRIMITIVES.box, material: 'm' })] });
+    expect(await edit.enter()).toBe(false);
+    expect([edit.asking(), modeling.editId()]).toEqual(['cube', null]);
+    expect(await edit.enter(true)).toBe(true);
+    expect(edit.asking()).toBeNull();
+  });
+  it('ends when another piece is chosen, and does not open bent or locked pieces', async () => {
+    const { modeling, edit } = workspace();
+    await edit.enter();
+    modeling.pick('other');
+    expect([edit.editing(), modeling.editId()]).toEqual([false, null]);
+    await modeling.addLattice('ffd2');
+    expect(await edit.enter()).toBe(false);
+    expect(modeling.message()).toMatch(/deformation/);
+  });
+  it('keeps the choice from one level to another and has its texts in Spanish', async () => {
+    const { edit } = workspace();
+    await edit.enter(); edit.setKind('face'); edit.pick(top(edit), 'set');
+    edit.setKind('edge'); expect(edit.choice().edges).toHaveLength(4);
+    edit.setKind('vertex'); expect(edit.choice().points).toHaveLength(4);
+    for (const { label } of EDIT_TOOLS) expect(translate(label, 'es'), label).not.toBe(label);
+  });
+});

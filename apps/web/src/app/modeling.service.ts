@@ -148,7 +148,7 @@ export class ModelingService {
     else if (!this.layer()) this.open(this.objects().at(-1)?.id ?? null);
   }
   open(id: string | null): void {
-    if (id !== this.layerId()) { this.picked.set([]); this.partsPicked.set([]); this.draft.set(null); this.editLattice(null); }
+    if (id !== this.layerId()) { this.picked.set([]); this.partsPicked.set([]); this.draft.set(null); this.editLattice(null); this.editId.set(null); }
     this.layerId.set(id);
   }
   /** The page must show the last change before anybody sees it again. */
@@ -157,7 +157,12 @@ export class ModelingService {
     if (this.timer) { clearTimeout(this.timer); this.timer = undefined; await this.render(); }
     await this.drawing;
   }
+  /** The piece whose mesh is being edited (SC-0188). Choosing another one ends it. */
+  readonly editId = signal<string | null>(null);
+  /** What a drag of the mesh shows until it ends. */
+  preview(scene: Scene3D | null): void { this.draft.set(scene); }
   pick(id: string | null, add = false): void {
+    if (id !== this.editId() || add) this.editId.set(null);
     if (!id) { if (!add) this.picked.set([]); return; }
     const now = this.selection();
     this.picked.set(!add ? [id] : now.includes(id) ? now.filter((item) => item !== id) : [...now, id]);
@@ -507,7 +512,7 @@ export class ModelingService {
     if (this.commit(pruneScene({ ...scene, meshes: [...scene.meshes, mesh], nodes: scene.nodes.map((item) => (item.id === id ? { ...rest, shape: { type: "mesh", mesh: mesh.id } } : item)) }))) this.editLattice(null);
   }
   /** What can be done with the chosen pieces, for the menu of a right press and Object in the menu bar (SC-0187). */
-  readonly menu = computed(() => modelingMenu({ scene: this.scene(), chosen: this.selection(), lattice: this.latticeId(), busy: !!this.busy() }));
+  readonly menu = computed(() => modelingMenu({ scene: this.scene(), chosen: this.selection(), lattice: this.latticeId(), editing: this.editId(), busy: !!this.busy() }));
   /**
    * Pieces as plain meshes, as they are seen: sizes, features and deformations are given up in
    * one step of the history. A deformation turned off is left out, since it is not seen.

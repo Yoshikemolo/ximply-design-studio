@@ -1,4 +1,5 @@
 import { Lattice3D, validLattice } from "./ffd3d";
+import { Polygons3D, validPolygons } from "./polymesh-store3d";
 import { Feature3D, MAX_FEATURES, MAX_PART_DEPTH, MAX_PART_FEATURES, Part3D, partMeshes } from "./part3d";
 import { Matrix4, decompose4, invert4, localMatrix, multiply4, packedLength, unpackFloats, unpackIndices } from "./space3d";
 
@@ -101,8 +102,8 @@ export interface Material3D {
 }
 export interface Texture3D { id: string; name: string; source: string }
 /** Stored geometry: little-endian numbers in base64, 32 bits each, as glTF keeps them. */
-/** Stored geometry; lines are the drawn edges of a part, as pairs of x, y, z ends. */
-export interface Mesh3D { id: string; positions: string; indices: string; normals?: string; uvs?: string; colors?: string; lines?: string }
+/** Lines are the drawn edges of a part, as pairs of x, y, z ends; polygons, the faces a person edits, which its triangles draw (ADR-0045). */
+export interface Mesh3D { id: string; positions: string; indices: string; normals?: string; uvs?: string; colors?: string; lines?: string; polygons?: Polygons3D }
 /** How a view draws the scene: edges only, plain solids, materials, or as the page renders it. */
 export type Shading3D = "wire" | "outline" | "solid" | "material" | "rendered";
 /** A view of the 3D workspace when the screen is divided, with its own way of drawing. */
@@ -401,7 +402,7 @@ const material = record({
 });
 const texture = record({ id: identity, name: text(150), source: (value) => typeof value === "string" && /^data:image\/(png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(value) });
 const packed: Field = (value) => typeof value === "string" && packedLength(value) >= 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(value);
-const mesh = record({ id: identity, positions: packed, indices: packed, normals: maybe(packed), uvs: maybe(packed), colors: maybe(packed), lines: maybe(packed) });
+const mesh = record({ id: identity, positions: packed, indices: packed, normals: maybe(packed), uvs: maybe(packed), colors: maybe(packed), lines: maybe(packed), polygons: maybe(record({ points: packed, sizes: packed, corners: packed, edges: packed })) });
 const view = record({ position: tuple(coordinate, 3), target: tuple(coordinate, 3), fov: number(1, 170), orthographic: flag, camera: orNull(identity) });
 const effects = record({ occlusion: number(0, 1), bloom: number(0, 3), focus: number(0, 1e6), blur: number(0, 1), ground: flag });
 const world = record({ environment: oneOf(...ENVIRONMENTS), intensity: number(0, 20), background: orNull(color), exposure: number(0.01, 20), effects: maybe(effects), picture: maybe(identity) });
@@ -414,7 +415,10 @@ const sceneFields = record({
 /** Whether stored geometry holds together: whole corners, the same count in every list, and faces that name corners it has. */
 export function validMesh(data: Mesh3D): boolean {
   const corners = packedLength(data.positions) / 3, faces = packedLength(data.indices) / 3;
-  if (!Number.isInteger(corners) || !Number.isInteger(faces) || corners < 3 || faces < 1 || corners > MAX_VERTICES) return false;
+  if (!Number.isInteger(corners) || !Number.isInteger(faces) || corners > MAX_VERTICES) return false;
+  // Only a mesh of loose points or edges has nothing to draw as a surface.
+  if ((corners < 3 || faces < 1) && !(data.polygons && !corners && !faces && !packedLength(data.polygons.sizes))) return false;
+  if (data.polygons && !validPolygons(data.polygons, MAX_VERTICES)) return false;
   for (const [values, width] of [[data.normals, 3], [data.uvs, 2], [data.colors, 3]] as const) if (values !== undefined && packedLength(values) !== corners * width) return false;
   if (data.lines !== undefined && (packedLength(data.lines) % 6 !== 0 || packedLength(data.lines) / 2 > MAX_VERTICES)) return false;
   for (const index of unpackIndices(data.indices)) if (index >= corners) return false;

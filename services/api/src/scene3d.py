@@ -516,6 +516,39 @@ def packed(text: str) -> bytes:
     return data
 
 
+def numbers(text: str) -> tuple[int, ...]:
+    data = packed(text)
+    return struct.unpack(f'<{len(data) // 4}I', data)
+
+
+class Polygons(Strict):
+    """The faces a person edits, beside the triangles that draw them (ADR-0045)."""
+    points: str
+    sizes: str
+    corners: str
+    edges: str
+
+    @model_validator(mode='after')
+    def holds_together(self):
+        points = packed(self.points)
+        count, rest = divmod(len(points), 12)
+        if rest or count < 1 or count > MAX_VERTICES or not all(math.isfinite(value) for value, in struct.iter_unpack('<f', points)):
+            raise ValueError('Invalid points of a mesh')
+        sizes, corners, edges = (numbers(values) for values in (self.sizes, self.corners, self.edges))
+        if len(corners) > MAX_VERTICES * 6 or sum(sizes) != len(corners) or len(edges) % 2 or len(edges) // 2 > MAX_VERTICES:
+            raise ValueError('The faces and edges of a mesh do not form whole lists')
+        if max(corners, default=0) >= count or max(edges, default=0) >= count:
+            raise ValueError('A face or an edge names a point the mesh does not have')
+        start = 0
+        for size in sizes:
+            if size < 3 or len(set(corners[start:start + size])) != size:
+                raise ValueError('A face needs three different points or more')
+            start += size
+        if any(first == second for first, second in zip(edges[::2], edges[1::2])):
+            raise ValueError('An edge needs two different points')
+        return self
+
+
 class Mesh(Strict):
     id: Identity
     positions: str
@@ -524,14 +557,17 @@ class Mesh(Strict):
     uvs: str | None = None
     colors: str | None = None
     lines: str | None = None
+    polygons: Polygons | None = None
 
     @model_validator(mode='after')
     def holds_together(self):
         corners, rest = divmod(len(packed(self.positions)), 12)
         faces = packed(self.indices)
-        if rest or corners < 3 or corners > MAX_VERTICES or not faces or len(faces) % 12:
+        # Only a mesh of loose points or edges has nothing to draw as a surface.
+        bare = self.polygons is not None and not self.polygons.sizes and not rest and not corners and not faces
+        if not bare and (rest or corners < 3 or corners > MAX_VERTICES or not faces or len(faces) % 12):
             raise ValueError('Invalid stored geometry')
-        if max(index for index, in struct.iter_unpack('<I', faces)) >= corners:
+        if faces and max(index for index, in struct.iter_unpack('<I', faces)) >= corners:
             raise ValueError('A face names a corner the mesh does not have')
         for values, width in ((self.positions, 3), (self.normals, 3), (self.uvs, 2), (self.colors, 3)):
             if values is None:

@@ -24,6 +24,8 @@ export interface ModelingMenuState {
   chosen: readonly string[];
   /** The piece whose deformation points are being edited. */
   lattice: string | null;
+  /** The piece whose mesh is being edited. */
+  editing?: string | null;
   busy: boolean;
 }
 const LATTICES: readonly { id: LatticeKind; label: string }[] = [{ id: "ffd2", label: "FFD 2×2×2" }, { id: "ffd3", label: "FFD 3×3×3" }, { id: "ffd4", label: "FFD 4×4×4" }, { id: "box", label: "FFD Box" }];
@@ -62,6 +64,7 @@ export function modelingMenu(state: ModelingMenuState): ModelingEntry[] {
     { id: "boolean", label: "Boolean", section: "modify", disabled: nodes.filter((node) => node.shape).length < 2 || busy, children: [
       { id: "union", label: "Union", section: "boolean" }, { id: "subtract", label: "Subtract", section: "boolean" }, { id: "intersect", label: "Intersect", section: "boolean" },
     ] },
+    { id: "edit-mesh", label: state.editing ? "Leave Edit mode" : "Edit the mesh", section: "convert", shortcut: "Tab", disabled: busy || !shaped || !!active?.deform || !!active?.locked },
     { id: "mesh", label: "Convert to mesh", section: "convert", disabled: busy || !nodes.some(canBecomeMesh) },
     { id: "rename", label: "Rename", section: "arrange", shortcut: "F2", disabled: nodes.length !== 1 },
     { id: "duplicate", label: "Duplicate", section: "arrange", shortcut: "Shift+D", disabled: none },

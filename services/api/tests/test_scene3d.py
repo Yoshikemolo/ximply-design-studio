@@ -186,6 +186,44 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(stored['layers'][0]['scene3d']['meshes'][0]['indices'], FIXTURE['meshes'][0]['indices'])
         self.assertEqual(restore_resources(stored, lambda name: resources[name]), document)
 
+    def test_polygons_of_a_mesh_are_checked_as_in_the_editor(self):
+        def pack(kind, *values):
+            return base64.b64encode(struct.pack(f'<{len(values)}{kind}', *values)).decode()
+        square = {'points': pack('f', 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0), 'sizes': pack('I', 4), 'corners': pack('I', 0, 1, 2, 3), 'edges': ''}
+        scene = Scene.model_validate(changed(lambda s: s['meshes'][0].update(polygons=square)))
+        self.assertEqual(scene.meshes[0].polygons.model_dump(), square)
+        point = {'points': pack('f', 1, 2, 3), 'sizes': '', 'corners': '', 'edges': ''}
+        Scene.model_validate(changed(lambda s: s['meshes'].append({'id': 'g-point', 'positions': '', 'indices': '', 'polygons': point})))
+        with self.assertRaises(ValidationError):
+            Scene.model_validate(changed(lambda s: s['meshes'].append({'id': 'g-empty', 'positions': '', 'indices': ''})))
+        with self.assertRaises(ValidationError):
+            Scene.model_validate(changed(lambda s: s['meshes'].append({'id': 'g-undrawn', 'positions': '', 'indices': '', 'polygons': square})))
+        wrong = {
+            'a point that is not there': {'corners': pack('I', 0, 1, 2, 9)},
+            'a face of two points': {'sizes': pack('I', 2, 2)},
+            'a face through one point twice': {'corners': pack('I', 0, 1, 1, 3)},
+            'corners left over': {'sizes': pack('I', 3)},
+            'corners missing': {'sizes': pack('I', 5)},
+            'an edge from a point to itself': {'edges': pack('I', 1, 1)},
+            'half an edge': {'edges': pack('I', 1)},
+            'an edge to nowhere': {'edges': pack('I', 0, 4)},
+            'a place that is not a number': {'points': pack('f', *[float('nan')] * 12)},
+            'no point': {'points': ''},
+            'a size beyond the list': {'sizes': pack('I', 4294967295)},
+            'an unknown field': {'colors': ''},
+        }
+        for name, part in wrong.items():
+            with self.subTest(name), self.assertRaises(ValidationError):
+                Scene.model_validate(changed(lambda s, part=part: s['meshes'][0].update(polygons={**square, **part})))
+
+    def test_a_history_keeps_the_polygons_of_a_mesh_as_files_too(self):
+        big = base64.b64encode(struct.pack('<300f', *range(300))).decode()
+        document = {'layers': [layer(changed(lambda s: s['meshes'][0].update(polygons={'points': big, 'sizes': '', 'corners': '', 'edges': ''})))]}
+        resources = {}
+        stored = extract_resources(document, resources)
+        self.assertRegex(stored['layers'][0]['scene3d']['meshes'][0]['polygons']['points'], r'^xds-resource:[0-9a-f]{64}\.bin$')
+        self.assertEqual(restore_resources(stored, lambda name: resources[name]), document)
+
     def test_only_mesh_numbers_become_binary_files(self):
         text = 'A' * 400
         stored = extract_resources({'layers': [{'name': text, 'positions': 1}]}, {})
