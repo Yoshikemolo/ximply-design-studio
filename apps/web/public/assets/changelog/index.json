@@ -38,6 +38,10 @@
         },
         {
           "type": "Fix",
+          "description": "A drawing whose outline crosses itself at a tip can be combined, and a piece stretched unevenly takes even rounds and threads."
+        },
+        {
+          "type": "Fix",
           "description": "What hung from a used up piece is linked to the one that stays."
         },
         {

@@ -1,6 +1,7 @@
 import * as R from "replicad";
 import { threadDepth, type EdgeQuery, type Feature3D, type Operation, type SketchPlane } from "../../domain/src/part3d";
 import { validMesh, type Mesh3D, type Outline3D, type Vec3 } from "../../domain/src/scene3d";
+import { untangled } from "../../domain/src/cap-repair3d";
 import { roundBar } from "../../domain/src/round-mesh3d";
 import { closedSurfaces, type ClosedSurface } from "../../domain/src/solid-mesh3d";
 import { decompose4, localMatrix, packNumbers, packedLength, unpackFloats, unpackIndices } from "../../domain/src/space3d";
@@ -89,7 +90,12 @@ function corners(values: readonly number[]): [number, number][] {
 }
 function polygon(frame: Frame, values: readonly number[], lift: number): R.Face {
   const lifted = add(frame.origin, times(frame.normal, lift));
-  return R.makePolygon(corners(values).map(([u, v]) => add(add(lifted, times(frame.x, u)), times(frame.y, v))));
+  const face = (ring: readonly number[]) => R.makePolygon(corners(ring).map(([u, v]) => add(add(lifted, times(frame.x, u)), times(frame.y, v))));
+  const drawn = face(values);
+  if (isValid(drawn)) return drawn;
+  // A drawing may run over itself at a sharp tip, by less than can be seen: only then is it untangled.
+  const clean = untangled(values);
+  return clean ? face(clean) : drawn;
 }
 /**
  * A ring drawn as a circle: a regular polygon of 24 corners or more, all at one distance from
@@ -132,8 +138,8 @@ function faceCount(shape: Solid3D): number {
   return count;
 }
 /** Results already found valid, so that they are not checked twice. */
-const sound = new WeakSet<Solid3D>();
-function isValid(shape: Solid3D): boolean {
+const sound = new WeakSet<Solid3D | R.Face>();
+function isValid(shape: Solid3D | R.Face): boolean {
   if (sound.has(shape)) return true;
   const analyzer = new (R.getOC().BRepCheck_Analyzer)(shape.wrapped, true, false), valid = analyzer.IsValid();
   analyzer.delete();

@@ -1,3 +1,4 @@
+import { RIB } from '../../domain/tests/fixtures/drawn-outlines';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { getOC } from 'replicad';
 
@@ -81,6 +82,13 @@ describe('sketch features', () => {
     }
   });
 
+  it('extrudes an outline that runs over itself at its tip, and refuses one that crosses in its middle', () => {
+    const area = Math.abs(RIB.reduce((sum, value, i) => sum + (i % 2 ? 0 : value * RIB[(i + 3) % RIB.length] - RIB[i + 1] * RIB[(i + 2) % RIB.length]), 0) / 2);
+    const mesh = build([extrude(RIB, 0.2)]);
+    expect(mesh.errors).toEqual([]);
+    expect(Math.abs(volume(mesh) - area * 0.2)).toBeLessThan(area * 0.2 * 1e-3);
+    expect(build([extrude([0, 0, 2, 2, 2, 0, 0, 2.5], 1)]).errors.map((error) => error.code)).toEqual(['invalid-result']);
+  });
   it('keeps the holes of a profile', () => {
     expect(volume(build([extrude(square(0, 0, 1, 1), 1, {}, [square(0.25, 0.25, 0.75, 0.75)])]))).toBeCloseTo(1 - 0.25, 6);
   });
@@ -231,6 +239,16 @@ describe('complex pieces as tools (SC-0175)', () => {
       { type: 'sweep', path: [0.4, 0, 0, 0, 0, 0.4, -0.4, 0, 0, 0, 0, -0.4], radius: 0.08, section: [], segments: 32, sides: 16, closed: true },
       { type: 'extrude', outlines: [{ points: wavy, holes: [] }], depth: 0.4, bevel: 0.02, bevelSegments: 3 }, { type: 'quadSphere', radius: 0.5, segments: 16 },
     ] as const) { const bodies = stored(shape as unknown as Parameters<typeof buildShape>[0]); consistent({ type: 'mesh', mesh: 'm' }, bodies, meshVolume(bodies.m)); }
+  });
+  it('bores a round hole with a cylinder kept as a mesh, which takes a thread as an exact one does', () => {
+    const cylinder = stored({ type: 'cylinder', top: 0.2, bottom: 0.2, height: 1, segments: 48, open: false });
+    const plate = body({ type: 'box', size: [1, 0.2, 1.5] }, 'new'), thread: Feature3D = { id: id(), name: 'Thread', suppressed: false, type: 'thread', edges: { kind: 'picked', points: [0.2, 0.1, 0] }, pitch: 0.04, length: 0.12, external: false, turn: 'right' };
+    const made = (tool: Feature3D, ...rest: Feature3D[]) => { const mesh = build([plate, tool, ...rest], cylinder, { tolerance: 1e-4, angularTolerance: 0.05 }); expect(mesh.errors).toEqual([]); return volume(mesh); };
+    const drawn = () => body({ type: 'mesh', mesh: 'm' }, 'remove'), exact = () => body({ type: 'cylinder', radius: 0.2, height: 1 }, 'remove');
+    expect(Math.abs(made(drawn()) - (0.3 - Math.PI * 0.04 * 0.2))).toBeLessThan(5e-5);
+    const cut = made(exact()) - made(exact(), thread);
+    expect(cut).toBeGreaterThan(0);
+    expect(Math.abs(made(drawn()) - made(drawn(), thread) - cut)).toBeLessThan(cut * 0.02);
   });
   it('takes a mesh of more than ten thousand triangles', () => {
     const bodies = stored({ type: 'sphere', radius: 0.4, segments: 104, rings: 52 });

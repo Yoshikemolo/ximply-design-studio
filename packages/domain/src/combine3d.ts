@@ -93,18 +93,21 @@ export function toolMatrix(scene: Scene3D, target: Node3D, tool: Node3D): number
   const back = invert4(shapeToWorld(scene, target));
   return back ? multiply4(back, shapeToWorld(scene, tool)) : null;
 }
+/** A text for the person, with {name} where the name of the piece it is about goes. */
+export interface CombineProblem { text: string; name?: string }
 /** Why some pieces cannot be combined, or null when they can. */
-export function combineProblem(scene: Scene3D, ids: readonly string[]): string | null {
-  if (ids.length < 2) return "Choose two pieces or more: the first one stays and the others act on it.";
+export function combineProblem(scene: Scene3D, ids: readonly string[]): CombineProblem | null {
+  if (ids.length < 2) return { text: "Choose two pieces or more: the first one stays and the others act on it." };
   const nodes = ids.map((id) => nodeOf(scene, id));
-  if (nodes.some((node) => !node?.shape)) return "Only solid pieces can be combined, not groups, lights or cameras.";
-  if (nodes.some((node) => node!.locked)) return "Unlock the pieces to combine them.";
-  if (nodes.some((node) => bodyShape(node!.shape!) === null)) return "A plane or an open cylinder has no inside: it cannot be combined.";
+  const without = nodes.find((node) => !node?.shape), locked = nodes.find((node) => node?.locked), open = nodes.find((node) => node?.shape && bodyShape(node.shape) === null);
+  if (nodes.includes(undefined) || without) return { text: "“{name}” is a group, a light or a camera: only solid pieces can be combined.", name: without?.name ?? "" };
+  if (locked) return { text: "Unlock “{name}” to combine the pieces.", name: locked.name };
+  if (open) return { text: "“{name}” is a plane or an open cylinder, which has no inside: it cannot be combined. Close its ends, or choose another piece.", name: open.name };
   const [target, ...tools] = nodes as Node3D[], below = withDescendants(scene, tools.map((tool) => tool.id));
   const steps = nodes.map((node) => (node!.shape!.type === "part" ? partSize(node!.shape!.features.slice(0, node!.shape!.rollback)).count + 1 : 4));
-  if (steps.reduce((sum, count) => sum + count, 0) > MAX_PART_FEATURES || (target.shape!.type === "part" ? target.shape!.rollback : 1) + tools.length > MAX_FEATURES) return "The part would have too many steps: convert a piece to a mesh first.";
+  if (steps.reduce((sum, count) => sum + count, 0) > MAX_PART_FEATURES || (target.shape!.type === "part" ? target.shape!.rollback : 1) + tools.length > MAX_FEATURES) return { text: "The part would have too many steps: convert a piece to a mesh first." };
   // What hangs from a tool, or the target when it does, is linked again where the tool was: refused only when it could not stay in its place.
-  if ((below.has(target.id) || below.size > tools.length) && !withoutTools(scene, ids)) return "A piece that others are linked to cannot be used up: unlink them first.";
+  if ((below.has(target.id) || below.size > tools.length) && !withoutTools(scene, ids)) return { text: "“{name}” holds linked pieces that could not keep their places without it: unlink them first.", name: (tools.find((tool) => scene.nodes.some((node) => node.parent === tool.id)) ?? tools[0]).name };
   return null;
 }
 /** Whether two places are the same, give or take rounding. */

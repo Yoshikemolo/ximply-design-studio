@@ -98,6 +98,11 @@ function mendAlong(axis: number, points: readonly number[][], triangles: readonl
   return { positions: Float64Array.from(all.flat()), indices: Uint32Array.from(kept.flat()) };
 }
 
+/** An outline as x, y pairs without the small loops where it crosses itself, or null when it has none or they are too large to go. */
+export function untangled(outline: readonly number[]): number[] | null {
+  const at = Array.from({ length: outline.length >> 1 }, (_, i): P2 => [outline[i * 2], outline[i * 2 + 1]]), wide = [0, 1].map((axis) => { let low = Infinity, high = -Infinity; for (const p of at) { low = Math.min(low, p[axis]); high = Math.max(high, p[axis]); } return high - low; });
+  return untangle(at.map((_, i) => i), at, Math.hypot(wide[0], wide[1]) * 2e-6) ? at.flatMap((p) => [...p]) : null;
+}
 /** Draws the loose loops of a ring together at the place where it meets itself. Whether it changed, or null when what would go is too large. */
 function untangle(ring: readonly number[], at: P2[], near: number): boolean | null {
   if (ring.length > MAX_RING) return null;

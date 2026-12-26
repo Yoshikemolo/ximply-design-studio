@@ -38,9 +38,9 @@ describe("combining pieces", () => {
   });
   it("says why pieces cannot be combined", () => {
     const s = scene();
-    expect(combineProblem(s, ["box"])).toMatch(/two pieces/);
-    expect(combineProblem(s, ["box", "lamp"])).toMatch(/solid pieces/);
-    expect(combineProblem(s, ["box", "floor"])).toMatch(/no inside/);
+    expect(combineProblem(s, ["box"])?.text).toMatch(/two pieces/);
+    expect(combineProblem(s, ["box", "lamp"])).toMatchObject({ text: expect.stringMatching(/solid pieces/), name: "Lamp" });
+    expect(combineProblem(s, ["box", "floor"])).toMatchObject({ text: expect.stringMatching(/no inside/), name: "Floor" });
     expect(combineProblem(s, ["box", "ball"])).toBeNull();
   });
   it("makes a part of the target and one body for each tool, which a scene accepts", () => {
@@ -112,6 +112,6 @@ describe("combining pieces", () => {
     const slanted = { ...s, nodes: s.nodes.map((node) => (node.id === "leg" ? { ...node, scale: [2, 1, 1] as [number, number, number] } : node)) };
     slanted.nodes[3] = { ...slanted.nodes[3], rotation: quatFromDegrees([0, 0, 30]) };
     expect(withoutTools(slanted, ["base", "leg"])).toBeNull();
-    expect(combineProblem(slanted, ["base", "leg"])).toMatch(/unlink/);
+    expect(combineProblem(slanted, ["base", "leg"])).toMatchObject({ text: expect.stringMatching(/unlink/), name: "Leg" });
   });
 });

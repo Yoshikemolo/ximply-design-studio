@@ -18,6 +18,7 @@ import type { Gizmo, Shading } from "../../../../packages/renderer-3d/src/viewpo
 import { Lattice3D, LatticeKind, newLattice } from "../../../../packages/domain/src/ffd3d";
 import { PartKind, PartPick, PickArea, PickMode, PickWhat, climb, combine, combineParts, resolvePicks, topOf } from "../../../../packages/domain/src/select3d";
 import { EditorService } from "./editor.service";
+import { withName } from "./i18n";
 import { canBecomeMesh, modelingMenu } from "./modeling-menu";
 
 const SETTINGS_KEY = "xds-3d-settings";
@@ -71,15 +72,19 @@ const FAILED_STEP: Readonly<Record<string, string>> = {
   "no-edges": "No edge to change here.", "no-faces": "No face to open here.", "nothing-to-cut": "The tool does not touch the piece.", "empty-result": "Nothing would be left.",
   "invalid-result": "The result would not be a valid solid: try a smaller size.", "invalid-input": "A size of this step is not possible.",
 };
-/** Why pieces were not combined: they all stay as they were. */
+/** Why pieces were not combined, naming the one that could not be used: they all stay as they were. */
 const NOT_COMBINED: Readonly<Record<string, string>> = {
-  "empty-result": "Nothing would be left, so the pieces stay as they were. The first piece chosen stays and the others act on it: try choosing them in the other order.",
-  "nothing-to-cut": "The pieces do not touch, so they stay as they were.", "open-mesh": "This piece is not closed, so it has no inside: close its gaps first. Nothing has changed.", "mesh-too-large": "This piece has too many triangles to be used as a solid.",
-  "unsupported-placement": "A piece placed with no size cannot be combined.", "invalid-result": "These pieces cannot be combined into a valid solid, so they stay as they were.",
+  "empty-result": "Nothing would be left with “{name}”, so the pieces stay as they were. The first piece chosen stays and the others act on it: try choosing them in the other order.",
+  "nothing-to-cut": "“{name}” does not touch the first piece chosen, so the pieces stay as they were. Move it, or leave it out.",
+  "open-mesh": "“{name}” is not closed: its surface has gaps, so it has no inside. The pieces stay as they were. Close its gaps or make it again, or choose another piece.",
+  "mesh-too-large": "“{name}” has too many triangles to be used as a solid, so the pieces stay as they were. Use a version with fewer triangles.",
+  "unsupported-placement": "“{name}” has no size along one of its axes, so the pieces stay as they were. Give it a size and try again.",
+  "invalid-result": "The result with “{name}” would not be a valid solid, so the pieces stay as they were. Move or resize it a little and try again.",
 };
-/** The reasons that lie in one piece, which the message names on a line of its own before the reason. */
-const OF_ONE_PIECE = new Set(["open-mesh", "mesh-too-large", "unsupported-placement"]);
+const NOT_USED = "The solid kernel could not use “{name}”, so the pieces stay as they were. Move or resize it a little, or use a simpler piece.";
 const NOTHING = emptyScene();
+/** Points picked on a piece once its scale is kept in its shape. */
+const stretchedPoints = (points: readonly number[], scale: Vec3): number[] => points.map((value, index) => value * scale[index % 3]);
 const partFeatures = (node: Node3D | undefined): readonly Feature3D[] => (node?.shape?.type === "part" ? node.shape.features : []);
 
 /**
@@ -413,11 +418,7 @@ export class ModelingService {
       for (const { id, part } of parts) {
         const built = await kernel.buildPart(part.features, bodies);
         const lost = built.errors.find((error) => needed.includes(error.feature));
-        if (lost) {
-          const piece = OF_ONE_PIECE.has(lost.code) ? part.features.find((feature) => feature.id === lost.feature)?.name : undefined;
-          this.message.set((piece ? piece + "\n" : "") + (NOT_COMBINED[lost.code] ?? "The solid kernel could not combine these pieces, so they stay as they were."));
-          return false;
-        }
+        if (lost) { this.message.set(withName(NOT_COMBINED[lost.code] ?? NOT_USED, part.features.find((feature) => feature.id === lost.feature)?.name ?? "")); return false; }
         errors[id] = built.errors;
         if (!packedLength(built.indices)) { this.partErrors.set(errors); this.message.set("The part has no volume left: change or undo the last step."); return false; }
         const mesh: Mesh3D = { id: newId(), positions: built.positions, normals: built.normals, indices: built.indices, ...(packedLength(built.lines) ? { lines: built.lines } : {}) };
@@ -546,8 +547,8 @@ export class ModelingService {
   /** Union, subtract or intersect: the first chosen piece stays and the others act on it and are used up. */
   async combine(how: Combine): Promise<void> {
     const scene = this.layer()?.scene3d, ids = this.selection();
-    const problem = scene ? combineProblem(scene, ids) : "Choose two pieces or more: the first one stays and the others act on it.";
-    if (problem) { this.message.set(problem); return; }
+    const problem = scene ? combineProblem(scene, ids) : { text: "Choose two pieces or more: the first one stays and the others act on it." };
+    if (problem) { this.message.set(problem.name === undefined ? problem.text : withName(problem.text, problem.name)); return; }
     // The solid kernel builds shapes unbent: a deformation is applied first, or it would be lost.
     if (ids.some((id) => nodeOf(scene!, id)?.deform?.on)) { this.message.set("Apply or turn off the free-form deformation of the pieces first."); return; }
     const { meshes, meshOf } = await this.meshesFor(scene!, ids), settled = settleScale(scene!, ids[0], newId, meshOf), part = combinedPart(settled, ids, how, newId, meshOf, "pending");
@@ -560,22 +561,30 @@ export class ModelingService {
   async edges(type: "fillet" | "chamfer", size: number, edges: EdgeQuery = { kind: "all" }): Promise<void> {
     const scene = this.layer()?.scene3d, node = this.active();
     if (!scene || !node?.shape) { this.message.set("Choose a solid piece first."); return; }
-    const { meshes, meshOf } = await this.meshesFor(scene, [node.id]), part = asPart(node, newId, meshOf, "pending");
+    const { meshes, meshOf } = await this.meshesFor(scene, [node.id]), settled = settleScale(scene, node.id, newId, meshOf), kept = nodeOf(settled, node.id)!, part = asPart(kept, newId, meshOf, "pending");
     if (!part) { this.message.set("A plane or an open cylinder has no inside: it cannot be combined."); return; }
+    if (settled !== scene && edges.kind === "picked") edges = { kind: "picked", points: stretchedPoints(edges.points, node.scale) };
     const feature: Feature3D = type === "fillet"
       ? { id: newId(), name: freeName(part.features, "Fillet"), suppressed: false, type: "fillet", edges, radius: size }
       : { id: newId(), name: freeName(part.features, "Chamfer"), suppressed: false, type: "chamfer", edges, distance: size };
     const features = [...part.features, feature];
-    await this.buildParts(scene, [{ id: node.id, part: { ...part, features, rollback: features.length } }], meshes, [node.id], node.shape.type === "part" ? [] : part.features.map((item) => item.id));
+    await this.buildParts(settled, [{ id: node.id, part: { ...part, features, rollback: features.length } }], meshes, [node.id], node.shape.type === "part" ? [] : part.features.map((item) => item.id));
   }
   /** Adds a feature to a piece, which becomes a part if it was not one, and builds it (a sketch extruded or revolved, for one). */
   async addFeature(id: string, feature: Feature3D): Promise<boolean> {
     const scene = this.layer()?.scene3d, node = nodeOf(scene ?? emptyScene(), id);
     if (!scene || !node?.shape) { this.message.set("Choose a solid piece first."); return false; }
-    const { meshes, meshOf } = await this.meshesFor(scene, [id]), part = asPart(node, newId, meshOf, "pending");
+    const { meshes, meshOf } = await this.meshesFor(scene, [id]);
+    // A thread, a round or a wall has one size all around, so a piece stretched unevenly is settled first; what else is drawn on it keeps its look.
+    const even = feature.type === "thread" || feature.type === "shell" || ((feature.type === "fillet" || feature.type === "chamfer") && feature.edges.kind !== "feature"), settled = even ? settleScale(scene, id, newId, meshOf) : scene;
+    const part = asPart(nodeOf(settled, id)!, newId, meshOf, "pending");
     if (!part) { this.message.set("A plane or an open cylinder has no inside: it cannot be combined."); return false; }
+    if (settled !== scene) {
+      if (feature.type === "shell") feature = { ...feature, faces: { points: stretchedPoints(feature.faces.points, node.scale) } };
+      else if ("edges" in feature && feature.edges.kind === "picked") feature = { ...feature, edges: { ...feature.edges, points: stretchedPoints(feature.edges.points, node.scale) } } as Feature3D;
+    }
     const named = { ...feature, name: freeName(part.features, feature.name) }, features = [...part.features, named];
-    return this.buildParts(scene, [{ id, part: { ...part, features, rollback: features.length } }], meshes, [id], node.shape.type === "part" ? [] : part.features.map((item) => item.id));
+    return this.buildParts(settled, [{ id, part: { ...part, features, rollback: features.length } }], meshes, [id], node.shape.type === "part" ? [] : part.features.map((item) => item.id));
   }
   /** A new part made of features alone, such as a gear, standing on the floor and chosen. */
   async addPart(name: string, features: Feature3D[], position: Vec3 = [0, 0, 0]): Promise<boolean> {
