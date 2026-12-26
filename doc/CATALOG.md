@@ -49,6 +49,7 @@ Generated titles and paths only; authoritative content remains in each linked do
 - [ADR-0042 — Group records and collapsed groups in the native format](adr/ADR-0042.md)
 - [ADR-0043 — 3D objects as image layers that carry their scene in the native format](adr/ADR-0043.md)
 - [ADR-0044 — OpenCascade through replicad as the solid kernel of parts](adr/ADR-0044.md)
+- [ADR-0045 — Polygon meshes stored beside the triangles that draw them](adr/ADR-0045.md)
 - [DOC-ADR-0023 — Architecture Decision Records](adr/README.md)
 - [AI-ENG-0001 — AI-ENG-0001 — Project implementation profile](ai/methodology-adoption.md)
 - [DOC-ARCHITECTURE-0001 — Document model, rendering and performance](architecture/document-and-rendering.md)
