@@ -1,6 +1,7 @@
 import * as R from "replicad";
 import { threadDepth, type EdgeQuery, type Feature3D, type Operation, type SketchPlane } from "../../domain/src/part3d";
 import { validMesh, type Mesh3D, type Outline3D, type Vec3 } from "../../domain/src/scene3d";
+import { roundBar } from "../../domain/src/round-mesh3d";
 import { closedSurfaces, type ClosedSurface } from "../../domain/src/solid-mesh3d";
 import { decompose4, localMatrix, packNumbers, packedLength, unpackFloats, unpackIndices } from "../../domain/src/space3d";
 import type { BuildOptions, FeatureError, FeatureErrorCode, PartMesh } from "./protocol";
@@ -341,7 +342,9 @@ function trianglesSolid(positions: ArrayLike<number>, indices: ArrayLike<number>
   for (const surface of closed.surfaces) {
     const low: Vec3 = [Infinity, Infinity, Infinity], high: Vec3 = [-Infinity, -Infinity, -Infinity];
     for (const corner of surface.triangles) for (let axis = 0; axis < 3; axis++) { low[axis] = Math.min(low[axis], points[corner][axis]); high[axis] = Math.max(high[axis], points[corner][axis]); }
-    let item = { solid: surfaceSolid(points, surface, mirrored), box: [low, high] };
+    // A cylinder that was turned into a mesh is round again, so its rim can take a thread or a round.
+    const bar = roundBar(points, surface.triangles);
+    let item = { solid: bar ? (R.makeCylinder(bar.radius, bar.height, bar.base, bar.axis) as Solid3D) : surfaceSolid(points, surface, mirrored), box: [low, high] };
     if (surface.cavity) { cavities.push(item); continue; }
     // Bodies that may meet become one; the others lie side by side.
     for (let i = bodies.length - 1; i >= 0; i--) {

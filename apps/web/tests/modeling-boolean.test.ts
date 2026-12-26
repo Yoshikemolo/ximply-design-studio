@@ -42,7 +42,10 @@ describe('booleans in the 3D workspace', () => {
       expect(modeling.layer()!.scene3d).toBe(before);
       expect(modeling.selection()).toEqual(['a', 'b', 'c']);
       expect(modeling.message()).not.toBe('');
-      expect(translate(modeling.message(), 'es')).not.toBe(modeling.message());
+      const [reason, name] = modeling.message().split('\n').reverse();
+      expect(translate(reason, 'es')).not.toBe(reason);
+      // A reason that lies in one piece names it.
+      expect(name).toBe(['open-mesh', 'mesh-too-large', 'unsupported-placement'].includes(code) ? 'c' : undefined);
       expect(modeling.busy()).toBe('');
       expect(modeling.partErrors()).toEqual({});
     }
@@ -72,6 +75,9 @@ function volume(scene: Scene3D, id: string): number {
   }
   return sum / 6;
 }
+/** A curved rib of the owner's drawing, with tips sharper than its bevel. */
+const RIB = [-0.499135, 0.230589, -0.5, 0.233413, -0.444684, 0.174895, -0.38837, 0.121475, -0.331354, 0.072921, -0.273935, 0.029001, -0.216412, -0.010516, -0.159081, -0.045864, -0.102242, -0.077273, -0.046193, -0.104975, 0.008769, -0.129202, 0.062346, -0.150186, 0.114239, -0.168158, 0.16415, -0.183352, 0.211781, -0.195997, 0.256834, -0.206327, 0.299012, -0.214573, 0.338015, -0.220966, 0.373546, -0.225739, 0.405306, -0.229124, 0.432998, -0.231352, 0.456324, -0.232655, 0.474985, -0.233264, 0.488684, -0.233413, 0.497121, -0.233332, 0.5, -0.233254, 0.496287, -0.233254, 0.485571, -0.233254, 0.46849, -0.233254, 0.445679, -0.233254, 0.417776, -0.233254, 0.385417, -0.233254, 0.349238, -0.233254, 0.309877, -0.233254, 0.267969, -0.233254, 0.224151, -0.233254, 0.179061, -0.233254, 0.133333, -0.233254, 0.087606, -0.233254, 0.042515, -0.233254, -0.001302, -0.233254, -0.04321, -0.233254, -0.082571, -0.233254, -0.11875, -0.233254, -0.151109, -0.233254, -0.179012, -0.233254, -0.201823, -0.233254, -0.218904, -0.233254, -0.22962, -0.233254, -0.233333, -0.233254, -0.234705, -0.230911, -0.238661, -0.224148, -0.244965, -0.213366, -0.25338, -0.198965, -0.263669, -0.181343, -0.275594, -0.160902, -0.28892, -0.13804, -0.303408, -0.113158, -0.318823, -0.086656, -0.334926, -0.058933, -0.351481, -0.03039, -0.368251, -0.001426, -0.385, 0.027559, -0.401489, 0.056165, -0.417482, 0.083993, -0.432742, 0.110641, -0.447033, 0.135711, -0.460116, 0.158803, -0.471756, 0.179516, -0.481714, 0.197451, -0.489755, 0.212208, -0.495641, 0.223388];
+const area = (p: number[]) => { let sum = 0; for (let i = 0; i < p.length; i += 2) { const j = (i + 2) % p.length; sum += p[i] * p[j + 1] - p[i + 1] * p[j]; } return Math.abs(sum / 2); };
 const tube: Shape3D = { type: 'sweep', path: [-1, 0, 0, 1, 0, 0], radius: 0.2, section: [], segments: 8, sides: 16, closed: false };
 /** The area of the regular polygon of 16 sides a tube has for a section. */
 const section = 8 * 0.04 * Math.sin(Math.PI / 8);
@@ -124,8 +130,40 @@ describe('booleans of complex pieces with the solid kernel', () => {
     modeling.pick('a'); modeling.pick('b', true);
     await modeling.combine('subtract');
     expect(modeling.message()).toBe('');
-    // The square hole keeps the round core its own hole left: measured in the slab before it is stretched 16 times.
-    expect(Math.abs(volume(modeling.scene(), 'a') * 16 - (16 - 1 + Math.PI * 0.0625))).toBeLessThan(5e-3);
+    // The square hole keeps the round core its own hole left; the slab keeps its size in its shape now.
+    expect(modeling.scene().nodes[0].scale).toEqual([1, 1, 1]);
+    expect(Math.abs(volume(modeling.scene(), 'a') - (16 - 1 + Math.PI * 0.0625))).toBeLessThan(5e-3);
     expect(validScene(modeling.scene())).toBe(true);
+  });
+  it('cuts a round hole that takes a thread, from a stretched plate and a cylinder that were turned into meshes', async () => {
+    const modeling = open({ ...emptyScene(), nodes: [newNode('p', 'Plate', { shape: PRIMITIVES.box, scale: [1, 0.2, 1.5] }), newNode('c', 'Pin', { shape: { type: 'cylinder', top: 0.06, bottom: 0.06, height: 0.4, segments: 48, open: false }, position: [0.3, 0, 0.5] })] });
+    await modeling.convertToMesh(['p', 'c']);
+    modeling.pick('p'); modeling.pick('c', true);
+    await modeling.combine('subtract');
+    expect(modeling.message()).toBe('');
+    const drilled = volume(modeling.scene(), 'p');
+    expect(Math.abs(drilled - (0.3 - Math.PI * 0.0036 * 0.2))).toBeLessThan(2e-5);
+    const thread: Feature3D = { id: 'thread', name: 'Nut thread', suppressed: false, type: 'thread', edges: { kind: 'picked', points: [0.36, 0.1, 0.5] }, pitch: 0.02, length: 0.12, external: false, turn: 'right' };
+    expect(await modeling.addFeature('p', thread)).toBe(true);
+    expect([modeling.message(), modeling.partErrors()['p']]).toEqual(['', []]);
+    // A groove of 5/8 H turned about six times: its section, a triangle of 60 degrees, along the helix.
+    const depth = 0.5413 * 0.02, groove = (depth * depth / Math.sqrt(3)) * 2 * Math.PI * (0.06 + depth / 3) * (0.12 / 0.02);
+    const cut = drilled - volume(modeling.scene(), 'p');
+    expect(cut).toBeGreaterThan(groove * 0.85);
+    expect(cut).toBeLessThan(groove * 1.05);
+  });
+  it('joins ribs whose bevel is larger than their tips allow, drawn or as meshes, with a plate', async () => {
+    const rib: Shape3D = { type: 'extrude', outlines: [{ points: RIB, holes: [] }], depth: 0.2, bevel: 0.01, bevelSegments: 3 }, place = { position: [0, 0.25, 0] as [number, number, number] };
+    for (const mesh of [false, true]) {
+      const modeling = open({ ...emptyScene(), nodes: [newNode('p', 'Plate', { shape: PRIMITIVES.box, scale: [1.5, 0.1, 1] }), newNode('r', 'Rib', { shape: rib, ...place })] });
+      if (mesh) await modeling.convertToMesh(['p', 'r']);
+      modeling.pick('p'); modeling.pick('r', true);
+      await modeling.combine('union');
+      expect(modeling.message()).toBe('');
+      // The rib stands on the plate, sunk 0.033 into it: it adds less than itself and more than its upper half.
+      const whole = 0.2 * area(RIB), added = volume(modeling.scene(), 'p') - 0.15;
+      expect(added).toBeGreaterThan(whole * 0.5);
+      expect(added).toBeLessThan(whole);
+    }
   });
 });

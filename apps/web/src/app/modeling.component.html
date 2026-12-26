@@ -107,7 +107,7 @@
     }
   </div>
   @if (modeling.busy() || modeling.message(); as text) {
-    <p class="modeling-message" role="status"><span>{{ t(text) }}</span>@if (!modeling.busy()) {<button type="button" class="icon-only" [title]="t('Close')" [attr.aria-label]="t('Close')" (click)="modeling.message.set('')">×</button>}</p>
+    <p class="modeling-message" role="status"><span>{{ said(text) }}</span>@if (!modeling.busy()) {<button type="button" class="icon-only" [title]="t('Close')" [attr.aria-label]="t('Close')" (click)="modeling.message.set('')">×</button>}</p>
   }
 </section>
 
@@ -474,7 +474,7 @@
         </div>
         @if (kind === "lathe") {<label class="wide-label">{{ t("Axis") }}<select (change)="axis.set($any(text($event)))">@for (item of axes; track item.id) {<option [value]="item.id" [selected]="item.id === axis()">{{ t(item.label) }}</option>}</select></label>}
       }
-      @if (modeling.message(); as text) {<p class="token-result error" role="alert">{{ t(text) }}</p>}
+      @if (modeling.message(); as text) {<p class="token-result error" role="alert">{{ said(text) }}</p>}
       <div class="dialog-actions"><button type="button" (click)="dialog.set(null)">{{ t("Cancel") }}</button><button type="submit" class="primary" [disabled]="(kind === 'fillet' || kind === 'chamfer') ? !(edgeSize() > 0) : kind !== 'export' && !chosenDrawings().length">{{ t(kind === "export" ? "Export" : kind === "fillet" || kind === "chamfer" || kind === "sketchDrawing" ? "Apply" : "Create") }}</button></div>
     </form>
   </div>

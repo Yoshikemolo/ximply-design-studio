@@ -219,6 +219,8 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     void this.modeling.leave();
   }
   t(text: string) { return translate(text, this.locale()); }
+  /** A message of the service: the name of a piece on its first line, when it has two, is not translated. */
+  said(text: string) { const at = text.indexOf("\n"); return at < 0 ? this.t(text) : `${text.slice(0, at)}: ${this.t(text.slice(at + 1))}`; }
   text(event: Event) { return (event.target as HTMLInputElement | HTMLSelectElement).value; }
   checked(event: Event) { return (event.target as HTMLInputElement).checked; }
   /** What the page will show, drawn over the view while there is room for it. */

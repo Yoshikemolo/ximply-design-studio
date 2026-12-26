@@ -4,6 +4,8 @@
  * finds the closed surfaces in it, so the solid kernel can take each one as a solid, and says when
  * the mesh is open. It repairs only what leaves the surface as it is: it never fills a hole.
  */
+import { mendCaps } from "./cap-repair3d";
+
 export interface ClosedSurface {
   /** Three corners for each triangle, wound so that its normal leaves the material of this surface. */
   triangles: number[];
@@ -23,6 +25,9 @@ const MAX_SEARCH = 5e7;
 
 /** The closed surfaces of a mesh, or null when it is open, or encloses nothing. Corners nearer than `least` are always joined. */
 export function closedSurfaces(positions: ArrayLike<number>, indices: ArrayLike<number>, least = 0): ClosedMesh | null {
+  // An extruded drawing whose bevel crossed itself is untangled first.
+  const mended = mendCaps(positions, indices);
+  if (mended) ({ positions, indices } = mended);
   const box = boundsOf(positions), size = Math.hypot(box[3] - box[0], box[4] - box[1], box[5] - box[2]);
   if (!(size > 0)) return null;
   // Far from the origin the stored numbers are coarser than the size of the mesh tells.
