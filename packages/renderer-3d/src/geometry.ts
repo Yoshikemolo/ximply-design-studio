@@ -1,5 +1,5 @@
 import { Lattice3D, deformPoints, subdivide } from '../../domain/src/ffd3d';
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as THREE from 'three';
 import { Mesh3D, Node3D, Outline3D, Shape3D } from '../../domain/src/scene3d';
 import { packNumbers, unpackFloats, unpackIndices } from '../../domain/src/space3d';
@@ -39,10 +39,29 @@ function quadSphere(radius: number, segments: number): THREE.BufferGeometry {
   }
   return geometry;
 }
+/** A disc over one end of a tube, on the corners of the ring there; way says whether it faces along the path or back. */
+function tubeEnd(tube: THREE.TubeGeometry, sides: number, ring: number, way: 1 | -1): THREE.BufferGeometry {
+  const at = tube.getAttribute('position'), tangent = tube.tangents[ring], middle = tube.parameters.path.getPointAt(ring / tube.parameters.tubularSegments);
+  const positions = [middle.x, middle.y, middle.z], uvs = [0.5, 0.5], index: number[] = [];
+  for (let i = 0; i <= sides; i++) {
+    const corner = ring * (sides + 1) + i, angle = (i / sides) * 2 * Math.PI;
+    positions.push(at.getX(corner), at.getY(corner), at.getZ(corner));
+    uvs.push(0.5 + Math.cos(angle) / 2, 0.5 + Math.sin(angle) / 2);
+    if (i < sides) index.push(0, ...(way > 0 ? [i + 2, i + 1] : [i + 1, i + 2]));
+  }
+  const normals = Array.from({ length: sides + 2 }, () => [tangent.x * way, tangent.y * way, tangent.z * way]).flat();
+  const float = (values: number[], width: number) => new THREE.Float32BufferAttribute(values, width);
+  return new THREE.BufferGeometry().setAttribute('position', float(positions, 3)).setAttribute('normal', float(normals, 3)).setAttribute('uv', float(uvs, 2)).setIndex(index);
+}
 function sweep(shape: Extract<Shape3D, { type: 'sweep' }>): THREE.BufferGeometry {
   const points = Array.from({ length: shape.path.length / 3 }, (_, i) => new THREE.Vector3(shape.path[i * 3], shape.path[i * 3 + 1], shape.path[i * 3 + 2]));
   const curve = points.length === 2 ? new THREE.LineCurve3(points[0], points[1]) : new THREE.CatmullRomCurve3(points, shape.closed, 'centripetal');
-  if (shape.section.length < 6) return new THREE.TubeGeometry(curve, shape.segments, shape.radius, shape.sides, shape.closed && points.length > 2);
+  if (shape.section.length < 6) {
+    const closed = shape.closed && points.length > 2, tube = new THREE.TubeGeometry(curve, shape.segments, shape.radius, shape.sides, closed);
+    if (closed) return tube;
+    // Three.js leaves the ends of a tube open; a disc closes each, so that it is solid.
+    return mergeGeometries([tube, tubeEnd(tube, shape.sides, 0, -1), tubeEnd(tube, shape.sides, shape.segments, 1)]);
+  }
   return new THREE.ExtrudeGeometry(outlineShape({ points: shape.section, holes: [] }), { steps: shape.segments, extrudePath: curve, bevelEnabled: false });
 }
 /** A profile in the direction that leaves the outside of the turned body out, whichever way it was drawn. */

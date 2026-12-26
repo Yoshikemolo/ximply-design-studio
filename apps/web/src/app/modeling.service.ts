@@ -6,7 +6,7 @@ import {
   newMaterial, newNode, nodeOf, patchNode, pruneScene, removeNodes, sortNodes, transformNodes, withDescendants, validMesh, pageInk } from "../../../../packages/domain/src/scene3d";
 import { Matrix4, packedLength, quatFromDegrees } from "../../../../packages/domain/src/space3d";
 import { DEFAULT_RASTER_OPTIONS } from "../../../../packages/domain/src/rasterize";
-import { Combine, asPart, combineProblem, combinedPart } from "../../../../packages/domain/src/combine3d";
+import { Combine, asPart, bodyShape, combineProblem, combinedPart, withoutTools } from "../../../../packages/domain/src/combine3d";
 import type { EdgeQuery, Feature3D, Part3D } from "../../../../packages/domain/src/part3d";
 import type { CadKernel } from "../../../../packages/cad-kernel/src/client";
 import type { FeatureError } from "../../../../packages/cad-kernel/src/protocol";
@@ -74,9 +74,10 @@ const FAILED_STEP: Readonly<Record<string, string>> = {
 const NOT_COMBINED: Readonly<Record<string, string>> = {
   "empty-result": "Nothing would be left, so the pieces stay as they were. The first piece chosen stays and the others act on it: try choosing them in the other order.",
   "nothing-to-cut": "The pieces do not touch, so they stay as they were.", "open-mesh": "This piece is not closed, so it has no inside.", "mesh-too-large": "This piece has too many triangles to be used as a solid.",
-  "unsupported-placement": "A piece stretched unevenly cannot be used this way.", "invalid-result": "These pieces cannot be combined into a valid solid, so they stay as they were.",
+  "unsupported-placement": "A piece placed with no size cannot be combined.", "invalid-result": "These pieces cannot be combined into a valid solid, so they stay as they were.",
 };
 const NOTHING = emptyScene();
+const partFeatures = (node: Node3D | undefined): readonly Feature3D[] => (node?.shape?.type === "part" ? node.shape.features : []);
 
 /**
  * The 3D Modeling workspace (FEAT-0014): which 3D object of the page is open, what is chosen in
@@ -436,16 +437,17 @@ export class ModelingService {
     return { mesh: { positions: built.positions, normals: built.normals, indices: built.indices, ...(packedLength(built.lines) ? { lines: built.lines } : {}) },
       failed: [...new Set(built.errors.map((error) => error.feature))] };
   }
-  /** Closed meshes of the pieces that are neither primitives nor stored, made by Three.js, welded so they have an inside. */
+  /** Meshes of the pieces the kernel can neither build exactly nor finds stored, made by Three.js. */
   private async meshesFor(scene: Scene3D, ids: readonly string[]): Promise<{ meshes: Mesh3D[]; meshOf: (id: string) => string }> {
     const { buildShape, storedMesh } = await import("../../../../packages/renderer-3d/src/geometry"), { mergeVertices } = await import("three/addons/utils/BufferGeometryUtils.js");
     const made = new Map<string, Mesh3D>();
     for (const id of ids) {
       const node = nodeOf(scene, id)!;
-      if (!node.shape || ["box", "sphere", "icoSphere", "quadSphere", "cylinder", "plane", "mesh", "part"].includes(node.shape.type) || (node.shape.type === "torus" && node.shape.tube < node.shape.radius)) continue;
+      if (!node.shape || bodyShape(node.shape) !== "mesh") continue;
       const raw = buildShape(node.shape, scene.meshes);
       for (const name of Object.keys(raw.attributes)) if (name !== "position") raw.deleteAttribute(name);
-      made.set(id, storedMesh(newId(), mergeVertices(raw, 1e-6)));
+      raw.computeBoundingSphere();
+      made.set(id, storedMesh(newId(), mergeVertices(raw, raw.boundingSphere!.radius * 1e-6)));
     }
     return { meshes: [...made.values()], meshOf: (id) => made.get(id)!.id };
   }
@@ -543,8 +545,9 @@ export class ModelingService {
     if (ids.some((id) => nodeOf(scene!, id)?.deform?.on)) { this.message.set("Apply or turn off the free-form deformation of the pieces first."); return; }
     const { meshes, meshOf } = await this.meshesFor(scene!, ids), part = combinedPart(scene!, ids, how, newId, meshOf, "pending");
     if (!part) { this.message.set("A piece placed with no size cannot be combined."); return; }
-    const [target, ...tools] = ids;
-    await this.buildParts({ ...scene!, nodes: scene!.nodes.filter((node) => !tools.includes(node.id)) }, [{ id: target, part }], meshes, [target], part.features.slice(part.features.length - tools.length).map((feature) => feature.id));
+    const [target] = ids, own = new Set(partFeatures(nodeOf(scene!, target)).map((feature) => feature.id));
+    // Each tool is needed, and so is the shape of the target itself when it was not a part yet.
+    await this.buildParts(withoutTools(scene!, ids)!, [{ id: target, part }], meshes, [target], part.features.flatMap((feature) => (own.has(feature.id) ? [] : [feature.id])));
   }
   /** Rounds or bevels every edge of the chosen piece, which becomes a part if it was not one. */
   async edges(type: "fillet" | "chamfer", size: number, edges: EdgeQuery = { kind: "all" }): Promise<void> {
@@ -556,7 +559,7 @@ export class ModelingService {
       ? { id: newId(), name: freeName(part.features, "Fillet"), suppressed: false, type: "fillet", edges, radius: size }
       : { id: newId(), name: freeName(part.features, "Chamfer"), suppressed: false, type: "chamfer", edges, distance: size };
     const features = [...part.features, feature];
-    await this.buildParts(scene, [{ id: node.id, part: { ...part, features, rollback: features.length } }], meshes, [node.id]);
+    await this.buildParts(scene, [{ id: node.id, part: { ...part, features, rollback: features.length } }], meshes, [node.id], node.shape.type === "part" ? [] : part.features.map((item) => item.id));
   }
   /** Adds a feature to a piece, which becomes a part if it was not one, and builds it (a sketch extruded or revolved, for one). */
   async addFeature(id: string, feature: Feature3D): Promise<boolean> {
@@ -565,7 +568,7 @@ export class ModelingService {
     const { meshes, meshOf } = await this.meshesFor(scene, [id]), part = asPart(node, newId, meshOf, "pending");
     if (!part) { this.message.set("A plane or an open cylinder has no inside: it cannot be combined."); return false; }
     const named = { ...feature, name: freeName(part.features, feature.name) }, features = [...part.features, named];
-    return this.buildParts(scene, [{ id, part: { ...part, features, rollback: features.length } }], meshes, [id]);
+    return this.buildParts(scene, [{ id, part: { ...part, features, rollback: features.length } }], meshes, [id], node.shape.type === "part" ? [] : part.features.map((item) => item.id));
   }
   /** A new part made of features alone, such as a gear, standing on the floor and chosen. */
   async addPart(name: string, features: Feature3D[], position: Vec3 = [0, 0, 0]): Promise<boolean> {

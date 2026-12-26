@@ -1,5 +1,5 @@
 import { Lattice3D, validLattice } from "./ffd3d";
-import { Feature3D, MAX_FEATURES, Part3D, partMeshes } from "./part3d";
+import { Feature3D, MAX_FEATURES, MAX_PART_DEPTH, MAX_PART_FEATURES, Part3D, partMeshes } from "./part3d";
 import { Matrix4, decompose4, invert4, localMatrix, multiply4, packedLength, unpackFloats, unpackIndices } from "./space3d";
 
 /**
@@ -341,7 +341,11 @@ const BODIES: Record<string, Field> = {
   box: record({ type: oneOf("box"), size: tuple(size, 3) }), sphere: record({ type: oneOf("sphere"), radius: size }), cylinder: record({ type: oneOf("cylinder"), radius: size, height: size }),
   cone: record({ type: oneOf("cone"), bottom: number(0, 1e6), top: number(0, 1e6), height: size }), torus: record({ type: oneOf("torus"), radius: size, tube: size }), mesh: record({ type: oneOf("mesh"), mesh: identity }),
 };
-const body: Field = (value) => { const type = (value as { type?: unknown } | null)?.type; return typeof type === "string" && Object.hasOwn(BODIES, type) && BODIES[type](value); };
+/** The body of a feature; a part inside it is checked by featureCount, which knows how deep it is. */
+const body: Field = (value) => {
+  const type = (value as { type?: unknown } | null)?.type;
+  return type === "part" ? record({ type: oneOf("part"), features: Array.isArray })(value) : typeof type === "string" && Object.hasOwn(BODIES, type) && BODIES[type](value);
+};
 const base = { id: identity, name: text(150, 1), suppressed: flag };
 const FEATURES: Record<string, Field> = {
   extrude: record({ ...base, type: oneOf("extrude"), plane, profile, depth: number(0, 1e6), back: number(0, 1e6), symmetric: flag, draft: number(-89, 89), operation }),
@@ -357,16 +361,24 @@ const FEATURES: Record<string, Field> = {
   thread: record({ ...base, type: oneOf("thread"), edges: record({ kind: oneOf("picked"), points: groupsOf(3, 1, 1) }), pitch: size, length: size, depth: maybe(size), external: flag, turn: oneOf("right", "left") }),
 };
 const feature: Field = (value) => { const type = (value as { type?: unknown } | null)?.type; return typeof type === "string" && Object.hasOwn(FEATURES, type) && FEATURES[type](value); };
+/** How many features a valid list holds, those of the parts inside it included, or -1 when it is not valid or too deep. */
+function featureCount(value: unknown, depth: number): number {
+  if (depth > MAX_PART_DEPTH || !list(feature, depth > 1 ? 1 : 0, MAX_FEATURES)(value)) return -1;
+  const seen = new Set<string>();
+  let count = 0;
+  for (const item of value as Feature3D[]) {
+    if (seen.has(item.id)) return -1;
+    if ((item.type === "fillet" || item.type === "chamfer") && item.edges.kind === "feature" && !seen.has(item.edges.feature)) return -1;
+    seen.add(item.id);
+    const inner = item.type === "body" && item.shape.type === "part" ? featureCount(item.shape.features, depth + 1) : 0;
+    count += 1 + inner;
+    if (inner < 0 || count > MAX_PART_FEATURES) return -1;
+  }
+  return count;
+}
 /** Features of a part: each valid, with distinct names, and an edge query naming an earlier one. The solid kernel checks what it is asked with it. */
 export function validFeatures(value: unknown): value is Feature3D[] {
-  if (!list(feature, 0, MAX_FEATURES)(value)) return false;
-  const seen = new Set<string>();
-  for (const item of value as Feature3D[]) {
-    if (seen.has(item.id)) return false;
-    if ((item.type === "fillet" || item.type === "chamfer") && item.edges.kind === "feature" && !seen.has(item.edges.feature)) return false;
-    seen.add(item.id);
-  }
-  return true;
+  return featureCount(value, 1) >= 0;
 }
 /** A part: valid features and a rollback inside the list. */
 SHAPES.part = (value) => record({ type: oneOf("part"), features: validFeatures, rollback: whole(0, MAX_FEATURES), mesh: identity })(value) && (value as Part3D).rollback <= (value as Part3D).features.length;

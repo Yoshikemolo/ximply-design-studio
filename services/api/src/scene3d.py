@@ -238,7 +238,18 @@ class MeshBody(Strict):
     mesh: Identity
 
 
-BodyShape = Annotated[BoxBody | SphereBody | CylinderBody | ConeBody | TorusBody | MeshBody, Field(discriminator='type')]
+class PartBody(Strict):
+    """The exact solid of a list of features of its own, built apart and then placed."""
+    type: Literal['part']
+    features: Annotated[list['Feature'], Field(min_length=1, max_length=200)]
+
+    @model_validator(mode='after')
+    def in_order(self):
+        check_features(self.features)
+        return self
+
+
+BodyShape = Annotated[BoxBody | SphereBody | CylinderBody | ConeBody | TorusBody | MeshBody | PartBody, Field(discriminator='type')]
 
 
 class FeatureBase(Strict):
@@ -341,6 +352,37 @@ Feature = Annotated[
     Field(discriminator='type'),
 ]
 MAX_FEATURES = 200
+# How deep parts may be used inside parts, and how many features a part may hold with all of those.
+MAX_PART_DEPTH = 8
+MAX_PART_FEATURES = 1000
+PartBody.model_rebuild()
+BodyFeature.model_rebuild()
+
+
+def check_features(features) -> None:
+    """Distinct features, and an edge query that names an earlier one."""
+    seen: set[str] = set()
+    for feature in features:
+        if feature.id in seen:
+            raise ValueError('Identities of features must be unique')
+        if isinstance(feature, (FilletFeature, ChamferFeature)) and isinstance(feature.edges, FeatureEdges) and feature.edges.feature not in seen:
+            raise ValueError('An edge query names a feature that does not come before it')
+        seen.add(feature.id)
+
+
+def inner_parts(features) -> list[PartBody]:
+    return [feature.shape for feature in features if isinstance(feature, BodyFeature) and isinstance(feature.shape, PartBody)]
+
+
+def part_size(features) -> tuple[int, int]:
+    """How many lists of features lie one inside another, and how many features they hold in all."""
+    inner = [part_size(shape.features) for shape in inner_parts(features)]
+    return 1 + max((depth for depth, _ in inner), default=0), len(features) + sum(count for _, count in inner)
+
+
+def feature_meshes(features) -> list[str]:
+    own = [feature.shape.mesh for feature in features if isinstance(feature, BodyFeature) and isinstance(feature.shape, MeshBody)]
+    return own + [mesh for shape in inner_parts(features) for mesh in feature_meshes(shape.features)]
 
 
 class Part(Strict):
@@ -354,17 +396,14 @@ class Part(Strict):
         """Distinct features, an edge query that names an earlier one, and a rollback inside the list."""
         if self.rollback > len(self.features):
             raise ValueError('The rollback mark is past the last feature')
-        seen: set[str] = set()
-        for feature in self.features:
-            if feature.id in seen:
-                raise ValueError('Identities of features must be unique')
-            if isinstance(feature, (FilletFeature, ChamferFeature)) and isinstance(feature.edges, FeatureEdges) and feature.edges.feature not in seen:
-                raise ValueError('An edge query names a feature that does not come before it')
-            seen.add(feature.id)
+        check_features(self.features)
+        depth, count = part_size(self.features)
+        if depth > MAX_PART_DEPTH or count > MAX_PART_FEATURES:
+            raise ValueError('The part holds too many parts inside it')
         return self
 
     def meshes(self) -> list[str]:
-        return [self.mesh, *(feature.shape.mesh for feature in self.features if isinstance(feature, BodyFeature) and isinstance(feature.shape, MeshBody))]
+        return [self.mesh, *feature_meshes(self.features)]
 
 
 Shape = Annotated[Box | Sphere | QuadSphere | IcoSphere | Cylinder | Torus | Capsule | Plane | Extrude | Lathe | Sweep | MeshShape | Part, Field(discriminator='type')]

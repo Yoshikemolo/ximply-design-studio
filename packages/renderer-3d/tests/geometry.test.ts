@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
+import { closedSurfaces } from '../../domain/src/solid-mesh3d';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { PRIMITIVES, Scene3D, Shape3D, emptyScene, newCamera, newLight, newMaterial, newNode, validMesh, validScene } from '../../domain/src/scene3d';
@@ -45,6 +46,16 @@ describe('the shapes of a scene', () => {
     const path = [0, 0, 0, 0, 0, 3], base = { type: 'sweep' as const, path, radius: 0.5, segments: 8, sides: 32, closed: false };
     expect(size(buildShape({ ...base, section: [] }, []))[2]).toBeCloseTo(3, 5);
     expect(Math.abs(volume(buildShape({ ...base, section: square }, [])))).toBeCloseTo(12, 4);
+  });
+  it('closes the ends of an open tube, facing out, and adds none to one that closes on itself', () => {
+    const base = { type: 'sweep' as const, path: [0, 0, 0, 1, 2, 0, 0, 3, 1], radius: 0.2, section: [], segments: 24, sides: 16, closed: false };
+    expect(closedSurfaces(buildShape(base, []).getAttribute('position').array, buildShape(base, []).index!.array)?.surfaces).toHaveLength(1);
+    expect(closedSurfaces(buildShape({ ...base, closed: true }, []).getAttribute('position').array, buildShape({ ...base, closed: true }, []).index!.array)?.surfaces).toHaveLength(1);
+    // A regular prism of 32 sides and length 3, all its faces wound outwards.
+    const straight = buildShape({ ...base, path: [0, 0, 0, 0, 0, 3], radius: 0.5, sides: 32 }, []);
+    expect(volume(straight)).toBeCloseTo(16 * 0.25 * Math.sin(Math.PI / 16) * 3, 4);
+    const normal = straight.getAttribute('normal'), at = straight.getAttribute('position'), last = at.count - 1;
+    expect([at.getZ(last), normal.getZ(last)]).toEqual([3, 1]);
   });
   it('places a piece about its insertion point', () => {
     const geometry = nodeGeometry({ shape: PRIMITIVES.box, pivot: [0.5, 0, 0] }, []);

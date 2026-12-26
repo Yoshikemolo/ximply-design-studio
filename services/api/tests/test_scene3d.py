@@ -97,6 +97,32 @@ class SceneTests(unittest.TestCase):
             with self.subTest(name), self.assertRaises(ValidationError):
                 Scene.model_validate(changed(edit))
 
+    def test_a_part_may_use_another_as_a_body(self):
+        features = lambda s: next(node for node in s['nodes'] if node['id'] == 'n-part')['shape']['features']
+        box = {'id': 'f-in', 'name': 'Inner', 'suppressed': False, 'type': 'body', 'shape': {'type': 'box', 'size': [1, 1, 1]},
+               'matrix': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 'operation': 'new'}
+        holding = lambda inner: {**box, 'shape': {'type': 'part', 'features': inner}}
+        fillet = {'id': 'f-round', 'name': 'Round', 'suppressed': False, 'type': 'fillet', 'edges': {'kind': 'feature', 'feature': 'f-in'}, 'radius': 0.1}
+        nested = lambda times, inner: inner if times == 0 else nested(times - 1, holding([inner]))
+        with_body = lambda shape: changed(lambda s: features(s)[1].update(shape=shape))
+        stored = {**box, 'shape': {'type': 'mesh', 'mesh': 'g-part'}}
+        scene = Scene.model_validate(with_body({'type': 'part', 'features': [box, fillet, {**stored, 'id': 'f-mesh'}]}))
+        self.assertEqual(next(node for node in scene.nodes if node.id == 'n-part').shape.meshes(), ['g-part', 'g-part'])
+        # The list of the part is the first of eight lists of features.
+        Scene.model_validate(with_body(nested(7, box)['shape']))
+        many = [holding([{**box, 'id': f'f-{index}'} for index in range(200)]) | {'id': f'p-{part}'} for part in range(5)]
+        for name, shape in {
+            'no features': {'type': 'part', 'features': []},
+            'repeated feature': {'type': 'part', 'features': [box, box]},
+            'edge query names a later feature': {'type': 'part', 'features': [fillet, box]},
+            'unknown field': {'type': 'part', 'features': [box], 'mesh': 'g-part'},
+            'inner mesh missing': {'type': 'part', 'features': [{**stored, 'shape': {'type': 'mesh', 'mesh': 'nothing'}}]},
+            'too deep': nested(8, box)['shape'],
+            'too many features': {'type': 'part', 'features': many},
+        }.items():
+            with self.subTest(name), self.assertRaises(ValidationError):
+                Scene.model_validate(with_body(shape))
+
     def test_a_thread_takes_the_iso_depth_or_a_given_one(self):
         thread = lambda s: next(node for node in s['nodes'] if node['id'] == 'n-part')['shape']['features'][8]
         part = lambda scene: next(node for node in scene.nodes if node.id == 'n-part').shape

@@ -27,6 +27,8 @@ export class CadKernel {
   /** The mesh of the features, evaluated in order; features that fail are listed and left out. */
   async buildPart(features: Feature3D[], bodies: Record<string, Mesh3D>, options: BuildOptions = {}): Promise<PartMesh> {
     const response = await this.ask({ kind: "build", features, bodies, options });
+    // A kernel that ran out of memory fails from then on: the next call starts another one.
+    if (!this.waiting.size && (response.ok ? response.kind === "build" && response.result.errors.some((error) => error.message.includes("OutOfMemory")) : response.message === "The solid kernel failed")) this.dispose();
     if (response.ok && response.kind === "build") return response.result;
     throw new Error(response.ok ? "Unexpected answer of the solid kernel" : response.message);
   }

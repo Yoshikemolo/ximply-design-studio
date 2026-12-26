@@ -32,7 +32,9 @@ export type BodyShape =
   | { type: "cone"; bottom: number; top: number; height: number }
   | { type: "torus"; radius: number; tube: number }
   /** A stored mesh of the scene, closed, taken as a solid. */
-  | { type: "mesh"; mesh: string };
+  | { type: "mesh"; mesh: string }
+  /** The exact solid of a list of features of its own, built apart and then placed: a part, a drawing or a turned profile used as a tool. */
+  | { type: "part"; features: Feature3D[] };
 interface Base { id: string; name: string; suppressed: boolean }
 export type Feature3D = Base & (
   | { type: "extrude"; plane: SketchPlane; profile: Outline3D[]; depth: number; /** Depth to the other side; 0 for none. */ back: number; symmetric: boolean; /** Taper of the walls, degrees. */ draft: number; operation: Operation }
@@ -68,6 +70,9 @@ export interface Part3D {
   mesh: string;
 }
 export const MAX_FEATURES = 200;
+/** How deep parts may be used inside parts, and how many features a part may hold with all of those. */
+export const MAX_PART_DEPTH = 8;
+export const MAX_PART_FEATURES = 1000;
 /**
  * The ISO metric depth of a thread of a pitch (ISO 68-1): 17/24 of the height H of the 60 degree
  * fundamental triangle, 0.6134 P, on a screw, and 5/8 H, 0.5413 P, in a nut.
@@ -83,7 +88,21 @@ export const IDENTITY_MATRIX = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 export function activeFeatures(part: Part3D): Feature3D[] {
   return part.features.slice(0, part.rollback).filter((feature) => !feature.suppressed);
 }
+/** The stored meshes features are built from, those of the parts inside them included. */
+export function featureMeshes(features: readonly Feature3D[]): string[] {
+  return features.flatMap((feature) => (feature.type !== "body" ? [] : feature.shape.type === "mesh" ? [feature.shape.mesh] : feature.shape.type === "part" ? featureMeshes(feature.shape.features) : []));
+}
+/** How many lists of features lie one inside another, and how many features they hold in all. */
+export function partSize(features: readonly Feature3D[]): { depth: number; count: number } {
+  let depth = 0, count = features.length;
+  for (const feature of features) if (feature.type === "body" && feature.shape.type === "part") {
+    const inner = partSize(feature.shape.features);
+    depth = Math.max(depth, inner.depth);
+    count += inner.count;
+  }
+  return { depth: depth + 1, count };
+}
 /** Meshes a part refers to, so they are kept when the scene is pruned. */
 export function partMeshes(part: Part3D): string[] {
-  return [part.mesh, ...part.features.flatMap((feature) => (feature.type === "body" && feature.shape.type === "mesh" ? [feature.shape.mesh] : []))];
+  return [part.mesh, ...featureMeshes(part.features)];
 }

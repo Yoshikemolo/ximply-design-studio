@@ -1,7 +1,8 @@
 import * as R from "replicad";
 import { threadDepth, type EdgeQuery, type Feature3D, type Operation, type SketchPlane } from "../../domain/src/part3d";
 import { validMesh, type Mesh3D, type Outline3D, type Vec3 } from "../../domain/src/scene3d";
-import { decompose4, localMatrix, packNumbers, unpackFloats, unpackIndices } from "../../domain/src/space3d";
+import { closedSurfaces, type ClosedSurface } from "../../domain/src/solid-mesh3d";
+import { decompose4, localMatrix, packNumbers, packedLength, unpackFloats, unpackIndices } from "../../domain/src/space3d";
 import type { BuildOptions, FeatureError, FeatureErrorCode, PartMesh } from "./protocol";
 
 /**
@@ -17,8 +18,15 @@ import type { BuildOptions, FeatureError, FeatureErrorCode, PartMesh } from "./p
 export type OpenCascade = Parameters<typeof R.setOC>[0];
 type Solid3D = R.Shape3D;
 
-/** Triangles a closed mesh may have to be taken as a solid: each one becomes a face of the kernel. */
-export const MAX_MESH_TRIANGLES = 10_000;
+/**
+ * Triangles a closed mesh may have to be taken as a solid: each one becomes a face of the kernel,
+ * and combining this many takes some fifteen seconds.
+ */
+export const MAX_MESH_TRIANGLES = 40_000;
+/** Faces past which an ellipsoid is taken as flat faces as well. */
+const MANY_FACES = 300;
+/** Faces past which a result is not tidied: joining them would cost more than it saves. */
+const MAX_TIDY_FACES = 20_000;
 const EPSILON = 1e-9;
 
 let loaded: OpenCascade | null = null;
@@ -114,8 +122,41 @@ function profileFaces(frame: Frame, profile: readonly Outline3D[], lift: number)
     return outline.holes.length ? R.addHolesInFace(face, outline.holes.map((hole) => ringFace(frame, hole, lift).outerWire())) : face;
   });
 }
+/** How many faces a shape has, counted without the lists of replicad, whose time grows with the square of it. */
+function faceCount(shape: Solid3D): number {
+  const kinds = R.getOC().TopAbs_ShapeEnum, explorer = new (R.getOC().TopExp_Explorer)(shape.wrapped, kinds.TopAbs_FACE, kinds.TopAbs_SHAPE);
+  let count = 0;
+  for (; explorer.More(); explorer.Next()) count++;
+  explorer.delete();
+  return count;
+}
+/** Results already found valid, so that they are not checked twice. */
+const sound = new WeakSet<Solid3D>();
+function isValid(shape: Solid3D): boolean {
+  if (sound.has(shape)) return true;
+  const analyzer = new (R.getOC().BRepCheck_Analyzer)(shape.wrapped, true, false), valid = analyzer.IsValid();
+  analyzer.delete();
+  if (valid) sound.add(shape);
+  return valid;
+}
+/**
+ * The same solid with the faces that continue one another joined. OpenCascade joins them wrongly now
+ * and then, above all where many small faces meet at shallow angles, and leaves an invalid solid, so
+ * what it gives is kept only when it is valid and encloses the same volume.
+ */
+function tidy(shape: Solid3D): Solid3D {
+  if (faceCount(shape) > MAX_TIDY_FACES) return shape;
+  try {
+    const joined = shape.simplify(), volume = R.measureVolume(shape);
+    if (isValid(joined) && Math.abs(R.measureVolume(joined) - volume) <= Math.abs(volume) * 1e-6) return joined;
+  } catch { /* It is used as it is. */ }
+  return shape;
+}
+function joinTwo(how: "fuse" | "cut" | "intersect", a: Solid3D, b: Solid3D): Solid3D {
+  return tidy(a[how](b, { simplify: false }));
+}
 function fuseAll(shapes: Solid3D[]): Solid3D {
-  return shapes.slice(1).reduce((sum, shape) => sum.fuse(shape), shapes[0]);
+  return shapes.slice(1).reduce((sum, shape) => joinTwo("fuse", sum, shape), shapes[0]);
 }
 
 // ---- Tools --------------------------------------------------------------------------------------
@@ -155,88 +196,198 @@ function loftTool(feature: Extract<Feature3D, { type: "loft" }>): Solid3D {
 }
 /** Two numbers are the same scale, give or take rounding. */
 const same = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+/** A vector carried by the linear part of a matrix, and a point by all of it. */
+const carry = (m: readonly number[], [x, y, z]: Vec3): Vec3 => [m[0] * x + m[4] * y + m[8] * z, m[1] * x + m[5] * y + m[9] * z, m[2] * x + m[6] * y + m[10] * z];
+const carryPoint = (m: readonly number[], point: Vec3): Vec3 => add(carry(m, point), [m[12], m[13], m[14]]);
+/** The turn of a unit quaternion and a move, without stretching. */
+function placed(solid: Solid3D, [x, y, z, w]: readonly number[], position: Vec3): Solid3D {
+  const half = Math.sqrt(Math.max(0, 1 - w * w));
+  if (half > 1e-12) solid = solid.rotate((2 * Math.acos(Math.max(-1, Math.min(1, w))) * 180) / Math.PI, [0, 0, 0], [x / half, y / half, z / half]);
+  return solid.translate(position);
+}
+/** What a circle about `centre`, through the ends of two radii at a right angle, becomes under a matrix: an ellipse. */
+function carriedCircle(m: readonly number[], centre: Vec3, u: Vec3, v: Vec3): R.Wire {
+  const p = carry(m, u), q = carry(m, v), turn = Math.atan2(2 * dot(p, q), dot(p, p) - dot(q, q)) / 2;
+  const major = add(times(p, Math.cos(turn)), times(q, Math.sin(turn))), minor = add(times(q, Math.cos(turn)), times(p, -Math.sin(turn))), middle = carryPoint(m, centre), normal = unit(cross(major, minor));
+  return R.assembleWire([same(length(major), length(minor)) ? R.makeCircle(length(major), middle, normal) : R.makeEllipse(length(major), length(minor), middle, normal, unit(major))]);
+}
+/** The axes of the ellipsoid a ball of radius one becomes under a matrix, longest side of each: Jacobi turns of M times its transpose. */
+function ballAxes(m: readonly number[]): { axes: Vec3[]; sizes: number[] } {
+  const row = (i: number): Vec3 => [m[i], m[4 + i], m[8 + i]], a = [0, 1, 2].map((i) => [0, 1, 2].map((j) => dot(row(i), row(j)))), e = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (let sweep = 0; sweep < 30; sweep++) for (const [i, j] of [[0, 1], [0, 2], [1, 2]]) {
+    if (Math.abs(a[i][j]) <= 1e-15 * Math.sqrt(a[i][i] * a[j][j])) continue;
+    const turn = Math.atan2(2 * a[i][j], a[i][i] - a[j][j]) / 2, c = Math.cos(turn), s = Math.sin(turn);
+    for (const rows of [a, e]) for (let k = 0; k < 3; k++) [rows[k][i], rows[k][j]] = [c * rows[k][i] + s * rows[k][j], c * rows[k][j] - s * rows[k][i]];
+    for (let k = 0; k < 3; k++) [a[i][k], a[j][k]] = [c * a[i][k] + s * a[j][k], c * a[j][k] - s * a[i][k]];
+  }
+  return { axes: [0, 1, 2].map((j) => [e[0][j], e[1][j], e[2][j]] as Vec3), sizes: [0, 1, 2].map((j) => Math.sqrt(a[j][j])) };
+}
+type RoundOrBox = Exclude<Body["shape"], { type: "mesh" } | { type: "part" }>;
+/** A primitive at its own size, centred on its insertion point. */
+function primitive(shape: RoundOrBox): Solid3D {
+  switch (shape.type) {
+    case "box": return R.makeBox(times(shape.size, -0.5), times(shape.size, 0.5));
+    case "sphere": return R.makeSphere(shape.radius);
+    case "cylinder": return R.makeCylinder(shape.radius, shape.height, [0, -shape.height / 2, 0], [0, 1, 0]);
+    case "cone": {
+      const h = shape.height / 2;
+      if (shape.bottom <= EPSILON && shape.top <= EPSILON) fail("invalid-input", "A cone needs a radius at one end at least");
+      return R.revolution(polygon(frameOf({ origin: [0, 0, 0], normal: [0, 0, 1], xAxis: [1, 0, 0] }), [0, -h, shape.bottom, -h, shape.top, h, 0, h], 0), [0, 0, 0], [0, 1, 0], 360);
+    }
+    case "torus": {
+      if (shape.tube >= shape.radius) fail("invalid-input", "The tube of a torus must be thinner than its radius");
+      const maker = new (R.getOC().BRepPrimAPI_MakeTorus)(shape.radius, shape.tube), solid = R.cast(maker.Shape()) as Solid3D;
+      maker.delete();
+      return solid;
+    }
+  }
+}
+/**
+ * A primitive under a matrix that stretches it unevenly or slants it, still exact where the result
+ * is: a slanted box, a ball turned ellipsoid, the oblique cylinder or cone between two ellipses.
+ * Null for a torus, which has no such surface.
+ */
+function stretched(shape: RoundOrBox, m: readonly number[]): Solid3D | null {
+  switch (shape.type) {
+    case "box": {
+      const [x, y, z] = times(shape.size, 0.5);
+      return R.basicFaceExtrusion(R.makePolygon(([[-x, -y, -z], [x, -y, -z], [x, y, -z], [-x, y, -z]] as Vec3[]).map((corner) => carryPoint(m, corner))), new R.Vector(carry(m, [0, 0, 2 * z])));
+    }
+    case "sphere": {
+      const { axes, sizes } = ballAxes(m), [x, y] = axes, z = cross(x, y);
+      return placed(R.makeEllipsoid(sizes[0] * shape.radius, sizes[1] * shape.radius, sizes[2] * shape.radius), decompose4([...x, 0, ...y, 0, ...z, 0, 0, 0, 0, 1]).rotation, [m[12], m[13], m[14]]);
+    }
+    case "cylinder":
+      return R.basicFaceExtrusion(R.makeFace(carriedCircle(m, [0, -shape.height / 2, 0], [shape.radius, 0, 0], [0, 0, shape.radius])), new R.Vector(carry(m, [0, shape.height, 0])));
+    case "cone": {
+      const h = shape.height / 2, end = (radius: number, y: number) => (radius > EPSILON ? carriedCircle(m, [0, y, 0], [radius, 0, 0], [0, 0, radius]) : null), bottom = end(shape.bottom, -h), top = end(shape.top, h);
+      const wires = [bottom, top].filter((wire) => wire !== null);
+      if (!wires.length) fail("invalid-input", "A cone needs a radius at one end at least");
+      return R.loft(wires, { ruled: true, ...(bottom ? {} : { startPoint: carryPoint(m, [0, -h, 0]) }), ...(top ? {} : { endPoint: carryPoint(m, [0, h, 0]) }) });
+    }
+    case "torus": return null;
+  }
+}
 /**
  * A body of the part. It is centred on its insertion point as the primitives of the scene are:
- * cylinders and cones stand along Y with the bottom radius below, a torus lies about Z. The
- * matrix places it; a box and a sphere may be stretched along their axes, round bodies only
- * evenly across them, and a stored mesh takes the whole matrix.
+ * cylinders and cones stand along Y with the bottom radius below, a torus lies about Z, and a part
+ * is where its own features put it. The matrix places it. Bodies keep their exact surfaces; only a
+ * torus or a part stretched unevenly is taken as a fine mesh of itself.
  */
-function bodyTool(feature: Body, bodies: Readonly<Record<string, Mesh3D>>): Solid3D {
-  const { shape, matrix } = feature;
+function bodyTool(feature: Body, bodies: Readonly<Record<string, Mesh3D>>, facets: boolean): Solid3D {
+  const { shape, matrix } = feature, m = matrix;
+  const size = Math.abs(m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]));
+  if (!(size > EPSILON ** 3)) fail("unsupported-placement", "A body placed with no size cannot be built");
   if (shape.type === "mesh") {
     const mesh = Object.hasOwn(bodies, shape.mesh) ? bodies[shape.mesh] : undefined;
     return meshSolid(mesh ?? fail("missing-mesh", "The part names a mesh the scene does not have"), matrix);
   }
-  const place = decompose4(matrix), rebuilt = localMatrix(place);
-  if (rebuilt.some((value, index) => index % 4 !== 3 && Math.abs(value - matrix[index]) > 1e-6 * Math.max(1, Math.abs(matrix[index]))))
-    fail("unsupported-placement", "A slanted placement can only be given to a stored mesh");
-  const [sx, sy, sz] = place.scale.map(Math.abs) as Vec3;
-  if (Math.min(sx, sy, sz) <= EPSILON) fail("unsupported-placement", "A body placed with no size cannot be built");
-  const round = () => same(sx, sz) || fail("unsupported-placement", "A round body can only be stretched evenly across its axis");
-  let solid: Solid3D;
-  switch (shape.type) {
-    case "box": {
-      const half: Vec3 = [shape.size[0] * sx / 2, shape.size[1] * sy / 2, shape.size[2] * sz / 2];
-      solid = R.makeBox(times(half, -1), half);
-      break;
-    }
-    case "sphere":
-      solid = same(sx, sy) && same(sx, sz) ? R.makeSphere(shape.radius * sx) : R.makeEllipsoid(shape.radius * sx, shape.radius * sy, shape.radius * sz);
-      break;
-    case "cylinder":
-      round();
-      solid = R.makeCylinder(shape.radius * sx, shape.height * sy, [0, -shape.height * sy / 2, 0], [0, 1, 0]);
-      break;
-    case "cone": {
-      round();
-      const h = shape.height * sy / 2, bottom = shape.bottom * sx, top = shape.top * sx;
-      if (bottom <= EPSILON && top <= EPSILON) fail("invalid-input", "A cone needs a radius at one end at least");
-      const profile = [0, -h, bottom, -h, top, h, 0, h];
-      const face = polygon(frameOf({ origin: [0, 0, 0], normal: [0, 0, 1], xAxis: [1, 0, 0] }), profile, 0);
-      solid = R.revolution(face, [0, 0, 0], [0, 1, 0], 360);
-      break;
-    }
-    case "torus": {
-      if (!same(sx, sy) || !same(sx, sz)) fail("unsupported-placement", "A torus can only be scaled evenly");
-      if (shape.tube * sx >= shape.radius * sx) fail("invalid-input", "The tube of a torus must be thinner than its radius");
-      const maker = new (R.getOC().BRepPrimAPI_MakeTorus)(shape.radius * sx, shape.tube * sx);
-      solid = R.cast(maker.Shape()) as Solid3D;
-      maker.delete();
-      break;
-    }
+  // Turned, moved and evenly sized, mirrored or not: everything keeps its surfaces.
+  const place = decompose4(matrix), scale = Math.abs(place.scale[1]), near = (value: number, index: number) => Math.abs(value - matrix[index]) <= 1e-6 * Math.max(scale, Math.abs(matrix[index]));
+  const even = place.scale.every((value) => same(Math.abs(value), scale)) && localMatrix(place).every(near);
+  if (!even && shape.type !== "part" && !(facets && shape.type === "sphere")) {
+    const solid = stretched(shape, matrix);
+    if (solid) return solid;
   }
-  const [x, y, z, w] = place.rotation, half = Math.sqrt(Math.max(0, 1 - w * w));
-  if (half > 1e-12) solid = solid.rotate((2 * Math.acos(Math.max(-1, Math.min(1, w))) * 180) / Math.PI, [0, 0, 0], [x / half, y / half, z / half]);
-  return solid.translate(place.position);
+  let solid: Solid3D;
+  if (shape.type === "part") {
+    // A feature that cannot be built is left out here as it is where the part is seen.
+    const inner = evaluateFeatures(shape.features, bodies, {}, facets);
+    solid = inner.shape ?? fail(inner.errors[0]?.code ?? "empty-result", inner.errors[0]?.message ?? "The part has no solid to use");
+  } else solid = primitive(shape);
+  if (!even) return facetted(solid, matrix);
+  if (place.scale[0] < 0) solid = solid.mirror([1, 0, 0], [0, 0, 0]);
+  if (scale !== 1) solid = solid.scale(scale, [0, 0, 0]);
+  return placed(solid, place.rotation, place.position);
 }
-/** A closed stored mesh taken as a solid: each triangle a face, sewn into a shell and closed. */
+/**
+ * Whether features give a solid of many faces. OpenCascade meets a plane with an ellipsoid, a
+ * general surface for it, in a tenth of a second: with hundreds of faces it would run for minutes
+ * and out of memory, so an ellipsoid among them is taken as flat faces too.
+ */
+function manyFaces(features: readonly Feature3D[], bodies: Readonly<Record<string, Mesh3D>>): boolean {
+  let count = 0;
+  for (const feature of features) {
+    if (feature.suppressed) continue;
+    if (feature.type === "extrude" || feature.type === "revolve") for (const { points, holes } of feature.profile) for (const ring of [points, ...holes]) count += ring.length / 2;
+    else if (feature.type === "pattern") count *= feature.count;
+    else if (feature.type === "body" && feature.shape.type === "mesh" && Object.hasOwn(bodies, feature.shape.mesh)) count += packedLength(bodies[feature.shape.mesh].indices) / 3;
+    else if (feature.type === "body" && feature.shape.type === "part" && manyFaces(feature.shape.features, bodies)) return true;
+  }
+  return count > MANY_FACES;
+}
+/** A solid as the flat faces of a fine mesh of it, under a matrix its surfaces cannot follow. */
+function facetted(solid: Solid3D, matrix: readonly number[]): Solid3D {
+  for (const angularTolerance of [0.13, 0.26, 0.52]) {
+    const mesh = solid.mesh({ tolerance: diagonal(solid) / 500, angularTolerance });
+    if (mesh.triangles.length / 3 <= MAX_MESH_TRIANGLES / 4 || angularTolerance > 0.5) return trianglesSolid(mesh.vertices, mesh.triangles, matrix);
+  }
+  return fail("mesh-too-large", "The body needs too many flat faces");
+}
+/** A closed stored mesh taken as a solid. */
 function meshSolid(mesh: Mesh3D, matrix: readonly number[]): Solid3D {
   if (!validMesh(mesh)) fail("invalid-mesh", "The stored mesh does not hold together");
-  const positions = unpackFloats(mesh.positions), indices = unpackIndices(mesh.indices);
+  return trianglesSolid(unpackFloats(mesh.positions), unpackIndices(mesh.indices), matrix);
+}
+/** The solid triangles enclose: each closed surface in them a body, or a cavity of the others. */
+function trianglesSolid(positions: ArrayLike<number>, indices: ArrayLike<number>, m: readonly number[]): Solid3D {
   if (indices.length / 3 > MAX_MESH_TRIANGLES) fail("mesh-too-large", `A mesh taken as a solid may have ${MAX_MESH_TRIANGLES} triangles at most`);
-  const m = matrix, corner = (index: number): Vec3 => {
-    const [px, py, pz] = [positions[index * 3], positions[index * 3 + 1], positions[index * 3 + 2]];
-    return [m[0] * px + m[4] * py + m[8] * pz + m[12], m[1] * px + m[5] * py + m[9] * pz + m[13], m[2] * px + m[6] * py + m[10] * pz + m[14]];
-  };
-  // A matrix that mirrors turns the faces inside out, so their corners go the other way round.
-  const mirrored = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]) < 0;
-  const faces: R.Face[] = [];
-  for (let i = 0; i < indices.length; i += 3) {
-    const a = corner(indices[i]), b = corner(indices[i + 1]), c = corner(indices[i + 2]);
-    if (length(cross(add(b, times(a, -1)), add(c, times(a, -1)))) <= 1e-18) continue;
-    faces.push(R.makePolygon(mirrored ? [a, c, b] : [a, b, c]));
+  // Two corners nearer than the precision of the kernel, once placed, are one for it.
+  const least = 3e-7 / Math.min(...[0, 4, 8].map((at) => Math.max(1e-12, Math.hypot(m[at], m[at + 1], m[at + 2]))));
+  const closed = closedSurfaces(positions, indices, least) ?? fail("open-mesh", "The mesh does not close a volume");
+  const points = Array.from({ length: closed.points.length / 3 }, (_, i) => carryPoint(m, [closed.points[i * 3], closed.points[i * 3 + 1], closed.points[i * 3 + 2]]));
+  const mirrored = dot(cross(carry(m, [1, 0, 0]), carry(m, [0, 1, 0])), carry(m, [0, 0, 1])) < 0;
+  const bodies: { solid: Solid3D; box: Vec3[] }[] = [], cavities: { solid: Solid3D; box: Vec3[] }[] = [];
+  for (const surface of closed.surfaces) {
+    const low: Vec3 = [Infinity, Infinity, Infinity], high: Vec3 = [-Infinity, -Infinity, -Infinity];
+    for (const corner of surface.triangles) for (let axis = 0; axis < 3; axis++) { low[axis] = Math.min(low[axis], points[corner][axis]); high[axis] = Math.max(high[axis], points[corner][axis]); }
+    let item = { solid: surfaceSolid(points, surface, mirrored), box: [low, high] };
+    if (surface.cavity) { cavities.push(item); continue; }
+    // Bodies that may meet become one; the others lie side by side.
+    for (let i = bodies.length - 1; i >= 0; i--) {
+      const other = bodies[i];
+      if ([0, 1, 2].some((axis) => other.box[0][axis] > item.box[1][axis] || item.box[0][axis] > other.box[1][axis])) continue;
+      const ends = [0, 1].map((end) => [0, 1, 2].map((axis) => Math[end ? "max" : "min"](other.box[end][axis], item.box[end][axis])) as Vec3);
+      item = { solid: joinTwo("fuse", other.solid, item.solid), box: ends };
+      bodies.splice(i, 1);
+      i = bodies.length;
+    }
+    bodies.push(item);
   }
-  if (faces.length < 4) fail("open-mesh", "The mesh does not close a volume");
-  let solid: Solid3D;
+  const whole = bodies.length === 1 ? bodies[0].solid : (R.makeCompound(bodies.map((item) => item.solid)) as Solid3D);
+  return cavities.reduce((solid, cavity) => joinTwo("cut", solid, cavity.solid), whole);
+}
+/** One closed surface as a solid: its triangles as faces that share their edges and corners, so nothing has to be sewn. */
+function surfaceSolid(points: readonly Vec3[], { triangles, mates, flat }: ClosedSurface, mirrored: boolean): Solid3D {
+  const oc = R.getOC(), garbage: { delete(): void }[] = [];
+  const keep = <T extends { delete(): void }>(item: T): T => { garbage.push(item); return item; };
   try {
-    const shell = R.weldShellsAndFaces(faces);
-    if (!R.getOC().BRep_Tool.IsClosed(shell.wrapped)) throw new Error("open");
-    solid = R.makeSolid([shell]);
-  } catch {
-    return fail("open-mesh", "The mesh does not close a volume");
+    const point = (corner: number) => keep(new oc.gp_Pnt(...points[corner]));
+    const vertices = new Map<number, InstanceType<OpenCascade["TopoDS_Vertex"]>>(), edges: InstanceType<OpenCascade["TopoDS_Edge"]>[] = [];
+    const vertex = (corner: number) => {
+      let found = vertices.get(corner);
+      if (!found) vertices.set(corner, (found = keep(keep(new oc.BRepBuilderAPI_MakeVertex(point(corner))).Vertex())));
+      return found;
+    };
+    const edge = (side: number) => {
+      const next = side % 3 === 2 ? side - 2 : side + 1;
+      return (edges[side] ??= edges[mates[side]] = keep(keep(new oc.BRepBuilderAPI_MakeEdge(vertex(triangles[side]), vertex(triangles[next]))).Edge()));
+    };
+    const builder = keep(new oc.TopoDS_Builder()), shell = keep(new oc.TopoDS_Shell());
+    builder.MakeShell(shell);
+    for (let at = 0; at < triangles.length; at += 3) {
+      const [a, b, c] = [points[triangles[at]], points[triangles[at + 1]], points[triangles[at + 2]]], normal = unit(cross(unit(minus(b, a)), unit(minus(c, a))));
+      const plane = keep(new oc.gp_Pln(point(triangles[at]), keep(new oc.gp_Dir(...times(normal, mirrored ? -1 : 1)))));
+      const wire = keep(keep(new oc.BRepBuilderAPI_MakeWire(edge(at), edge(at + 1), edge(at + 2))).Wire());
+      builder.Add(shell, keep(keep(new oc.BRepBuilderAPI_MakeFace(plane, wire, true)).Face()));
+    }
+    shell.Closed(true);
+    const solid = R.cast(keep(new oc.ShapeFix_Solid()).SolidFromShell(shell)) as Solid3D;
+    // Joining the flat faces first saves time later when there are many, as in the mesh of a part.
+    return flat * 60 > triangles.length ? tidy(solid) : solid;
+  } finally {
+    garbage.forEach((item) => item.delete());
   }
-  if (!(R.measureVolume(solid) > EPSILON ** 2)) fail("open-mesh", "The mesh does not close a volume");
-  try { return solid.simplify(); } catch { return solid; }
 }
 
 // ---- Combining ----------------------------------------------------------------------------------
@@ -244,17 +395,14 @@ function combine(current: Solid3D | null, tool: Solid3D, operation: Operation): 
   if (!current) return operation === "new" || operation === "add" ? tool : fail("nothing-to-cut", "There is no solid yet to cut or intersect");
   switch (operation) {
     case "new": return R.makeCompound([current, tool]) as Solid3D;
-    case "add": return current.fuse(tool);
-    case "remove": return current.cut(tool);
-    case "intersect": return current.intersect(tool);
+    case "add": return joinTwo("fuse", current, tool);
+    case "remove": return joinTwo("cut", current, tool);
+    case "intersect": return joinTwo("intersect", current, tool);
   }
 }
 /** A result is kept only when OpenCascade finds it valid and it holds some volume. */
 function checked(shape: Solid3D): Solid3D {
-  const analyzer = new (R.getOC().BRepCheck_Analyzer)(shape.wrapped, true, false);
-  const valid = analyzer.IsValid();
-  analyzer.delete();
-  if (!valid) fail("invalid-result", "The result is not a valid solid");
+  if (!isValid(shape)) fail("invalid-result", "The result is not a valid solid");
   if (!shape.solids.length || !(R.measureVolume(shape) > EPSILON ** 3)) fail("empty-result", "The result has no volume left");
   return shape;
 }
@@ -402,13 +550,13 @@ function threadTool(shape: Solid3D, feature: Thread, tolerance: number): Solid3D
   const [apex, base] = feature.external ? [radius - depth, radius + past] : [radius + depth, radius - past];
   const section = R.makePolygon([at(apex, 0), at(base, -half), at(base, half)]).outerWire();
   const groove = sweepAlong(section, helix, depth * SWEEP_TOLERANCE);
-  return shape.cut(groove);
+  return joinTwo("cut", shape, groove);
 }
 
 // ---- Evaluation ---------------------------------------------------------------------------------
 interface Evaluation { shape: Solid3D | null; errors: FeatureError[] }
 /** Builds the features in order; a feature that fails is reported and left out, and the rest go on. */
-export function evaluateFeatures(features: readonly Feature3D[], bodies: Readonly<Record<string, Mesh3D>>, options: BuildOptions = {}): Evaluation {
+export function evaluateFeatures(features: readonly Feature3D[], bodies: Readonly<Record<string, Mesh3D>>, options: BuildOptions = {}, facets = manyFaces(features, bodies)): Evaluation {
   if (!loaded) throw new Error("The solid kernel is not loaded");
   const referenced = new Set(features.flatMap((item) => ((item.type === "fillet" || item.type === "chamfer") && item.edges.kind === "feature" ? [item.edges.feature] : [])));
   const made = new Map<string, number[]>(), errors: FeatureError[] = [];
@@ -417,7 +565,7 @@ export function evaluateFeatures(features: readonly Feature3D[], bodies: Readonl
     if (feature.suppressed) continue;
     try {
       const tolerance = options.pickTolerance ?? (current ? Math.max(1e-6, diagonal(current) / 100) : 1e-6);
-      const next = checked(apply(feature, current, bodies, made, tolerance));
+      const next = checked(apply(feature, current, bodies, made, tolerance, facets));
       if (referenced.has(feature.id)) made.set(feature.id, madeEdges(current, next, options.pickTolerance ?? Math.max(1e-7, diagonal(next) * 1e-6)));
       current = next;
     } catch (error) {
@@ -426,14 +574,14 @@ export function evaluateFeatures(features: readonly Feature3D[], bodies: Readonl
   }
   return { shape: current, errors };
 }
-function apply(feature: Feature3D, current: Solid3D | null, bodies: Readonly<Record<string, Mesh3D>>, made: ReadonlyMap<string, number[]>, tolerance: number): Solid3D {
+function apply(feature: Feature3D, current: Solid3D | null, bodies: Readonly<Record<string, Mesh3D>>, made: ReadonlyMap<string, number[]>, tolerance: number, facets: boolean): Solid3D {
   const solid = (): Solid3D => current ?? fail("nothing-to-change", "There is no solid yet to change");
   switch (feature.type) {
     case "extrude": return combine(current, extrudeTool(feature), feature.operation);
     case "revolve": return combine(current, revolveTool(feature), feature.operation);
     case "loft": return combine(current, loftTool(feature), feature.operation);
     case "body": {
-      const next = combine(current, bodyTool(feature, bodies), feature.operation);
+      const next = combine(current, bodyTool(feature, bodies, facets), feature.operation);
       if (current && feature.operation === "remove") {
         // A tool that misses the solid takes nothing from it: said, so that the piece is not used up for nothing.
         const before = R.measureVolume(current);
@@ -458,7 +606,7 @@ function apply(feature: Feature3D, current: Solid3D | null, bodies: Readonly<Rec
     }
     case "mirror": {
       const frame = frameOf(feature.plane);
-      return solid().fuse(solid().clone().mirror(frame.normal, frame.origin));
+      return joinTwo("fuse", solid(), solid().clone().mirror(frame.normal, frame.origin));
     }
     case "thread": return threadTool(solid(), feature, tolerance);
     case "pattern": {

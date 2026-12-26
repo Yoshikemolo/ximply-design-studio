@@ -44,7 +44,7 @@ const SHAPE_FIELDS: Record<string, ShapeField[]> = {
 const FEATURE_ERRORS: Readonly<Record<string, string>> = {
   "no-edges": "No edge to change here.", "no-faces": "No face to open here.", "nothing-to-cut": "The tool does not touch the piece.", "nothing-to-change": "This step changes nothing.",
   "open-mesh": "This piece is not closed, so it has no inside.", "mesh-too-large": "This piece has too many triangles to be used as a solid.", "invalid-result": "The result would not be a valid solid: try a smaller size.",
-  "empty-result": "Nothing would be left.", "unsupported-placement": "A piece stretched unevenly cannot be used this way.", "invalid-input": "A size of this step is not possible.", kernel: "The solid kernel could not do this step: try a smaller size, or leave it out.",
+  "empty-result": "Nothing would be left.", "unsupported-placement": "A piece placed with no size cannot be combined.", "invalid-input": "A size of this step is not possible.", kernel: "The solid kernel could not do this step: try a smaller size, or leave it out.",
 };
 const SIDE_NAMES: Readonly<Record<string, string>> = { front: "Front", back: "Back", right: "Right", left: "Left", top: "Top", bottom: "Bottom", corner: "Perspective" };
 const SIDES: Readonly<Record<string, { label: string; from: Vec3 }>> = {
