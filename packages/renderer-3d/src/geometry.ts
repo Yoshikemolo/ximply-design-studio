@@ -1,3 +1,4 @@
+import { Lattice3D, deformPoints, subdivide } from '../../domain/src/ffd3d';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as THREE from 'three';
 import { Mesh3D, Node3D, Outline3D, Shape3D } from '../../domain/src/scene3d';
@@ -89,9 +90,40 @@ export function buildShape(shape: Shape3D, meshes: readonly Mesh3D[]): THREE.Buf
     }
   }
 }
+/**
+ * A geometry bent by a free-form deformation (SC-0186): its triangles split first as many times
+ * as it asks, its corners moved, and its shading worked out again.
+ */
+export function bendGeometry(source: THREE.BufferGeometry, lattice: Lattice3D): THREE.BufferGeometry {
+  if (!lattice.on) return source;
+  let geometry = source;
+  if (lattice.subdivide > 0) {
+    const names = Object.keys(geometry.attributes).filter((name) => name !== 'position' && name !== 'normal');
+    let positions: ArrayLike<number> = Float32Array.from(geometry.getAttribute('position').array as ArrayLike<number>);
+    let index: ArrayLike<number> = geometry.index ? geometry.index.array : Uint32Array.from({ length: positions.length / 3 }, (_, i) => i);
+    let extras: { values: ArrayLike<number>; width: number }[] = names.map((name) => ({ values: Float32Array.from(geometry.getAttribute(name).array as ArrayLike<number>), width: geometry.getAttribute(name).itemSize }));
+    for (let level = 0; level < lattice.subdivide; level++) {
+      const split = subdivide(positions, index, extras);
+      positions = split.positions; index = split.index; extras = split.extras.map((values, i) => ({ values, width: extras[i].width }));
+    }
+    const finer = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(positions as Float32Array, 3)).setIndex(new THREE.BufferAttribute(index as Uint32Array, 1));
+    names.forEach((name, i) => finer.setAttribute(name, new THREE.BufferAttribute(extras[i].values as Float32Array, extras[i].width)));
+    source.dispose();
+    geometry = finer;
+  }
+  geometry.setAttribute('position', new THREE.BufferAttribute(deformPoints(lattice, geometry.getAttribute('position').array as ArrayLike<number>), 3));
+  geometry.deleteAttribute('normal');
+  geometry.computeVertexNormals();
+  return geometry;
+}
+/** The geometry of a shape, bent by its deformation if it has one, in the coordinates of the shape. */
+export function shapeGeometry(node: Pick<Node3D, 'shape' | 'deform'>, meshes: readonly Mesh3D[]): THREE.BufferGeometry {
+  const geometry = buildShape(node.shape!, meshes);
+  return node.deform ? bendGeometry(geometry, node.deform) : geometry;
+}
 /** The geometry of a piece about its insertion point. */
-export function nodeGeometry(node: Pick<Node3D, 'shape' | 'pivot' | 'smooth'>, meshes: readonly Mesh3D[]): THREE.BufferGeometry {
-  let geometry = buildShape(node.shape!, meshes);
+export function nodeGeometry(node: Pick<Node3D, 'shape' | 'pivot' | 'smooth' | 'deform'>, meshes: readonly Mesh3D[]): THREE.BufferGeometry {
+  let geometry = shapeGeometry(node, meshes);
   if (node.smooth === false) {
     const flat = geometry.index ? geometry.toNonIndexed() : geometry;
     if (flat !== geometry) geometry.dispose();

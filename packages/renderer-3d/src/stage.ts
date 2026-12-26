@@ -87,7 +87,7 @@ export class Stage {
   private place(node: Node3D, mesh: Mesh3D | undefined, scene: Scene3D, piece?: Piece): void {
     const before = piece?.node;
     let object = piece?.object;
-    const same = before && before.shape === node.shape && before.light === node.light && before.camera === node.camera && before.pivot === node.pivot && before.smooth === node.smooth && piece!.mesh === mesh;
+    const same = before && before.shape === node.shape && before.light === node.light && before.camera === node.camera && before.pivot === node.pivot && before.smooth === node.smooth && before.deform === node.deform && piece!.mesh === mesh;
     if (!same) {
       const children = object ? object.children.filter((child) => child.userData['piece']) : [];
       const fresh = this.make(node, scene);

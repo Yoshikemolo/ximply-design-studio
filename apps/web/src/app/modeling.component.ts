@@ -8,6 +8,7 @@ import { FLOOR_PLANE } from "../../../../packages/domain/src/part3d";
 import { EXPORTS, ExportFormat, IMPORTS } from "../../../../packages/renderer-3d/src/exchange";
 import { Gizmo, Shading, Viewport } from "../../../../packages/renderer-3d/src/viewport";
 import type { PartKind, PickArea, PickWhat } from "../../../../packages/domain/src/select3d";
+import { LatticeKind, recount, resetLattice } from "../../../../packages/domain/src/ffd3d";
 import { cameraOf } from "../../../../packages/renderer-3d/src/stage";
 import { EditorService } from "./editor.service";
 import { PreferencesService } from "./preferences.service";
@@ -130,6 +131,19 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   chooseSelect(area: PickArea) { this.modeling.set({ pickWhat: "object", pickArea: area }); this.modeling.gizmo.set("select"); this.menu.set(null); }
   /** A tool of the Direct selection family: parts of pieces, or one level of links per press. */
   chooseDirect(what: "part" | "group") { this.lastDirect.set(what); this.modeling.set({ pickWhat: what }); this.modeling.gizmo.set("select"); this.menu.set(null); }
+  /** The kinds of free-form deformation, as 3ds Max names them (SC-0186). */
+  readonly latticeKinds: readonly { id: LatticeKind; label: string }[] = [{ id: "ffd2", label: "FFD 2×2×2" }, { id: "ffd3", label: "FFD 3×3×3" }, { id: "ffd4", label: "FFD 4×4×4" }, { id: "box", label: "FFD Box" }];
+  readonly subdivisions: readonly { id: number; label: string }[] = [{ id: 0, label: "Do not subdivide" }, { id: 1, label: "Each triangle in 4" }, { id: 2, label: "Each triangle in 16" }, { id: 3, label: "Each triangle in 64" }];
+  addLattice(kind: LatticeKind) { this.menu.set(null); void this.modeling.addLattice(kind); }
+  setLatticeKind(id: string, kind: LatticeKind) { this.modeling.changeLattice(id, (lattice) => recount(lattice, kind)); }
+  setLatticeCount(id: string, axis: number, event: Event) {
+    const value = Math.round(Number(this.text(event)));
+    if (!Number.isFinite(value)) return;
+    this.modeling.changeLattice(id, (lattice) => recount(lattice, "box", lattice.count.map((n, at) => (at === axis ? value : n))));
+  }
+  setSubdivide(id: string, event: Event) { const value = Number(this.text(event)); this.modeling.changeLattice(id, (lattice) => ({ ...lattice, subdivide: value })); }
+  latticeOn(id: string, on: boolean) { this.modeling.changeLattice(id, (lattice) => ({ ...lattice, on })); }
+  latticeReset(id: string) { this.modeling.changeLattice(id, resetLattice); }
   /** The handles move whole pieces: moving, turning or scaling goes back to choosing pieces. */
   setGizmo(gizmo: Gizmo) { if (gizmo !== "select" && this.modeling.settings().pickWhat === "part") this.modeling.set({ pickWhat: "object" }); this.modeling.gizmo.set(gizmo); }
   readonly shadings: readonly { id: Shading; label: string; icon: string }[] = [
@@ -154,15 +168,15 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
 
   constructor(readonly modeling: ModelingService, readonly editor: EditorService, readonly preferences: PreferencesService) {
     effect(() => {
-      const tool = this.edgeTool(), other = this.featureTool(), sketch = this.sketch(), lines = this.sketchLines(), mark = this.snapMark(), extrude = this.extrudePreview(), alive = this.alive(), scene = modeling.scene(), layout = modeling.layout(), chosen = modeling.selection(), settings = modeling.settings(), gizmo = modeling.gizmo(), local = modeling.local(), dark = this.theme() !== "light", areaMode = this.preferences.areaSelectionMode(), parts = modeling.parts();
+      const tool = this.edgeTool(), other = this.featureTool(), sketch = this.sketch(), lines = this.sketchLines(), mark = this.snapMark(), extrude = this.extrudePreview(), alive = this.alive(), scene = modeling.scene(), layout = modeling.layout(), chosen = modeling.selection(), settings = modeling.settings(), gizmo = modeling.gizmo(), local = modeling.local(), dark = this.theme() !== "light", areaMode = this.preferences.areaSelectionMode(), parts = modeling.parts(), bend = modeling.latticeNode(), bendChosen = modeling.latticeChosen();
       modeling.layer();
       if (!alive) return;
       untracked(() => {
         const options = {
-          shading: settings.shading, gizmo: tool || sketch || other || settings.pickWhat === "part" ? "select" as Gizmo : gizmo, local, edgePick: tool ? { id: tool.id, points: tool.points } : other?.kind === "thread" ? { id: other.id, points: other.points } : null,
+          shading: settings.shading, gizmo: tool || sketch || other || (settings.pickWhat === "part" && !bend) ? "select" as Gizmo : bend && gizmo === "select" ? "move" as Gizmo : gizmo, local, edgePick: tool ? { id: tool.id, points: tool.points } : other?.kind === "thread" ? { id: other.id, points: other.points } : null,
           facePick: sketch?.stage === "face" ? sketch.id : other?.kind === "shell" || (other?.kind === "mirror" && other.plane === "face") ? other.id : null, sketch: sketch?.plane ? { id: sketch.id, origin: sketch.plane.origin, normal: sketch.plane.normal, lines, drawing: sketch.stage === "draw", snap: mark, labels: this.sketchLabels() } : null, extrude, grid: settings.grid, helpers: settings.helpers, plainWires: settings.plainWires, accent: dark ? "#5b92ff" : "#0d59f2", background: dark ? "#1b1f28" : "#dfe4ec", gridColor: dark ? "#8fa3c4" : "#4b5a73",
           // Areas belong to the tools of choosing; with the handles a press chooses.
-          pickWhat: settings.pickWhat, pickArea: gizmo === "select" ? settings.pickArea : "click" as const, partKind: settings.partKind, areaMode, parts,
+          pickWhat: settings.pickWhat, pickArea: gizmo === "select" || bend ? settings.pickArea : "click" as const, partKind: settings.partKind, areaMode, parts, lattice: bend?.deform && !tool && !sketch && !other ? { id: bend.id, lattice: bend.deform, chosen: bendChosen } : null,
           snap: settings.snap ? { move: settings.snapMove, turn: settings.snapTurn, size: settings.snapSize } : { move: 0, turn: 0, size: 0 },
         };
         // The main view shows what the page shows, a camera of the scene included.
@@ -185,6 +199,8 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
       this.views = (this.paneHosts?.toArray() ?? []).map((host, index) => new Viewport(host.nativeElement, {
         pick: (id, add) => { this.activePane.set(index); this.sceneChosen.set(false); this.modeling.pickAt(id, add); },
         pickMany: (ids, mode) => { this.activePane.set(index); this.sceneChosen.set(false); this.modeling.pickMany(ids, mode); },
+        latticePick: (points, mode) => { this.activePane.set(index); this.modeling.pickLattice(points, mode); },
+        latticeMove: (points, done) => { const id = this.modeling.latticeId(); if (id) this.modeling.moveLattice(id, points, done); },
         pickParts: (parts, mode) => { this.activePane.set(index); this.sceneChosen.set(false); this.modeling.pickParts(parts, mode); }, drag: (delta, done, copy) => this.modeling.drag(delta, done, copy),
         edge: (point) => { this.activePane.set(index); const tool = this.featureTool(); if (tool?.kind === "thread") this.featureTool.set({ ...tool, points: [...point] }); else this.chooseEdge(point); },
         face: (point, normal) => { this.activePane.set(index); if (this.featureTool()) this.toolFace(point, normal); else this.chooseFace(point, normal); },
@@ -243,11 +259,12 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
       case "r": return run(() => this.setGizmo("turn"));
       case "s": return run(() => this.setGizmo("size"));
       case "a": return run(() => modeling.pickAll());
-      case "x": case "delete": case "backspace": return run(() => modeling.remove());
+      // While the points of a box are edited, Delete does not take the piece away.
+      case "x": case "delete": case "backspace": return run(() => { if (!modeling.latticeId()) modeling.remove(); });
       case "h": return run(() => modeling.toggle("visible"));
       case "f": case ".": return run(() => this.frame());
       case "z": return run(() => this.nextShading());
-      case "escape": return run(() => modeling.partCount() ? modeling.pickParts([], "set") : modeling.pick(null));
+      case "escape": return run(() => modeling.latticeChosen().length ? modeling.pickLattice([], "set") : modeling.latticeId() ? modeling.editLattice(null) : modeling.partCount() ? modeling.pickParts([], "set") : modeling.pick(null));
       case "f2": return run(() => { const id = modeling.active()?.id; if (id) this.startRename(id); });
       default: return false;
     }
@@ -313,6 +330,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     const node = this.modeling.active(), scale = this.unitScale();
     if (kind === "gear") { this.closeTools(); this.featureTool.set({ kind, id: "", teeth: 24, module: +(0.02 * scale).toFixed(4), pressureAngle: 20, width: +(0.1 * scale).toFixed(4), bore: +(0.1 * scale).toFixed(4) }); return; }
     if (!node?.shape) return;
+    if (this.bentNow(node)) return;
     this.closeTools();
     if (kind === "thread") { this.featureTool.set({ kind, id: node.id, points: [], pitch: +(0.05 * scale).toFixed(4), length: +(0.3 * scale).toFixed(4), external: true, turn: "right" }); return; }
     this.featureTool.set(kind === "shell" ? { kind, id: node.id, points: [], thickness: +(0.05 * this.unitScale()).toFixed(4) } : kind === "mirror" ? { kind, id: node.id, plane: "x", face: null } : { kind, id: node.id, mode: "linear", axis: "x", count: 3, step: +(1.2 * this.unitScale()).toFixed(4) });
@@ -393,6 +411,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   openEdges(kind: "fillet" | "chamfer") {
     const node = this.modeling.active();
     if (!node?.shape) return;
+    if (this.bentNow(node)) return;
     this.closeTools();
     this.edgeSize.set(+(0.05 * this.unitScale()).toFixed(4));
     this.edgeTool.set({ type: kind, id: node.id, points: [] });
@@ -465,9 +484,16 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     this.snapMark.set(null);
   }
   readonly extrudeKinds: readonly { id: "add" | "cut" | "intersect" | "new"; label: string; icon: string }[] = [{ id: "add", label: "Add", icon: "union" }, { id: "cut", label: "Cut", icon: "subtract" }, { id: "intersect", label: "Intersect", icon: "intersect" }, { id: "new", label: "New part", icon: "part-3d" }];
+  /** A bent piece shows a shape its features do not have: tools that pick on it wait until the deformation is applied or off (SC-0186). */
+  private bentNow(node: Node3D): boolean {
+    if (!node.deform?.on) return false;
+    this.modeling.message.set("Apply or turn off the free-form deformation of the piece first.");
+    return true;
+  }
   openSketch() {
     const node = this.modeling.active();
     if (!node?.shape) return;
+    if (this.bentNow(node)) return;
     this.closeTools();
     this.extrudeDepth.set(+(0.2 * this.unitScale()).toFixed(4));
     this.sketch.set({ id: node.id, stage: "face", plane: null, rings: [], draft: null, start: null });
