@@ -354,6 +354,8 @@ export class Viewport {
     if (this.choosingParts()) { const part = this.partAt(event.clientX, event.clientY); this.events.pickParts?.(part ? [part] : [], press.add ? 'toggle' : 'set'); return; }
     this.events.pick(this.at(event.clientX, event.clientY), press.add);
   };
+  /** The piece under a point of the screen, for the menu of a right press. */
+  pieceAt(clientX: number, clientY: number): string | null { return this.at(clientX, clientY); }
   // ---- Choosing by areas and by parts of pieces (SC-0185) ---------------------------------------
   private area?: { start: Point; end: Point; points: Point[]; mode: PickMode; moved: boolean };
   private readonly areaMark: SVGSVGElement;

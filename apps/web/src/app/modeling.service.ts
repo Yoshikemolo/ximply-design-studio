@@ -17,6 +17,7 @@ import type { Gizmo, Shading } from "../../../../packages/renderer-3d/src/viewpo
 import { Lattice3D, LatticeKind, newLattice } from "../../../../packages/domain/src/ffd3d";
 import { PartKind, PartPick, PickArea, PickMode, PickWhat, climb, combine, combineParts, resolvePicks, topOf } from "../../../../packages/domain/src/select3d";
 import { EditorService } from "./editor.service";
+import { canBecomeMesh, modelingMenu } from "./modeling-menu";
 
 const SETTINGS_KEY = "xds-3d-settings";
 export interface Settings3D {
@@ -68,6 +69,12 @@ const newId = () => crypto.randomUUID();
 const FAILED_STEP: Readonly<Record<string, string>> = {
   "no-edges": "No edge to change here.", "no-faces": "No face to open here.", "nothing-to-cut": "The tool does not touch the piece.", "empty-result": "Nothing would be left.",
   "invalid-result": "The result would not be a valid solid: try a smaller size.", "invalid-input": "A size of this step is not possible.",
+};
+/** Why pieces were not combined: they all stay as they were. */
+const NOT_COMBINED: Readonly<Record<string, string>> = {
+  "empty-result": "Nothing would be left, so the pieces stay as they were. The first piece chosen stays and the others act on it: try choosing them in the other order.",
+  "nothing-to-cut": "The pieces do not touch, so they stay as they were.", "open-mesh": "This piece is not closed, so it has no inside.", "mesh-too-large": "This piece has too many triangles to be used as a solid.",
+  "unsupported-placement": "A piece stretched unevenly cannot be used this way.", "invalid-result": "These pieces cannot be combined into a valid solid, so they stay as they were.",
 };
 const NOTHING = emptyScene();
 
@@ -390,9 +397,10 @@ export class ModelingService {
   }
   /**
    * Builds parts and keeps them as one step: each part is evaluated by the kernel and its result
-   * stored as the mesh of the scene, so the part draws and exports without the kernel.
+   * stored as the mesh of the scene, so the part draws and exports without the kernel. When one of
+   * the features `needed` cannot be built nothing changes: the piece it came from would be lost.
    */
-  private async buildParts(scene: Scene3D, parts: readonly { id: string; part: Part3D }[], extraMeshes: readonly Mesh3D[], pick?: readonly string[]): Promise<boolean> {
+  private async buildParts(scene: Scene3D, parts: readonly { id: string; part: Part3D }[], extraMeshes: readonly Mesh3D[], pick?: readonly string[], needed: readonly string[] = []): Promise<boolean> {
     this.busy.set("Building the part…");
     try {
       const kernel = await this.solid(), meshes = [...scene.meshes, ...extraMeshes], bodies = Object.fromEntries(meshes.map((mesh) => [mesh.id, mesh]));
@@ -400,6 +408,8 @@ export class ModelingService {
       const errors = { ...this.partErrors() };
       for (const { id, part } of parts) {
         const built = await kernel.buildPart(part.features, bodies);
+        const lost = built.errors.find((error) => needed.includes(error.feature));
+        if (lost) { this.message.set(NOT_COMBINED[lost.code] ?? "The solid kernel could not combine these pieces, so they stay as they were."); return false; }
         errors[id] = built.errors;
         if (!packedLength(built.indices)) { this.partErrors.set(errors); this.message.set("The part has no volume left: change or undo the last step."); return false; }
         const mesh: Mesh3D = { id: newId(), positions: built.positions, normals: built.normals, indices: built.indices, ...(packedLength(built.lines) ? { lines: built.lines } : {}) };
@@ -486,6 +496,44 @@ export class ModelingService {
     const { deform: _old, ...rest } = node;
     if (this.commit(pruneScene({ ...scene, meshes: [...scene.meshes, mesh], nodes: scene.nodes.map((item) => (item.id === id ? { ...rest, shape: { type: "mesh", mesh: mesh.id } } : item)) }))) this.editLattice(null);
   }
+  /** What can be done with the chosen pieces, for the menu of a right press and Object in the menu bar (SC-0187). */
+  readonly menu = computed(() => modelingMenu({ scene: this.scene(), chosen: this.selection(), lattice: this.latticeId(), busy: !!this.busy() }));
+  /**
+   * Pieces as plain meshes, as they are seen: sizes, features and deformations are given up in
+   * one step of the history. A deformation turned off is left out, since it is not seen.
+   */
+  async convertToMesh(ids: readonly string[] = this.selection()): Promise<boolean> {
+    const scene = this.layer()?.scene3d, wanted = scene?.nodes.filter((node) => ids.includes(node.id) && canBecomeMesh(node)) ?? [];
+    if (!scene || !wanted.length) { this.message.set("Choose a piece that is not a mesh yet."); return false; }
+    const { shapeGeometry, storedMesh } = await import("../../../../packages/renderer-3d/src/geometry");
+    const made: Mesh3D[] = [], shapes = new Map<string, Shape3D>();
+    for (const node of wanted) {
+      const shape = node.shape!;
+      // The result of a part is a mesh already: it stays as it is, with the lines of its edges.
+      if (shape.type === "part" && !node.deform?.on) { shapes.set(node.id, { type: "mesh", mesh: shape.mesh }); continue; }
+      if (shape.type === "mesh" && !node.deform?.on) { shapes.set(node.id, shape); continue; }
+      const geometry = shapeGeometry(node, scene.meshes), mesh = storedMesh(newId(), geometry);
+      geometry.dispose();
+      made.push(mesh);
+      shapes.set(node.id, { type: "mesh", mesh: mesh.id });
+    }
+    // Something may have changed while the geometry code was loading: the change goes on what is there now.
+    if (this.layer()?.scene3d !== scene) return false;
+    const next = pruneScene({ ...scene, meshes: [...scene.meshes, ...made], nodes: scene.nodes.map((node) => {
+      const shape = shapes.get(node.id);
+      if (!shape) return node;
+      const { deform: _old, ...rest } = node;
+      return { ...rest, shape };
+    }) });
+    if (!this.commit(next)) return false;
+    if (shapes.has(this.latticeId() ?? "")) this.editLattice(null);
+    return true;
+  }
+  /** Every piece of a 3D object of the page as a mesh, without opening its workspace. */
+  async convertObject(id: string): Promise<boolean> {
+    this.open(id);
+    return this.convertToMesh(this.scene().nodes.map((node) => node.id));
+  }
   /** Union, subtract or intersect: the first chosen piece stays and the others act on it and are used up. */
   async combine(how: Combine): Promise<void> {
     const scene = this.layer()?.scene3d, ids = this.selection();
@@ -496,7 +544,7 @@ export class ModelingService {
     const { meshes, meshOf } = await this.meshesFor(scene!, ids), part = combinedPart(scene!, ids, how, newId, meshOf, "pending");
     if (!part) { this.message.set("A piece placed with no size cannot be combined."); return; }
     const [target, ...tools] = ids;
-    await this.buildParts({ ...scene!, nodes: scene!.nodes.filter((node) => !tools.includes(node.id)) }, [{ id: target, part }], meshes, [target]);
+    await this.buildParts({ ...scene!, nodes: scene!.nodes.filter((node) => !tools.includes(node.id)) }, [{ id: target, part }], meshes, [target], part.features.slice(part.features.length - tools.length).map((feature) => feature.id));
   }
   /** Rounds or bevels every edge of the chosen piece, which becomes a part if it was not one. */
   async edges(type: "fillet" | "chamfer", size: number, edges: EdgeQuery = { kind: "all" }): Promise<void> {

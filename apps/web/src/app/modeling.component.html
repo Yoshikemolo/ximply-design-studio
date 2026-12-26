@@ -81,7 +81,7 @@
   <div class="viewport-grid" [attr.data-split]="layout.split">
     @for (pane of layout.panes; track $index; let index = $index) {
       <div class="viewport-pane" [class.main]="index === layout.main" [class.active]="index === activePane() && layout.panes.length > 1" (pointerdown)="activePane.set(index)">
-        <div class="viewport-3d" #pane>
+        <div class="viewport-3d" #pane (pointerdown)="paneDown($event, index)" (pointermove)="paneMove($event)" (pointerup)="paneUp($event, index)" (contextmenu)="paneContext($event, index)">
           @if (index === layout.main && frameBox(); as box) {<div class="page-frame-3d" [style.width.px]="box.width" aria-hidden="true"><span>{{ t("On the page") }}</span></div>}
         </div>
         @if (modeling.layer()) {<xds-view-gizmo class="pane-gizmo" [view]="paneView(index)" [locale]="locale()" (turn)="turnPane(index, $event.view)" />}
@@ -129,7 +129,7 @@
           @if (renaming() === row.node.id) {
             <input class="layer-name-input piece-name-input" maxlength="150" [value]="row.node.name" [attr.aria-label]="t('Rename') + ': ' + row.node.name" (keydown)="renameKey($event, row.node)" (blur)="endRename(row.node, text($event))" />
           } @else {
-            <button type="button" class="piece-name" [attr.aria-pressed]="chosen" (click)="sceneChosen.set(false); modeling.pick(row.node.id, $event.shiftKey || $event.ctrlKey)" (dblclick)="startRename(row.node.id)" (contextmenu)="$event.preventDefault(); startRename(row.node.id)">{{ row.node.name }}</button>
+            <button type="button" class="piece-name" [attr.aria-pressed]="chosen" (click)="sceneChosen.set(false); modeling.pick(row.node.id, $event.shiftKey || $event.ctrlKey)" (dblclick)="startRename(row.node.id)" (contextmenu)="rowContext($event, row.node.id)">{{ row.node.name }}</button>
           }
           <button type="button" class="visibility" [class.muted]="!row.node.visible" [title]="t(row.node.visible ? 'Hide' : 'Show')" [attr.aria-label]="t(row.node.visible ? 'Hide' : 'Show') + ': ' + row.node.name" (click)="modeling.patch(row.node.id, { visible: !row.node.visible })"><span class="row-icon eye" aria-hidden="true"></span></button>
           <button type="button" class="lock" [class.muted]="!row.node.locked" [title]="t(row.node.locked ? 'Unlock' : 'Lock')" [attr.aria-label]="t(row.node.locked ? 'Unlock' : 'Lock') + ': ' + row.node.name" (click)="modeling.patch(row.node.id, { locked: !row.node.locked })"><span class="row-icon" [class.closed]="row.node.locked" [class.open]="!row.node.locked" aria-hidden="true"></span></button>
@@ -482,3 +482,7 @@
 <input #modelFile type="file" hidden [accept]="accepts" (change)="readModel($event)" />
 <input #mapFile type="file" hidden accept="image/png,image/jpeg,image/webp" (change)="readMap($event)" />
 <input #panoramaFile type="file" hidden accept="image/png,image/jpeg,image/webp" (change)="readPanorama($event)" />
+
+@if (context(); as place) {
+  <xds-context-menu [entries]="contextEntries()" [label]="t('Object actions')" [x]="place.x" [y]="place.y" (action)="runMenu($event)" (dismiss)="context.set(null)" />
+}

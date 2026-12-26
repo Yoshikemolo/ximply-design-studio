@@ -57,6 +57,7 @@ const SHARED_COMMANDS = ["undo", "redo", "save", "saveAs", "open", "new", "setti
 import { EditorService, ContextAction, ContextTarget } from "./editor.service";
 import { groupTitle, inGroup, stackRows, type LayerGroup, type StackItem, type StackPlace, type StackRow } from "../../../../packages/domain/src/groups";
 import { ContextMenuComponent, ContextMenuEntry } from "./context-menu.component";
+import { canBecomeMesh } from "./modeling-menu";
 import { ModelingComponent } from "./modeling.component";
 import { ViewGizmoComponent } from "./view-gizmo.component";
 import { ModelingService, Settings3D } from "./modeling.service";
@@ -453,6 +454,14 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     } else if (this.editor.selected()?.scene3d) this.modeling.open(this.editor.selectedId());
     this.chooseWorkspace("3D Modeling");
   }
+  /** The 3D object chosen on the page, when it is the only thing chosen. */
+  object3d(): Layer | null { const layer = this.editor.selected(); return this.editor.selectedIds().length === 1 && layer?.scene3d ? layer : null; }
+  canConvert3d(): boolean { const layer = this.object3d(); return !!layer && !this.editor.isEffectivelyLocked(layer) && layer.scene3d!.nodes.some(canBecomeMesh); }
+  /** Every piece of the chosen 3D object as a mesh, from the page (SC-0187). */
+  convert3d() {
+    const layer = this.object3d();
+    if (layer && this.canConvert3d()) void this.modeling.convertObject(layer.id).then((done) => this.editor.status.set(this.t(done ? "The 3D object is now made of meshes." : this.modeling.message())));
+  }
   /** AI Tools may answer with a 3D object instead of a picture or vectors, while a provider has a token (SC-0174). */
   readonly agent3d = signal(false);
   agentGenerate() {
@@ -680,16 +689,20 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       expandOutgoing: { label: "Extend outgoing handle", section: "handles" },
       deleteNode: { label: "Delete anchor", section: "edit" },
     };
-    return this.editor.contextActions(context.target).filter(action => action.id !== "rename" || context.row).map(action => {
+    const layer = context.target.kind === "object" ? this.object3d() : null;
+    const solid: ContextMenuEntry[] = layer ? [{ id: "edit3d", label: this.t("Edit in 3D"), section: "object3d" }, { id: "mesh3d", label: this.t("Convert to mesh"), section: "object3d", disabled: !this.canConvert3d() }] : [];
+    return [...solid, ...this.editor.contextActions(context.target).filter(action => action.id !== "rename" || context.row).map(action => {
       const definition = definitions[action.id];
       return { id: action.id, label: this.t(definition.label), section: definition.section, disabled: !action.enabled, shortcut: definition.command ? this.shortcut(definition.command) : undefined,
         destructive: action.id === "delete" || action.id === "deleteNode" };
-    });
+    })];
   }
   executeContext(action: string) {
     const context = this.contextMenu();
     const enabled = context && this.contextEntries().some(entry => entry.id === action && !entry.disabled);
     this.dismissContext();
+    if (enabled && action === "edit3d") { this.openModeling(); return; }
+    if (enabled && action === "mesh3d") { this.convert3d(); return; }
     if (context?.row && enabled && action === "rename") { this.startRename(context.row); return; }
     if (context && enabled && action === "duplicateSeries") { this.openArrayDialog(); return; }
     if (context && enabled && (action === "displacement" || action === "rotation")) { this.openTransformDialog(action); return; }

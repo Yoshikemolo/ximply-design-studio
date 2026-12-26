@@ -15,8 +15,8 @@
   button {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 24px;
+    justify-content: flex-start;
+    gap: 10px;
     width: 100%;
     min-height: 30px;
     padding: 6px 9px;
@@ -37,5 +37,7 @@
 
   button:disabled { color: var(--muted); opacity: .65; cursor: default; }
 }
-.context-menu-shortcut { margin-left: auto; color: var(--muted); font-size: .9em; }
+.context-menu-shortcut { margin-left: auto; padding-left: 14px; color: var(--muted); font-size: .9em; }
+.context-menu-more { flex: none; width: 6px; height: 6px; margin-left: auto; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); opacity: .7; }
+.context-menu button[aria-expanded="true"] { background: var(--selected); }
 .context-menu-separator { height: 1px; margin: 5px 3px; background: var(--border); }

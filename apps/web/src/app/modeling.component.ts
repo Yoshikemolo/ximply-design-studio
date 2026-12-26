@@ -14,6 +14,8 @@ import { EditorService } from "./editor.service";
 import { PreferencesService } from "./preferences.service";
 import { translate } from "./i18n";
 import { ViewGizmoComponent } from "./view-gizmo.component";
+import { ContextMenuComponent, ContextMenuEntry } from "./context-menu.component";
+import { ModelingEntry, menuActions } from "./modeling-menu";
 import type { Combine } from "../../../../packages/domain/src/combine3d";
 import type { EdgeQuery, Feature3D, Operation, SketchPlane } from "../../../../packages/domain/src/part3d";
 import { RingSize, resizeRing, ringSize, sizeLabels, Ring, SNAP_KINDS, Segment, SnapKind, circle, facePlane, fromPlane, moveRing, polygon, rectangle, ringAt, ringSides, sketchOutlines, snapTargets, snapTo, tangentRadius, toPlane, usable, addPathPoint, closePath, constrain45 } from "../../../../packages/domain/src/sketch3d";
@@ -51,7 +53,7 @@ const SIDES: Readonly<Record<string, { label: string; from: Vec3 }>> = {
 };
 
 /** The 3D Modeling workspace: tools on the left, the scene in the middle and its pieces on the right. */
-@Component({ selector: "xds-modeling", standalone: true, imports: [NgTemplateOutlet, ViewGizmoComponent], templateUrl: "./modeling.component.html", host: { class: "modeling", "(contextmenu)": "$event.preventDefault()" } })
+@Component({ selector: "xds-modeling", standalone: true, imports: [NgTemplateOutlet, ViewGizmoComponent, ContextMenuComponent], templateUrl: "./modeling.component.html", host: { class: "modeling", "(contextmenu)": "$event.preventDefault()" } })
 export class ModelingComponent implements AfterViewInit, OnDestroy {
   readonly locale = input("en");
   readonly theme = input("dark");
@@ -227,9 +229,94 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     this.frameBox.set(width < host.clientWidth ? { width, height } : null);
   }
 
+  // ---- What can be done with the chosen pieces (SC-0187) ------------------------------------------
+  readonly context = signal<{ x: number; y: number } | null>(null);
+  readonly contextEntries = computed(() => this.translated(this.modeling.menu()));
+  private translated(entries: readonly ModelingEntry[]): ContextMenuEntry[] {
+    return entries.map(({ named, children, ...entry }) => ({ ...entry, label: named ? entry.label : this.t(entry.label), ...(children ? { children: this.translated(children) } : {}) }));
+  }
+  /** The right button also moves the view: only a press that stays in place opens the menu. */
+  private rightPress: { x: number; y: number; moved: boolean } | null = null;
+  private rightAt = -Infinity;
+  paneDown(event: PointerEvent, index: number) {
+    this.activePane.set(index);
+    this.context.set(null);
+    this.rightPress = event.button === 2 ? { x: event.clientX, y: event.clientY, moved: false } : null;
+  }
+  paneMove(event: PointerEvent) {
+    const press = this.rightPress;
+    if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) press.moved = true;
+  }
+  paneUp(event: PointerEvent, index: number) {
+    const press = this.rightPress;
+    if (event.button !== 2 || !press) return;
+    this.rightPress = null;
+    this.rightAt = event.timeStamp;
+    if (!press.moved) this.openPane(index, event.clientX, event.clientY);
+  }
+  /** The menu key or a long press; the event that comes with the right button was answered already. */
+  paneContext(event: MouseEvent, index: number) {
+    event.preventDefault();
+    if (this.rightPress || event.timeStamp - this.rightAt < 500) return;
+    this.openPane(index, event.clientX, event.clientY);
+  }
+  private openPane(index: number, x: number, y: number) {
+    // While a tool takes the presses of the view, it keeps them.
+    if (this.sketch() || this.edgeTool() || this.featureTool() || !this.modeling.layer()) return;
+    this.choosePressed(this.views[index]?.pieceAt(x, y) ?? null);
+    this.menu.set(null);
+    this.context.set({ x, y });
+  }
+  /** The piece under the menu is chosen first, unless it is already part of what is chosen. */
+  private choosePressed(id: string | null) {
+    if (!id || this.modeling.latticeId()) return;
+    const chosen = this.modeling.selection();
+    if (chosen.includes(id) || chosen.some((item) => withDescendants(this.modeling.scene(), [item]).has(id))) return;
+    this.sceneChosen.set(false);
+    if (this.modeling.settings().pickWhat === "part") this.modeling.pick(id); else this.modeling.pickAt(id);
+  }
+  rowContext(event: MouseEvent, id: string) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!this.modeling.selection().includes(id)) { this.sceneChosen.set(false); this.modeling.pick(id); }
+    this.menu.set(null);
+    // The menu key has no place of its own: the menu opens under the name.
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect(), keyed = !event.clientX && !event.clientY;
+    this.context.set(keyed ? { x: box.left, y: box.bottom } : { x: event.clientX, y: event.clientY });
+  }
+  /** Runs an entry of the menu, or of Object in the menu bar, if it can be used now. */
+  runMenu(id: string) {
+    this.context.set(null);
+    const modeling = this.modeling, node = modeling.active();
+    if (!menuActions(modeling.menu()).some((entry) => entry.id === id && !entry.disabled)) return;
+    const [kind, value] = id.split(":");
+    switch (kind) {
+      case "feature": if (node) { this.sceneChosen.set(false); this.editFeature(node.id, Number(value)); } break;
+      case "ffd": this.addLattice(value as LatticeKind); break;
+      case "ffd-on": this.latticeOn(node!.id, !node!.deform!.on); break;
+      case "ffd-edit": modeling.editLattice(modeling.latticeId() === node!.id ? null : node!.id); break;
+      case "ffd-reset": this.latticeReset(node!.id); break;
+      case "ffd-apply": void modeling.applyLattice(node!.id); break;
+      case "ffd-remove": modeling.removeLattice(node!.id); break;
+      case "fillet": case "chamfer": this.openEdges(kind); break;
+      case "shell": case "mirror": case "pattern": case "thread": this.openTool(kind); break;
+      case "union": case "subtract": case "intersect": void modeling.combine(kind); break;
+      case "mesh": void modeling.convertToMesh(); break;
+      case "rename": this.startRename(node!.id); break;
+      case "duplicate": modeling.duplicate(); break;
+      case "group": modeling.group(); break;
+      case "unlink": modeling.link(null); break;
+      case "frame": this.frame(); break;
+      case "visible": case "locked": modeling.toggle(kind); break;
+      case "show-all": modeling.showAll(); break;
+      case "delete": modeling.remove(); break;
+    }
+  }
+
   // ---- Keys -------------------------------------------------------------------------------------
   /** The keys of Blender for what it has too. Returns whether the key was taken. */
   key(event: KeyboardEvent): boolean {
+    if (this.context()) { if (event.key === "Escape") this.context.set(null); return true; }
     if (this.dialog()) { if (event.key === "Escape") { this.dialog.set(null); return true; } return false; }
     if (this.edgeTool() && event.key === "Escape") { this.edgeTool.set(null); return true; }
     if (this.featureTool() && event.key === "Escape") { this.featureTool.set(null); return true; }

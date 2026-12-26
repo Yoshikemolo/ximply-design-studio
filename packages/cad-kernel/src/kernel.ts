@@ -432,7 +432,15 @@ function apply(feature: Feature3D, current: Solid3D | null, bodies: Readonly<Rec
     case "extrude": return combine(current, extrudeTool(feature), feature.operation);
     case "revolve": return combine(current, revolveTool(feature), feature.operation);
     case "loft": return combine(current, loftTool(feature), feature.operation);
-    case "body": return combine(current, bodyTool(feature, bodies), feature.operation);
+    case "body": {
+      const next = combine(current, bodyTool(feature, bodies), feature.operation);
+      if (current && feature.operation === "remove") {
+        // A tool that misses the solid takes nothing from it: said, so that the piece is not used up for nothing.
+        const before = R.measureVolume(current);
+        if (Math.abs(before - R.measureVolume(next)) <= before * 1e-9) fail("nothing-to-cut", "The tool does not touch the solid");
+      }
+      return next;
+    }
     case "fillet": {
       const edges = edgesOf(solid(), feature.edges, made, tolerance);
       return edges === "all" ? solid().fillet(feature.radius) : solid().fillet((edge) => (edges.some((item) => item.isSame(edge)) ? feature.radius : null));

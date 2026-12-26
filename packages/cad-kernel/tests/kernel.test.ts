@@ -350,6 +350,17 @@ describe('failures', () => {
     expect(volume(mesh)).toBeCloseTo(1 + 0.125, 6);
   });
 
+  it('reports a piece that misses the solid, or leaves none of it, and keeps the solid', () => {
+    const whole = body({ type: 'box', size: [1, 1, 1] }, 'new');
+    for (const [tool, code] of [
+      [body({ type: 'box', size: [1, 1, 1] }, 'remove', translation(3, 0, 0)), 'nothing-to-cut'], [body({ type: 'box', size: [1, 1, 1] }, 'remove', translation(1, 0, 0)), 'nothing-to-cut'],
+      [body({ type: 'box', size: [3, 3, 3] }, 'remove'), 'empty-result'], [body({ type: 'box', size: [1, 1, 1] }, 'intersect', translation(3, 0, 0)), 'empty-result'],
+    ] as const) {
+      const built = build([whole, tool]);
+      expect(built.errors.map((error) => [error.feature, error.code])).toEqual([[tool.id, code]]);
+      close(volume(built), 1);
+    }
+  });
   it('leaves out suppressed features and gives empty lists for nothing', () => {
     expect(build([{ ...cube(), suppressed: true }])).toEqual({ positions: '', normals: '', indices: '', lines: '', errors: [] });
   });

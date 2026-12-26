@@ -1,11 +1,50 @@
 {
-  "currentVersion": "0.30.0",
+  "currentVersion": "0.31.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.31.0",
+      "date": "2026-12-26",
+      "summary": "A menu for the chosen 3D pieces with their modifiers, and Convert to mesh",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "A right press on a piece in 3D Modeling, in a view or in the Pieces list, opens a menu with what can be done with it: its modifiers, adding one, booleans, conversion to a mesh, and arranging, showing and deleting it. The right button still moves the view when it drags (SC-0187)."
+        },
+        {
+          "type": "Feature",
+          "description": "Object in the menu bar shows those commands while 3D Modeling is open."
+        },
+        {
+          "type": "Feature",
+          "description": "Convert to mesh turns pieces into plain meshes as they are seen: sizes, features and deformations are given up in one step that can be undone. In Drawing it converts every piece of the chosen 3D object, from Object or from its menu."
+        },
+        {
+          "type": "Improvement",
+          "description": "Menus opened with the right button can have menus inside, also reached with the arrow keys."
+        },
+        {
+          "type": "Fix",
+          "description": "Union, Subtract and Intersect no longer use up the other pieces when the result cannot be made: every piece stays as it was and the reason is shown. This happened when nothing would be left, when the pieces did not touch, or when a mesh was not closed (SC-0175)."
+        },
+        {
+          "type": "Fix",
+          "description": "Object no longer offers the commands of Drawing, which act on the page, while 3D Modeling is open."
+        },
+        {
+          "type": "Engineering",
+          "description": "The commands of the 3D menus come from one tested list (`modeling-menu.ts`)."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.31.0.md",
+      "source": "doc/changelog/0.31.0.md"
+    },
     {
       "version": "0.30.0",
       "date": "2026-12-21",
