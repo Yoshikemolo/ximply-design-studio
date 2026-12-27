@@ -3,11 +3,13 @@ import { localMatrix, packNumbers, quatFromDegrees } from "./space3d";
 import type { BodyShape, EdgeQuery, Feature3D, Operation, SketchPlane } from "./part3d";
 import type { Box } from "./rasterize";
 import type { Band } from "./band3d";
+import { type Grain, GRAINS } from "./grain3d";
 import type { Lettering3D } from "./lettering3d";
 import { posed, type SculptJoint } from "./pose3d";
 import { rgbOf, type Sculpt, type SculptForm } from "./sculpt3d";
 import type { Eye3D } from "./eye3d";
 import { type SideName, toScreen } from "./project3d";
+import { litBack } from "./light3d";
 import { fitGraph } from "./material-graph";
 import { READY_MATERIALS } from "./material-library";
 
@@ -23,7 +25,7 @@ export const GENERATION_FORMAT = "xds-scene3d-generation";
 export const GENERATION_SKILL = 4;
 export const GENERATION_LIMITS = {
   pieces: 200, materials: 64, textures: 16, depth: 16, outlines: 16, holes: 16, outlinePoints: 500, pathPoints: 500, parts: 24, features: 40, sections: 20, picked: 200,
-  sculpts: 40, forms: 160, limbPoints: 40, joints: 24, paint: 60, sides: 10, eyeLights: 6, letters: 60, letterings: 40, meshCorners: 5000, meshTriangles: 10000, totalPoints: 50000, name: 80, reach: 1000, least: 0.0001,
+  sculpts: 40, forms: 160, limbPoints: 40, joints: 24, paint: 60, sides: 10, eyeLights: 6, strokes: 200, strokePoints: 40, letters: 60, letterings: 40, meshCorners: 5000, meshTriangles: 10000, totalPoints: 50000, name: 80, reach: 1000, least: 0.0001,
 } as const;
 
 export type GeneratedShape =
@@ -49,26 +51,29 @@ export interface GeneratedMaterial {
   id: string; name: string; color: string; metalness: number; roughness: number; opacity: number; emissive: string; emissiveIntensity: number;
   transmission: number; doubleSided: boolean; texture?: string;
   /** Its colour is laid on from the pictures of the sides, and how deep the marks of those pictures look. */
-  projected?: boolean; relief?: number;
+  projected?: boolean; relief?: number; /** Its fine surface (format version 4, SC-0198). */ grain?: Grain;
   /** A material of the collection of the editor, by its id (SC-0195). */
   ready?: string;
 }
 /** The pictures a request carries: the selection, the whole object from its sides, and a part of it from close. */
 export type GeneratedPicture = "selection" | "views" | "close";
 /** Where one of the pictures sent shows the object straight from a side: a box in thousandths of that picture. */
-export interface GeneratedSide { side: SideName; picture: GeneratedPicture; crop: [number, number, number, number]; mirrored: boolean }
+export interface GeneratedSide { side: SideName; picture: GeneratedPicture; crop: [number, number, number, number]; mirrored: boolean; /** Of the side "view": from where the picture was taken, in degrees to the right of the front and up. */ turn?: [number, number] }
 /** A region of the picture sent, in thousandths of its width and height from its top left corner. */
 export interface GeneratedTexture { id: string; name: string; crop: [number, number, number, number] }
 export interface GeneratedPiece {
   id: string; name: string; parent: string | null; position: Vec3; rotation: Vec3; scale: Vec3; pivot: Vec3; material?: string; smooth?: boolean; shape?: GeneratedShape;
   /** The sculpted body it lies on, and how deep below its skin: the editor finds the exact place. */
   seat?: { on: string; sink: number };
-  /** Where its middle is seen in the picture of a side, in thousandths of that picture. */
-  seen?: { side: SideName; picture: GeneratedPicture; at: [number, number] };
+  /** Where its middle is seen in the picture of a side, in thousandths of that picture; of a strap, the points along its visible run. */
+  seen?: { side: SideName; picture: GeneratedPicture; at: number[] };
 }
 export interface Generation { format: typeof GENERATION_FORMAT; version: 1 | 2 | 3 | 4; name: string; materials: GeneratedMaterial[]; textures: GeneratedTexture[]; pieces: GeneratedPiece[]; sides: GeneratedSide[];
   /** Words to be made as letters: until then their outlines are a plain bar. */
-  letterings: Lettering3D[] }
+  letterings: Lettering3D[];
+  /** Folds, hollows and swellings traced on a picture, in thousandths of it (format version 4, SC-0198). */
+  strokes: GeneratedStroke[] }
+export interface GeneratedStroke { side: SideName; picture: GeneratedPicture; path: number[]; width: number; depth: number }
 
 /** What the editor sends, and what the service answers. */
 export interface Generation3dRequest { provider?: string; dataPolicy?: string; prompt: string; selectionPng: string;
@@ -362,6 +367,10 @@ function shapeOf(value: unknown, where: string, version: number): GeneratedShape
   }
 }
 /** An eye: only its radius and the colour of its iris are needed. */
+function grainOf(value: unknown, where: string): Grain {
+  const s = object(value, where, ["kind", "size"], ["depth"]);
+  return { kind: choice(s.kind, `${where}.kind`, GRAINS), size: size(s.size, `${where}.size`), depth: or(s, "depth", unit, 0.5, where) };
+}
 function eyeOf(value: unknown, where: string): Extract<GeneratedShape, { type: "eye" }> {
   const s = object(value, where, ["type", "radius", "iris"], ["white", "pupil", "lights", "gaze", "threads", "shade"]);
   const iris = object(s.iris, `${where}.iris`, ["color"], ["size", "inner", "ring"]), pupil = or<Fields>(s, "pupil", (v, at) => object(v, at, [], ["size", "color", "shape"]), {}, where), part = (v: unknown, at: string) => real(v, at, 0.05, 0.98), main = color(iris.color, `${where}.iris.color`);
@@ -428,11 +437,11 @@ function seatOf(value: unknown, where: string): { on: string; sink: number } {
   const seat = object(value, where, ["on"], ["sink"]);
   return { on: ident(seat.on, `${where}.on`), sink: or(seat, "sink", (v, at) => real(v, at, -L.reach, L.reach), 0, where) };
 }
-function seenOf(value: unknown, where: string): NonNullable<GeneratedPiece["seen"]> {
-  const seen = object(value, where, ["side", "picture", "at"], []), [x, y] = list(seen.at, `${where}.at`, 2, 2).map((part, k) => real(part, `${where}.at.${k}`, 0, 1000));
-  return { side: choice(seen.side, `${where}.side`, SIDES), picture: choice(seen.picture, `${where}.picture`, PICTURES), at: [x, y] };
+function seenOf(value: unknown, where: string, strap: boolean): NonNullable<GeneratedPiece["seen"]> {
+  const seen = object(value, where, ["side", "picture", "at"], []), at = (strap ? points(seen.at, `${where}.at`, 2, 2, L.strokePoints) : list(seen.at, `${where}.at`, 2, 2)).map((part, k) => real(part, `${where}.at.${k}`, 0, 1000));
+  return { side: choice(seen.side, `${where}.side`, VIEWS), picture: choice(seen.picture, `${where}.picture`, PICTURES), at };
 }
-const SIDES = ["front", "right", "back", "left", "top"] as const, PICTURES = ["selection", "views", "close"] as const;
+const SIDES = ["front", "right", "back", "left", "top"] as const, VIEWS = [...SIDES, "view"] as const, PICTURES = ["selection", "views", "close"] as const;
 /** The light of a new scene makes colours look brighter than they are, so colours taken from how a thing looks are toned down. */
 const SCENE_LIGHT = 0.6;
 function asSeen(hex: string): string {
@@ -445,7 +454,7 @@ function cropBox(value: unknown, where: string): [number, number, number, number
 }
 /** Reads an answer strictly: known fields, bounded numbers, plain names, and links that lead somewhere without going round. */
 export function parseGeneration(value: unknown): Generation {
-  const top = object(value, "root", ["format", "version", "name", "pieces"], ["materials", "textures", "sides"]);
+  const top = object(value, "root", ["format", "version", "name", "pieces"], ["materials", "textures", "sides", "strokes"]);
   if (top.format !== GENERATION_FORMAT) fail("root.format", "This is not a generation of XDS");
   if (![1, 2, 3, GENERATION_SKILL].includes(top.version as number)) fail("root.version", "This version of the format is not known");
   const version = top.version as 1 | 2 | 3 | 4;
@@ -456,12 +465,12 @@ export function parseGeneration(value: unknown): Generation {
     return { id: ident(texture.id, `${where}.id`), name: name(texture.name, `${where}.name`), crop: cropBox(texture.crop, `${where}.crop`) };
   });
   const materials = or(top, "materials", (items, where) => list(items, where, 0, L.materials), [], "root").map((item, index): GeneratedMaterial => {
-    const where = `materials.${index}`, m = object(item, where, ["id", "name", "color"], ["metalness", "roughness", "opacity", "emissive", "emissiveIntensity", "transmission", "doubleSided", "texture", ...(version < 3 ? [] : ["projected", "relief", "ready"])]);
+    const where = `materials.${index}`, m = object(item, where, ["id", "name", "color"], ["metalness", "roughness", "opacity", "emissive", "emissiveIntensity", "transmission", "doubleSided", "texture", ...(version < 3 ? [] : ["projected", "relief", "ready"]), ...(version < 4 ? [] : ["grain"])]);
     return {
       id: ident(m.id, `${where}.id`), name: name(m.name, `${where}.name`), color: color(m.color, `${where}.color`), metalness: or(m, "metalness", unit, 0, where), roughness: or(m, "roughness", unit, 0.5, where),
       opacity: or(m, "opacity", unit, 1, where), emissive: or(m, "emissive", color, "#000000", where), emissiveIntensity: or(m, "emissiveIntensity", (v, at) => real(v, at, 0, 10), 1, where),
       transmission: or(m, "transmission", unit, 0, where), doubleSided: or(m, "doubleSided", flag, false, where), ...(Object.hasOwn(m, "texture") ? { texture: ident(m.texture, `${where}.texture`) } : {}),
-      ...(Object.hasOwn(m, "projected") ? { projected: flag(m.projected, `${where}.projected`) } : {}), ...(Object.hasOwn(m, "relief") ? { relief: unit(m.relief, `${where}.relief`) } : {}), ...(Object.hasOwn(m, "ready") ? { ready: ident(m.ready, `${where}.ready`) } : {}),
+      ...(Object.hasOwn(m, "projected") ? { projected: flag(m.projected, `${where}.projected`) } : {}), ...(Object.hasOwn(m, "relief") ? { relief: unit(m.relief, `${where}.relief`) } : {}), ...(Object.hasOwn(m, "ready") ? { ready: ident(m.ready, `${where}.ready`) } : {}), ...(Object.hasOwn(m, "grain") ? { grain: grainOf(m.grain, `${where}.grain`) } : {}),
     };
   });
   const pieces = list(top.pieces, "pieces", 1, L.pieces).map((item, index): GeneratedPiece => {
@@ -472,7 +481,7 @@ export function parseGeneration(value: unknown): Generation {
       rotation: or(p, "rotation", (v, at) => vec3(v, at, -360, 360), [0, 0, 0], where), scale: or(p, "scale", (v, at) => vec3(v, at, L.least, L.reach), [1, 1, 1], where),
       pivot: or(p, "pivot", vec3, [0, 0, 0], where), ...(Object.hasOwn(p, "material") ? { material: ident(p.material, `${where}.material`) } : {}),
       ...(Object.hasOwn(p, "smooth") ? { smooth: flag(p.smooth, `${where}.smooth`) } : {}), ...(Object.hasOwn(p, "shape") ? { shape: shapeOf(p.shape, `${where}.shape`, version) } : {}),
-      ...(Object.hasOwn(p, "seat") ? { seat: seatOf(p.seat, `${where}.seat`) } : {}), ...(Object.hasOwn(p, "seen") ? { seen: seenOf(p.seen, `${where}.seen`) } : {}),
+      ...(Object.hasOwn(p, "seat") ? { seat: seatOf(p.seat, `${where}.seat`) } : {}), ...(Object.hasOwn(p, "seen") ? { seen: seenOf(p.seen, `${where}.seen`, (p.shape as { type?: unknown } | undefined)?.type === "band") } : {}),
     };
   });
   const textureIds = unique(textures, "textures"), materialIds = unique(materials, "materials"), pieceIds = unique(pieces, "pieces");
@@ -494,11 +503,19 @@ export function parseGeneration(value: unknown): Generation {
   if (pieces.filter((piece) => piece.shape?.type === "part").length > L.parts) fail("pieces", `At most ${L.parts} pieces can be parts`);
   if (pieces.filter((piece) => piece.shape?.type === "sculpt").length > L.sculpts) fail("pieces", `At most ${L.sculpts} pieces can be sculpted bodies`);
   const sides = or(top, "sides", (items, where) => list(items, where, 0, L.sides), [], "root").map((item, index): GeneratedSide => {
-    const where = `sides.${index}`, s = object(item, where, ["side", "picture", "crop"], ["mirrored"]);
-    return { side: choice(s.side, `${where}.side`, SIDES), picture: choice(s.picture, `${where}.picture`, version < 4 ? PICTURES.slice(0, 2) : PICTURES), crop: cropBox(s.crop, `${where}.crop`), mirrored: or(s, "mirrored", flag, false, where) };
+    const where = `sides.${index}`, s = object(item, where, ["side", "picture", "crop"], ["mirrored", "turn"]), side = choice(s.side, `${where}.side`, version < 4 ? SIDES : VIEWS);
+    if ((side === "view") !== Object.hasOwn(s, "turn")) fail(`${where}.turn`, "A view says from where it is seen, and a straight side does not");
+    const turn = side === "view" ? { turn: list(s.turn, `${where}.turn`, 2, 2).map((part, k) => real(part, `${where}.turn.${k}`, k ? -80 : -180, k ? 80 : 180)) as [number, number] } : {};
+    return { side, ...turn, picture: choice(s.picture, `${where}.picture`, version < 4 ? PICTURES.slice(0, 2) : PICTURES), crop: cropBox(s.crop, `${where}.crop`), mirrored: or(s, "mirrored", flag, false, where) };
   });
+  if (sides.filter(({ side }) => side === "view").length > 1) fail("root.sides", "Only one picture can be a view from another angle");
+  const strokes = or(top, "strokes", (items, where) => list(items, where, 0, L.strokes), [], "root").map((item, index): GeneratedStroke => {
+    const where = `strokes.${index}`, s = object(item, where, ["side", "picture", "path", "width", "depth"], []);
+    return { side: choice(s.side, `${where}.side`, VIEWS), picture: choice(s.picture, `${where}.picture`, PICTURES), path: points(s.path, `${where}.path`, 2, 1, L.strokePoints).map((part, k) => real(part, `${where}.path.${k}`, 0, 1000)), width: size(s.width, `${where}.width`), depth: real(s.depth, `${where}.depth`, -1000, 1000) };
+  });
+  if (version < 4 && strokes.length) fail("root.strokes", "Strokes are part of version 4 of the format");
   if (version < 3 && sides.length) fail("root.sides", "Sides are part of version 3 of the format");
-  return { format: GENERATION_FORMAT, version, name: name(top.name, "root.name"), materials, textures, pieces, sides, letterings: words.found };
+  return { format: GENERATION_FORMAT, version, name: name(top.name, "root.name"), materials, textures, pieces, sides, letterings: words.found, strokes };
 }
 
 // ---- Building ---------------------------------------------------------------------------------
@@ -555,7 +572,7 @@ export function mergeGeneration(scene: Scene3D, generation: Generation, options:
       continue;
     }
     materials.push(newMaterial(id, freeName([...scene.materials, ...materials], item.name), {
-      color: generation.version < 3 || map ? item.color.toLowerCase() : asSeen(item.color), metalness: item.metalness, roughness: item.roughness, opacity: item.opacity, emissive: item.emissive.toLowerCase(),
+      color: generation.version < 3 || map ? item.color.toLowerCase() : generation.version < 4 ? asSeen(item.color) : litBack(item.color), metalness: item.metalness, roughness: item.roughness, opacity: item.opacity, emissive: item.emissive.toLowerCase(),
       emissiveIntensity: item.emissiveIntensity, transmission: item.transmission, doubleSided: item.doubleSided, maps: map ? { color: map } : {},
     }));
   }
@@ -570,8 +587,9 @@ export function mergeGeneration(scene: Scene3D, generation: Generation, options:
       textures.push({ id: texture, name: freeName([...scene.textures, ...textures], `${piece.name} ${slot}`), source });
       maps[slot] = texture;
     }
-    const { graph: _graph, ...given } = base ?? newMaterial(id, piece.name, { roughness: 0.8 }), plain = piece.shape?.type === "eye" ? { ...given, roughness: 0.06, metalness: 0, clearcoat: 1, transmission: 0, opacity: 1 } : given;
-    materials.push({ ...plain, id, name: freeName([...scene.materials, ...materials], piece.name), color: maps.color ? asSeen("#ffffff") : plain.color, maps });
+    const { graph: _graph, ...given } = base ?? newMaterial(id, piece.name, { roughness: 0.8 }), plain = piece.shape?.type === "eye" ? { ...given, // Lights painted on it are its reflections; without them it is clear and takes those of the scene.
+      roughness: piece.shape.lights.length ? 0.4 : 0.06, clearcoat: piece.shape.lights.length ? 0 : 1, ior: piece.shape.lights.length ? 1.1 : 1.5, metalness: 0, transmission: 0, opacity: 1 } : generation.version > 3 && generation.materials.some((item) => (item.projected || item.grain) && item.id === piece.material) ? { ...given, ior: 1.1 } : given; // A picture already holds its shine.
+    materials.push({ ...plain, id, name: freeName([...scene.materials, ...materials], piece.name), color: maps.color ? (generation.version < 4 ? asSeen("#ffffff") : "#ffffff") : plain.color, maps });
     return id;
   };
   for (const piece of generation.pieces) {

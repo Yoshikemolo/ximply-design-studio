@@ -110,6 +110,38 @@ class FormatTests(unittest.TestCase):
         for wrong in ({'at': [1200, 0]}, {'picture': 'web'}, {'side': 'below'}):
             refused(self, {**minimal(seen={**seen, **wrong}), 'version': 4})
 
+    def test_a_view_from_another_angle_says_which_and_there_is_only_one(self):
+        view = {'side': 'view', 'picture': 'selection', 'crop': [0, 0, 1000, 1000], 'turn': [-30, 11]}
+        self.assertEqual([-30, 11], generation_from(json.dumps({**minimal(), 'version': 4, 'sides': [view]}))['sides'][0]['turn'])
+        refused(self, {**minimal(), 'version': 3, 'sides': [view]})
+        for sides in ([view, view], [{**view, 'turn': [0, 85]}], [{**view, 'turn': [200, 0]}], [{**view, 'side': 'front'}], [{key: value for key, value in view.items() if key != 'turn'}]):
+            refused(self, {**minimal(), 'version': 4, 'sides': sides})
+
+    def test_small_forms_and_fine_surfaces_are_of_version_4_and_bounded(self):
+        stroke = {'side': 'front', 'picture': 'views', 'path': [10, 10, 20, 30], 'width': 0.01, 'depth': -0.002}
+        grain = {'kind': 'fur', 'size': 0.002}
+        made = generation_from(json.dumps({**minimal(), 'version': 4, 'strokes': [stroke], 'materials': [{'id': 'm', 'name': 'M', 'color': '#ffffff', 'grain': grain}]}))
+        self.assertEqual((stroke, {**grain, 'depth': 0.5}), (made['strokes'][0], made['materials'][0]['grain']))
+        for before in ({'strokes': [stroke]}, {'materials': [{'id': 'm', 'name': 'M', 'color': '#ffffff', 'grain': grain}]}):
+            refused(self, {**minimal(), 'version': 3, **before})
+        for wrong in ({'path': [1, 2, 3]}, {'path': []}, {'path': [0, 0] * 41}, {'path': [0, 1200]}, {'width': 0}, {'side': 'below'}, {'url': 'x'}):
+            refused(self, {**minimal(), 'version': 4, 'strokes': [{**stroke, **wrong}]})
+        refused(self, {**minimal(), 'version': 4, 'strokes': [stroke] * 201})
+        for wrong in ({'kind': 'lava'}, {'size': 0}, {'depth': 2}, {'script': 'x'}):
+            refused(self, {**minimal(), 'version': 4, 'materials': [{'id': 'm', 'name': 'M', 'color': '#ffffff', 'grain': {**grain, **wrong}}]})
+
+    def test_only_a_strap_is_seen_along_a_run(self):
+        band = {'type': 'band', 'path': [0, 0, 0, 1, 0, 0, 1, 0, 1], 'width': 0.02, 'thickness': 0.003}
+        run = {'side': 'front', 'picture': 'views', 'at': [10, 10, 20, 10, 30, 12]}
+        self.assertEqual(run, generation_from(json.dumps({**minimal(shape=band, seen=run), 'version': 4}))['pieces'][0]['seen'])
+        for piece in ({'seen': run}, {'shape': band, 'seen': {**run, 'at': [10, 10]}}, {'shape': band, 'seen': {**run, 'at': [10, 10, 20]}}):
+            refused(self, {**minimal(**piece), 'version': 4})
+
+    def test_every_step_asks_for_the_small_forms_and_the_real_surface(self):
+        for text in (study_instruction(''), generation_instruction(''), generation_instruction('', previous='{}')):
+            for word in ('hollow', 'fold', 'crease'):
+                self.assertIn(word, text)
+
     def test_joints_are_of_version_4_and_lead_to_earlier_ones(self):
         ball = {'kind': 'ball', 'at': [0, 0, 0], 'radii': [1, 1, 1], 'joint': 'neck'}
         neck, jaw = {'id': 'neck', 'at': [0, 1, 0], 'rotation': [0, 30, 0]}, {'id': 'jaw', 'at': [0, 0, 1], 'on': 'neck'}
@@ -353,7 +385,7 @@ class RouteTests(unittest.TestCase):
         answer = self.call({'provider': 'openai', 'prompt': 'make it oak', 'selectionPng': DATA_URL})
         self.assertEqual(200, answer.status_code, answer.text)
         result = answer.json()
-        self.assertEqual(('scene3d', 5, 'openai', 'text-model', 'Round table'), (result['kind'], result['skill'], result['provider'], result['model'], result['generation']['name']))
+        self.assertEqual(('scene3d', 6, 'openai', 'text-model', 'Round table'), (result['kind'], result['skill'], result['provider'], result['model'], result['generation']['name']))
         [(used, images, prompt)] = self.provider.calls
         self.assertEqual((SECRET, [PNG]), (used, images))
         self.assertIn('xds-scene3d-generation', prompt)

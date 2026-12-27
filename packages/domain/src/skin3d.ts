@@ -1,4 +1,5 @@
-import { type Pixels4, type SideName, type SidePicture, projectSides, paintSkin } from "./project3d";
+import { type Grain, grainHeights, toneGrain } from "./grain3d";
+import { type Pixels4, type SideName, type SidePicture, type Turn, projectSides, paintSkin } from "./project3d";
 import { type Sculpt, SculptField, sculptMesh } from "./sculpt3d";
 import type { Vec3 } from "./scene3d";
 import { unwrap } from "./unwrap3d";
@@ -14,10 +15,13 @@ export interface SkinBody {
   projected: boolean;
   /** It lies on the sculpted bodies, which do not take its colours. */
   covers?: boolean;
+  snug?: boolean;
   relief: number;
+  /** Its fine surface, its plain colour as light, and the lengths along and across it if it is a strap. */
+  grain?: Grain; tint?: Vec3; across?: ArrayLike<number>;
 }
 export interface Skin { id: string; positions: Float32Array; normals: Float32Array; indices: Uint32Array; uvs?: Float32Array; size?: number; color?: Uint8ClampedArray; bumps?: Uint8ClampedArray }
-export interface SideSource { side: SideName; pixels: Pixels4; mirrored: boolean }
+export interface SideSource { side: SideName; turn?: Turn; pixels: Pixels4; mirrored: boolean }
 
 /** The skins of the sculpted and the projected bodies; the others are only there to hide what is behind them. */
 export function makeSkins(bodies: readonly SkinBody[], sources: readonly (SideSource | SidePicture)[], most: number): Skin[] {
@@ -30,16 +34,18 @@ export function makeSkins(bodies: readonly SkinBody[], sources: readonly (SideSo
   return made.flatMap(({ body, field, mesh, placed, long }): Skin[] => {
     if (!mesh.indices.length) return [];
     const projected = body.projected && sides.length > 0;
-    if (!projected && !toned(body.sculpt)) return body.sculpt ? [{ id: body.id, ...mesh }] : [];
+    if (!projected && !body.grain && !toned(body.sculpt)) return body.sculpt ? [{ id: body.id, ...mesh }] : [];
     // The largest body has the whole picture; small ones as much as they need.
     const size = Math.max(256, Math.min(most, 2 ** Math.ceil(Math.log2(most * Math.min(1, (long / largest) * 1.4)))));
-    const flat = unwrap(mesh.positions, mesh.normals, mesh.indices, size), near = spanOf(mesh.positions) / 200, tone = (x: number, y: number, z: number): Vec3 => (field ? field.tone(x, y, z, near) : [0.5, 0.5, 0.5]);
+    const flat = unwrap(mesh.positions, mesh.normals, mesh.indices, size), near = spanOf(mesh.positions) / 200, tone = (x: number, y: number, z: number): Vec3 => (field ? field.tone(x, y, z, near) : body.tint ?? [0.5, 0.5, 0.5]);
     let color: Uint8ClampedArray;
     if (projected) {
       const inPlace = { ...flat, positions: placedIn(flat.positions, body.matrix, false), normals: placedIn(flat.normals, body.matrix, true) };
-      color = projectSides(sides, made.filter((item) => item.mesh.indices.length).map((item) => ({ positions: item.mesh === mesh ? placed : item.placed, indices: item.mesh.indices, covers: item.body.covers })), [inPlace], size, () => [0.5, 0.5, 0.5], !!body.sculpt)[0];
+      color = projectSides(sides, made.filter((item) => item.mesh.indices.length).map((item) => ({ positions: item.mesh === mesh ? placed : item.placed, indices: item.mesh.indices, covers: item.body.covers, snug: item.body.snug })), [inPlace], size, () => [0.5, 0.5, 0.5], !!body.sculpt)[0];
     } else color = paintSkin(flat, size, tone);
-    const bumps = projected && body.relief > 0 ? { bumps: bumpsOf(color, size, body.relief) } : {};
+    const heights = body.grain ? grainHeights(flat, body.grain, size, body.across) : undefined;
+    const bumps = (projected && body.relief > 0) || heights ? { bumps: bumpsOf(color, size, projected ? body.relief : 0, heights, body.grain?.depth) } : {};
+    if (heights) toneGrain(color, heights, body.grain!.depth);
     fillGaps(color);
     return [{ id: body.id, positions: flat.positions, normals: flat.normals, indices: flat.indices, uvs: flat.uvs, size, color, ...bumps }];
   });
@@ -63,7 +69,7 @@ const scaleOf = (m: readonly number[]) => Math.max(...[0, 4, 8].map((at) => Math
  * A picture of a side ready to be laid on: where the object is in it, found by its edges, and its
  * colours running past them, so that no background ever reaches the skin.
  */
-export function cleanSide({ side, pixels, mirrored }: SideSource): SidePicture | null {
+export function cleanSide({ side, turn, pixels, mirrored }: SideSource): SidePicture | null {
   const { width, height } = pixels, count = width * height, data = new Uint8ClampedArray(pixels.data);
   if (mirrored) for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) for (let k = 0; k < 4; k++) data[(y * width + x) * 4 + k] = pixels.data[(y * width + width - 1 - x) * 4 + k];
   let inside = subject(data, width, height);
@@ -86,7 +92,7 @@ export function cleanSide({ side, pixels, mirrored }: SideSource): SidePicture |
       for (let k = 0; k < 3; k++) data[next * 4 + k] = data[at * 4 + k];
     }
   }
-  return { side, pixels: { width, height, data }, box: { x: left, y: top, width: right - left + 1, height: bottom - top + 1 }, mask };
+  return { side, ...(turn ? { turn } : {}), pixels: { width, height, data }, box: { x: left, y: top, width: right - left + 1, height: bottom - top + 1 }, mask };
 }
 /** What is not background: by its transparency if it has any, otherwise by the colour that surrounds it. */
 function subject(data: Uint8ClampedArray, width: number, height: number): Uint8Array {
@@ -123,7 +129,7 @@ function fillGaps(data: Uint8ClampedArray): void {
   if (count) for (let at = 0; at < data.length; at += 4) if (!data[at + 3]) data.set([sum[0] / count, sum[1] / count, sum[2] / count, 255], at);
 }
 /** A map of normals from the fine marks of a picture: darker marks lie deeper. */
-export function bumpsOf(color: Uint8ClampedArray, size: number, relief: number): Uint8ClampedArray {
+export function bumpsOf(color: Uint8ClampedArray, size: number, relief: number, grain?: Float32Array, deep = 1): Uint8ClampedArray {
   const height = new Float32Array(size * size), soft = new Float32Array(size * size), out = new Uint8ClampedArray(size * size * 4);
   for (let at = 0; at < height.length; at++) height[at] = (color[at * 4] * 0.3 + color[at * 4 + 1] * 0.59 + color[at * 4 + 2] * 0.11) / 255;
   // Broad tones are colour, not form: only what differs from around it stands out.
@@ -133,11 +139,11 @@ export function bumpsOf(color: Uint8ClampedArray, size: number, relief: number):
     const at = (j: number) => i * line + j * step;
     for (let j = 0; j < size + reach; j++) { if (j < size) { sum += from[at(j)]; count++; } if (j - reach * 2 - 1 >= 0) { sum -= from[at(j - reach * 2 - 1)]; count--; } if (j >= reach) to[at(j - reach)] = sum / count; }
   }
-  const h = (x: number, y: number) => { const at = Math.min(size - 1, Math.max(0, y)) * size + Math.min(size - 1, Math.max(0, x)); return color[at * 4 + 3] ? height[at] - soft[at] : 0; };
+  const h = (x: number, y: number) => { const at = Math.min(size - 1, Math.max(0, y)) * size + Math.min(size - 1, Math.max(0, x)); return color[at * 4 + 3] ? (height[at] - soft[at]) * relief * 5 + (grain ? grain[at] * deep * 1.2 : 0) : 0; };
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const at = (y * size + x) * 4;
     if (!color[at + 3]) { out.set([128, 128, 255, 255], at); continue; }
-    const nx = (h(x - 1, y) - h(x + 1, y)) * relief * 5, ny = (h(x, y + 1) - h(x, y - 1)) * relief * 5, long = Math.hypot(nx, ny, 1);
+    const nx = h(x - 1, y) - h(x + 1, y), ny = h(x, y + 1) - h(x, y - 1), long = Math.hypot(nx, ny, 1);
     out.set([128 + (nx / long) * 127, 128 + (ny / long) * 127, 128 + 127 / long, 255], at);
   }
   return out;

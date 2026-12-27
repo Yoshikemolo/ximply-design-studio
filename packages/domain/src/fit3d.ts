@@ -1,4 +1,4 @@
-import { type Body, type SidePicture, SIDE_AXES, fillTriangle } from "./project3d";
+import { type Body, type SidePicture, axesOf, fillTriangle } from "./project3d";
 import type { Vec3 } from "./scene3d";
 import { shade } from "./sculpt3d";
 
@@ -67,7 +67,7 @@ export function outlineOf(side: SidePicture): Outline | null {
 /** How the grid of a drawing lies on the object: by its height, or its depth from above, and its middle. */
 interface Laid { u0: number; v0: number; unit: number }
 function lay(outline: Outline, bodies: readonly Body[], depth: number | null): Laid {
-  const { right, up } = SIDE_AXES[outline.side.side], low = [Infinity, Infinity], high = [-Infinity, -Infinity];
+  const { right, up } = axesOf(outline.side), low = [Infinity, Infinity], high = [-Infinity, -Infinity];
   for (const { positions: p } of bodies) for (let i = 0; i < p.length; i += 3) for (const [k, axis] of [right, up].entries()) { const value = axis[0] * p[i] + axis[1] * p[i + 1] + axis[2] * p[i + 2]; if (value < low[k]) low[k] = value; if (value > high[k]) high[k] = value; }
   // One measure for both ways: a drawing keeps its proportions, and the body takes them.
   const unit = (outline.side.side === "top" && depth ? depth : high[1] - low[1]) / Math.max(1, outline.tall - MARGIN * 2);
@@ -81,7 +81,7 @@ export function likeness(outline: Outline, bodies: readonly Body[], depth: numbe
   return any ? both / any : 0;
 }
 function maskOf({ side, wide, tall }: Outline, bodies: readonly Body[], { u0, v0, unit }: Laid): Uint8Array {
-  const { right, up } = SIDE_AXES[side.side], mask = new Uint8Array(wide * tall), p = [[0, 0], [0, 0], [0, 0]], put = (at: number) => { mask[at] = 1; };
+  const { right, up } = axesOf(side), mask = new Uint8Array(wide * tall), p = [[0, 0], [0, 0], [0, 0]], put = (at: number) => { mask[at] = 1; };
   for (const { positions, indices } of bodies) for (let i = 0; i < indices.length; i += 3) {
     for (let k = 0; k < 3; k++) {
       const o = indices[i + k] * 3, x = positions[o], y = positions[o + 1], z = positions[o + 2];
@@ -163,7 +163,7 @@ export function fitToSides(bodies: readonly FitBody[], sides: readonly SidePictu
   for (const [round, cells] of ROUNDS.entries()) {
     const field = new StepField(origin, span, cells), depth = sideways(), pace = 0.8;
     for (const outline of outlines) {
-      const { side, wide, tall, mask, nearest, out } = outline, { from, right, up } = SIDE_AXES[side.side], laid = lay(outline, filled, depth), { u0, v0, unit } = laid, reach = (size * MOST * (round < 4 ? 1 : 0.5)) / unit;
+      const { side, wide, tall, mask, nearest, out } = outline, { from, right, up } = axesOf(side), laid = lay(outline, filled, depth), { u0, v0, unit } = laid, reach = (size * MOST * (round < 4 ? 1 : 0.5)) / unit;
       const own = maskOf(outline, filled, laid), edge = rim(own, wide, tall), near = nearestOf(edge, wide, tall), way = outward(own, edge, wide, tall), pull = new Float32Array(own.length * 3), drawn = rim(mask, wide, tall);
       // Each cell of the drawn edge calls the nearest cell of the edge of the body that looks the same way.
       for (let at = 0; at < drawn.length; at++) if (drawn[at] && near[at] >= 0) {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type Sculpt, type SculptForm, SculptField, rgbOf, sculptMesh } from '../src/sculpt3d';
 import { unwrap } from '../src/unwrap3d';
-import { type Pixels4, type SideName, SIDE_AXES, toScreen } from '../src/project3d';
+import { type Pixels4, type StraightSide, SIDE_AXES, toScreen } from '../src/project3d';
 import { bumpsOf, cleanSide, makeSkins } from '../src/skin3d';
 
 /** SC-0197: organic bodies of one skin, unwrapped and coloured from the pictures of their sides. */
@@ -93,8 +93,8 @@ function disc(color: number[], mark?: { at: number; color: number[] }, clear = f
   return { width: size, height: size, data };
 }
 describe('laying pictures on a body', () => {
-  const colors: Record<SideName, number[]> = { front: [200, 0, 0], right: [0, 200, 0], back: [0, 0, 200], left: [200, 200, 0], top: [200, 0, 200] };
-  const sources = (Object.keys(colors) as SideName[]).map((side) => ({ side, pixels: disc(colors[side]), mirrored: false }));
+  const colors: Record<StraightSide, number[]> = { front: [200, 0, 0], right: [0, 200, 0], back: [0, 0, 200], left: [200, 200, 0], top: [200, 0, 200] };
+  const sources = (Object.keys(colors) as StraightSide[]).map((side) => ({ side, pixels: disc(colors[side]), mirrored: false }));
   const job = { id: 'a', sculpt: body([ball([0, 0, 0], 0.5)]), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], projected: true, relief: 0.5 };
   /** The colour of the skin where it looks a given way. */
   const facing = (skin: ReturnType<typeof makeSkins>[number], way: readonly number[]) => {
@@ -106,7 +106,7 @@ describe('laying pictures on a body', () => {
   it('gives each side the colours of its picture, and never the white around it', () => {
     const [skin] = makeSkins([job], sources, 512);
     expect(skin.size).toBe(512);
-    for (const side of Object.keys(colors) as SideName[]) facing(skin, SIDE_AXES[side].from).forEach((value, k) => expect(Math.abs(value - colors[side][k]), side).toBeLessThan(12));
+    for (const side of Object.keys(colors) as StraightSide[]) facing(skin, SIDE_AXES[side].from).forEach((value, k) => expect(Math.abs(value - colors[side][k]), side).toBeLessThan(12));
     let white = 0;
     for (let at = 0; at < 512 * 512; at++) if (skin.color![at * 4 + 3] && skin.color![at * 4] > 230 && skin.color![at * 4 + 1] > 230 && skin.color![at * 4 + 2] > 230) white++;
     expect(white).toBe(0);

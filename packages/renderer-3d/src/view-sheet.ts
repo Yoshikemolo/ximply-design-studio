@@ -6,11 +6,11 @@ import * as THREE from 'three';
 const CELLS: readonly Vec3[] = [[0, 0, 1], [1, 0, 0], [0, 0, -1], [-1, 0, 0], [0, 1, 0.0001], [0.62, 0.35, 1]];
 export const SHEET_CELL = 512;
 /** A box of the scene and from where it is looked at. */
-export interface Shot { low: Vec3; high: Vec3; from: Vec3 }
+export interface Shot { low: Vec3; high: Vec3; from: Vec3; /** Without perspective, as the straight sides always are. */ flat?: boolean }
 /** A part of the scene from its six sides, as the whole is seen. */
 export const shotsAround = (low: Vec3, high: Vec3): Shot[] => CELLS.map((from) => ({ low, high, from }));
-/** What was built from its sides, or up to six parts of it, in one picture, for whoever has to correct it. */
-export async function viewSheet(scene: Scene3D, shots?: readonly Shot[], camera = new SceneCamera()): Promise<string> {
+/** What was built from its sides, the last of them the view of the picture if it has one, or up to six parts of it, in one picture, for whoever has to correct it. */
+export async function viewSheet(scene: Scene3D, shots?: readonly Shot[], view?: Vec3, camera = new SceneCamera()): Promise<string> {
   const stage = new Stage();
   stage.update(scene);
   stage.root.updateMatrixWorld(true);
@@ -21,9 +21,9 @@ export async function viewSheet(scene: Scene3D, shots?: readonly Shot[], camera 
   context.fillStyle = '#ffffff';
   context.fillRect(0, 0, canvas.width, canvas.height);
   try {
-    for (const [index, { low, high, from }] of (shots ?? shotsAround(all.min.toArray(), all.max.toArray())).slice(0, CELLS.length).entries()) {
+    for (const [index, { low, high, from, flat: asked }] of (shots ?? shotsAround(all.min.toArray(), all.max.toArray()).map((shot, at) => (at === 5 && view ? { ...shot, from: view, flat: true } : shot))).slice(0, CELLS.length).entries()) {
       const box = new THREE.Box3(new THREE.Vector3(...low), new THREE.Vector3(...high)), centre = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
-      const reach = Math.max(size.x, size.y, size.z, 1e-3) * 1.1, long = Math.hypot(...from), flat = from.filter((value) => Math.abs(value) > long * 0.01).length === 1;
+      const reach = Math.max(size.x, size.y, size.z, 1e-3) * 1.1, long = Math.hypot(...from), flat = asked || from.filter((value) => Math.abs(value) > long * 0.01).length === 1;
       const far = flat ? reach / 2 / Math.tan((fov * Math.PI) / 360) : Math.max(size.length(), 1e-3) / 2 / Math.sin((fov * Math.PI) / 360);
       const view: View3D = { position: from.map((value, axis) => centre.getComponent(axis) + (value / long) * far) as Vec3, target: centre.toArray(), fov, orthographic: flat, camera: null };
       const source = await camera.picture({ ...scene, view, world: { ...scene.world, background: null, effects: undefined }, layout: { split: 'single', main: 0, panes: [{ name: 'Sheet', view, shading: 'material' }] } }, SHEET_CELL, SHEET_CELL);

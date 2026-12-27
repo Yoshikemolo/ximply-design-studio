@@ -1,11 +1,70 @@
 {
-  "currentVersion": "0.40.0",
+  "currentVersion": "0.41.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.41.0",
+      "date": "2026-12-27",
+      "summary": "3D objects from a picture take its outline, colours and small forms from the angle it was made, with fine surfaces such as hair and cloth",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "The picture itself is laid on the object from the angle it was made, whatever that is, and rules over the drawn sides (SC-0199)."
+        },
+        {
+          "type": "Feature",
+          "description": "Folds, hollows, creases and swellings can be traced on the picture: the editor raises or sinks the skin right there, with a denser mesh where the form is fine."
+        },
+        {
+          "type": "Feature",
+          "description": "Materials can have a fine surface: hair, woven cloth, pebbled leather or nose, or roughness."
+        },
+        {
+          "type": "Feature",
+          "description": "Straps and their clasps lie along the run drawn on the picture."
+        },
+        {
+          "type": "Improvement",
+          "description": "Colours are seen as in the picture, without the paler look the light of the scene gave them."
+        },
+        {
+          "type": "Improvement",
+          "description": "The model is asked for the small forms of each part, for weight and bending as in the real world, and for the real texture of each material. The default prompt Image to 3D generation asks for them too."
+        },
+        {
+          "type": "Improvement",
+          "description": "Each correction compares the result with the picture from its own angle."
+        },
+        {
+          "type": "Improvement",
+          "description": "What the picture does not show takes clean colours, without smears of shadow."
+        },
+        {
+          "type": "Fix",
+          "description": "An eye no longer takes a nearby crease for its socket."
+        },
+        {
+          "type": "Fix",
+          "description": "Eyes whose reflections come from the picture no longer show a second set of them."
+        },
+        {
+          "type": "Security",
+          "description": "Angles, traced lines and surfaces are numbers and names of closed lists, bounded and checked in the server and in the editor."
+        },
+        {
+          "type": "Engineering",
+          "description": "Skill version 6 and additions to format version 4 of generated objects; earlier answers are still read. The server and the editor have to be updated together."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.41.0.md",
+      "source": "doc/changelog/0.41.0.md"
+    },
     {
       "version": "0.40.0",
       "date": "2026-12-27",

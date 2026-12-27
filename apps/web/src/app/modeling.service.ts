@@ -463,7 +463,7 @@ export class ModelingService {
       failed: [...new Set(built.errors.map((error) => error.feature))] };
   }
   /** A scene, or a part of it, seen from its sides, for the model that corrects it (SC-0197). */
-  async sheet(scene: Scene3D, shots?: readonly { low: Vec3; high: Vec3; from?: Vec3 }[]): Promise<string> { const { shotsAround, viewSheet } = await import("../../../../packages/renderer-3d/src/view-sheet"); return viewSheet(scene, shots?.flatMap(({ low, high, from }) => (from ? [{ low, high, from }] : shotsAround(low, high)))); }
+  async sheet(scene: Scene3D, shots?: readonly { low: Vec3; high: Vec3; from?: Vec3; flat?: boolean }[], view?: Vec3): Promise<string> { const { shotsAround, viewSheet } = await import("../../../../packages/renderer-3d/src/view-sheet"); return viewSheet(scene, shots?.flatMap(({ low, high, from, flat }) => (from ? [{ low, high, from, flat }] : shotsAround(low, high))), view); }
   /** Meshes of the pieces the kernel can neither build exactly nor finds stored, made by Three.js. */
   private async meshesFor(scene: Scene3D, ids: readonly string[]): Promise<{ meshes: Mesh3D[]; meshOf: (id: string) => string }> {
     const { buildShape, storedMesh } = await import("../../../../packages/renderer-3d/src/geometry"), { mergeVertices } = await import("three/addons/utils/BufferGeometryUtils.js");

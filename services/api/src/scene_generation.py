@@ -17,13 +17,13 @@ from .identity import IdentityError
 from .scene3d import Real
 
 LOG = logging.getLogger('xds.agent_tools')
-SKILL_VERSION = 5
+SKILL_VERSION = 6
 FORMAT_VERSION = 4
 SKILL_PATH = Path(__file__).resolve().parent / 'skills' / f'scene3d-from-drawing.v{SKILL_VERSION}.md'
-STUDY_PATH = SKILL_PATH.with_name('scene3d-study.v1.md')
+STUDY_PATH = SKILL_PATH.with_name('scene3d-study.v2.md')
 VIEWS_PATH = SKILL_PATH.with_name('scene3d-views.v2.md')
 CLOSE_PATH = SKILL_PATH.with_name('scene3d-close.v1.md')
-REVIEW_PATH = SKILL_PATH.with_name('scene3d-review.v2.md')
+REVIEW_PATH = SKILL_PATH.with_name('scene3d-review.v3.md')
 FORMAT = 'xds-scene3d-generation'
 
 MAX_ANSWER_CHARS = 2_000_000
@@ -46,6 +46,8 @@ MAX_JOINTS = 24
 MAX_PAINT = 60
 MAX_SIDES = 10
 MAX_EYE_LIGHTS = 6
+MAX_STROKES = 200
+MAX_STROKE_POINTS = 40
 MAX_LETTERS = 60
 MAX_LETTERINGS = 40
 MAX_STUDY_PARTS = 9
@@ -555,6 +557,13 @@ class Eye(Strict):
 Shape = Annotated[Box | Sphere | Cylinder | Torus | Capsule | Plane | Extrude | Lathe | Sweep | Mesh | Part | Sculpt | Eye | Band, Field(discriminator='type')]
 
 
+class Grain(Strict):
+    """The fine surface of a material (format version 4, SC-0198)."""
+    kind: Literal['fur', 'weave', 'pebble', 'rough']
+    size: Size
+    depth: Unit = 0.5
+
+
 class Material(Strict):
     id: Ident
     name: Name
@@ -570,6 +579,7 @@ class Material(Strict):
     projected: Flag | None = None
     relief: Unit | None = None
     ready: Ident | None = None
+    grain: Grain | None = None
 
 
 class Cropped(Strict):
@@ -588,7 +598,7 @@ class Texture(Cropped):
     name: Name
 
 
-SideName = Literal['front', 'right', 'back', 'left', 'top']
+SideName = Literal['front', 'right', 'back', 'left', 'top', 'view']
 
 
 class Side(Cropped):
@@ -596,6 +606,13 @@ class Side(Cropped):
     side: SideName
     picture: Literal['selection', 'views', 'close']
     mirrored: Flag = False
+    turn: Annotated[list[Annotated[Real, Field(ge=-180, le=180)]], Field(min_length=2, max_length=2)] | None = None
+
+    @model_validator(mode='after')
+    def view_has_turn(self) -> 'Side':
+        if (self.side == 'view') != (self.turn is not None) or (self.turn and abs(self.turn[1]) > 80):
+            raise ValueError('A view says from where it is seen, and a straight side does not')
+        return self
 
 
 class Seat(Strict):
@@ -605,10 +622,25 @@ class Seat(Strict):
 
 
 class Seen(Strict):
-    """Where the middle of a piece is seen in the picture of a side, in thousandths of that picture."""
+    """Where the middle of a piece, or the visible run of a strap, is seen in the picture of a side, in thousandths of it."""
     side: SideName
     picture: Literal['selection', 'views', 'close']
-    at: Annotated[list[Annotated[Real, Field(ge=0, le=1000)]], Field(min_length=2, max_length=2)]
+    at: Annotated[list[Annotated[Real, Field(ge=0, le=1000)]], Field(min_length=2, max_length=MAX_STROKE_POINTS * 2)]
+
+
+class Stroke(Strict):
+    """A fold, a hollow or a swelling traced on a picture (format version 4, SC-0198)."""
+    side: SideName
+    picture: Literal['selection', 'views', 'close']
+    path: Annotated[list[Annotated[Real, Field(ge=0, le=1000)]], Field(min_length=2, max_length=MAX_STROKE_POINTS * 2)]
+    width: Size
+    depth: Coordinate
+
+    @model_validator(mode='after')
+    def pairs(self) -> 'Stroke':
+        if len(self.path) % 2:
+            raise ValueError('A path has two numbers for each point')
+        return self
 
 
 class Piece(Strict):
@@ -624,6 +656,12 @@ class Piece(Strict):
     shape: Shape | None = None
     seat: Seat | None = None
     seen: Seen | None = None
+
+    @model_validator(mode='after')
+    def seen_as_it_is(self) -> 'Piece':
+        if self.seen and (len(self.seen.at) % 2 or (len(self.seen.at) > 2) != isinstance(self.shape, Band)):
+            raise ValueError('A strap is seen along a run of points, and anything else at one')
+        return self
 
 
 def shape_points(shape: BaseModel | None) -> int:
@@ -660,6 +698,7 @@ class Generation(Strict):
     textures: Annotated[list[Texture], Field(max_length=MAX_TEXTURES)] = []
     pieces: Annotated[list[Piece], Field(min_length=1, max_length=MAX_PIECES)]
     sides: Annotated[list[Side], Field(max_length=MAX_SIDES)] = []
+    strokes: Annotated[list[Stroke], Field(max_length=MAX_STROKES)] = []
 
     @model_validator(mode='after')
     def linked(self):
@@ -696,7 +735,9 @@ class Generation(Strict):
         letterings = sum(isinstance(part.outlines, Lettering) for piece in self.pieces for part in ([piece.shape] if isinstance(piece.shape, Extrude) else [step for step in piece.shape.features if isinstance(step, ExtrudeStep)] if isinstance(piece.shape, Part) else []))
         if letterings > MAX_LETTERINGS:
             raise ValueError('There are too many texts')
-        latest = letterings or any(isinstance(piece.shape, (Eye, Band)) or piece.seen or (isinstance(piece.shape, Sculpt) and piece.shape.joints is not None) for piece in self.pieces) or any(side.picture == 'close' for side in self.sides)
+        latest = letterings or self.strokes or any(material.grain is not None for material in self.materials) or any(isinstance(piece.shape, (Eye, Band)) or piece.seen or (isinstance(piece.shape, Sculpt) and piece.shape.joints is not None) for piece in self.pieces) or any(side.picture == 'close' or side.side == 'view' for side in self.sides)
+        if sum(side.side == 'view' for side in self.sides) > 1:
+            raise ValueError('Only one picture can be a view from another angle')
         if latest and self.version < 4:
             raise ValueError('Eyes, straps, lettering, places seen and close pictures are part of version 4 of the format')
         return self

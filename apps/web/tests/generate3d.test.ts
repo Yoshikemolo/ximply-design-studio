@@ -266,6 +266,16 @@ describe('with sides and corrections', () => {
     expect(eye.position[0]).toBeCloseTo(0.12, 1);
     expect(eye.position[2]).toBeGreaterThan(0.2);
   });
+  it('lays the picture itself from its angle, and looks at the result from there to correct it', async () => {
+    const one = ready('balanced'), sheet = vi.spyOn((one.service as unknown as { modeling: ModelingService }).modeling, 'sheet');
+    one.session.answer = async () => ({ ...answer('Try'), version: 4, sides: [{ side: 'view', picture: 'selection', crop: [0, 0, 1000, 1000], turn: [90, 0] }] });
+    const id = await one.run(), scene = one.editor.document().layers.find((layer) => layer.id === id)!.scene3d!;
+    expect(validScene(scene)).toBe(true);
+    const from = sheet.mock.calls.find((call) => call[2])![2]!;
+    [1, 0, 0].forEach((value, axis) => expect(from[axis]).toBeCloseTo(value, 9));
+    const skin = await decode(scene.textures.find((item) => item.id === scene.materials.find((material) => material.maps.color)!.maps.color)!.source), green = Array.from({ length: skin.width * skin.height }, (_, at) => Array.from(skin.data.slice(at * 4, at * 4 + 3))).filter(([r, g, b]) => g > 60 && r < g && b < g);
+    expect(green.length).toBeGreaterThan(500);
+  });
   it('goes on without the sides or the correction that fails, and says so', async () => {
     const one = ready('balanced');
     one.session.views = async () => { throw new Error('Refused'); };

@@ -9,11 +9,13 @@ import { cropPicture, visualBounds, type Pixels } from "../../../../packages/dom
 import { emptyScene, freeName, type Mesh3D, worldMatrix } from "../../../../packages/domain/src/scene3d";
 import { invert4, multiply4, packNumbers } from "../../../../packages/domain/src/space3d";
 import { placePieces, seatPieces } from "../../../../packages/domain/src/seat3d";
+import { rgbOf } from "../../../../packages/domain/src/sculpt3d";
 import { bandMesh } from "../../../../packages/domain/src/band3d";
 import { LETTER_FACES, letterOutlines } from "../../../../packages/domain/src/lettering3d";
 import { FontOutlines } from "./font-outlines";
 import { eyeMesh, eyePicture } from "../../../../packages/domain/src/eye3d";
-import type { SidePicture } from "../../../../packages/domain/src/project3d";
+import { litPixels } from "../../../../packages/domain/src/light3d";
+import { axesOf, type SidePicture } from "../../../../packages/domain/src/project3d";
 import { type Shaped, type ShapeJob } from "../../../../packages/domain/src/shape3d";
 import { type Skin, type SkinBody, spanOf } from "../../../../packages/domain/src/skin3d";
 import type { Box } from "../../../../packages/domain/src/rasterize";
@@ -101,6 +103,8 @@ function shotsOf(regions: Built["regions"], focus: readonly GenerationFocus[]): 
   const all = focus.flatMap((name) => (regions[name] ? [regions[name]] : [])), fronts: Region["low"][] = [[0, 0, 1], [1, 0, 0], [0.62, 0.35, 1]];
   return all.length < 2 ? (all[0] ?? []) : all.flatMap((some) => (some[0].from ? some.slice(0, 3) : fronts.map((from) => ({ ...some[0], from }))));
 }
+/** The fine surface of a material, with the plain colour it lies on. */
+const grained = (material?: Generation["materials"][number]): Pick<SkinBody, "grain" | "tint"> => (material?.grain ? { grain: material.grain, tint: rgbOf(material.color) } : {});
 /** Eyes, collars and the like, moved onto the skin of the body they lie on. */
 const seated = (generation: Generation) => seatPieces(generation, placesOf);
 
@@ -208,7 +212,7 @@ export class Generate3dService {
       for (const [round, focus] of REVIEWS[quality].entries()) {
         try {
           this.pass.set({ done: round + 1, total: REVIEWS[quality].length });
-          const { scene } = mergeGeneration(emptyScene(), best.generation, { name, makeId: () => crypto.randomUUID(), ...best.built }), render = await this.modeling.sheet(scene), shots = shotsOf(best.built.regions, focus);
+          const { scene } = mergeGeneration(emptyScene(), best.generation, { name, makeId: () => crypto.randomUUID(), ...best.built }), view = best.generation.sides.find(({ side }) => side === "view"), render = await this.modeling.sheet(scene, undefined, view && axesOf(view).from), shots = shotsOf(best.built.regions, focus);
           const near = shots.length ? { renderClosePng: await this.modeling.sheet(scene, shots) } : {};
           this.phase.set("reviewing");
           const next = await answered({ ...common, ...given, stage: "review", focus, renderPng: render, ...near, previous: best.raw });
@@ -301,9 +305,9 @@ export class Generate3dService {
     const place = placesOf(generation);
     for (const piece of generation.pieces) if (piece.shape) {
       const node = scene.nodes.find((item) => item.id === pieces.get(piece.id))!, [x, y, z] = node.pivot, move = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -x, -y, -z, 1];
-      const body = { id: piece.id, covers: piece.shape.type !== "sculpt", matrix: multiply4(worldMatrix(scene, node.id), move), projected: piece.material !== undefined && projected.has(piece.material), relief: projected.get(piece.material ?? "") ?? 0 };
+      const body = { id: piece.id, covers: piece.shape.type !== "sculpt", snug: piece.shape.type === "eye", matrix: multiply4(worldMatrix(scene, node.id), move), projected: piece.material !== undefined && projected.has(piece.material), relief: projected.get(piece.material ?? "") ?? 0, ...grained(generation.materials.find(({ id, ready }) => id === piece.material && !ready)) };
       if (piece.shape.type === "eye") {
-        const mesh = eyeMesh(piece.shape), picture = { width: EYE_SIDE, height: EYE_SIDE, data: eyePicture(piece.shape, EYE_SIDE) };
+        const mesh = eyeMesh(piece.shape), picture = { width: EYE_SIDE, height: EYE_SIDE, data: litPixels(eyePicture(piece.shape, EYE_SIDE)) };
         bodies[piece.id] = { positions: packNumbers(mesh.positions), normals: packNumbers(mesh.normals), indices: packNumbers(mesh.indices, "index"), uvs: packNumbers(mesh.uvs) };
         skins[piece.id] = { color: this.pixels.photo(picture) };
         // It also hides the skin behind it from the pictures.
@@ -314,7 +318,7 @@ export class Generate3dService {
         const mesh = bandMesh(piece.shape, shaped ? facesUnder(piece.shape.path, body.matrix, shaped, place) : undefined);
         bodies[piece.id] = { positions: packNumbers(mesh.positions), normals: packNumbers(mesh.normals), indices: packNumbers(mesh.indices, "index"), uvs: packNumbers(mesh.uvs) };
         if (piece.material !== undefined) sizes[piece.material] = Math.max(sizes[piece.material] ?? 0, spanOf(mesh.positions));
-        jobs.push({ ...body, mesh });
+        jobs.push({ ...body, mesh, ...(body.grain ? { across: mesh.uvs.map((value) => value * (piece.shape as { width: number }).width) } : {}) });
         continue;
       }
       if (piece.shape.type === "sculpt") { jobs.push({ ...body, sculpt: piece.shape, mesh: shaped?.bodies.find(({ id }) => id === piece.id) }); continue; }
@@ -326,8 +330,9 @@ export class Generate3dService {
       if (normal && position.count) jobs.push({ ...body, mesh: { positions: Float32Array.from(position.array), normals: Float32Array.from(normal.array), indices: index ? Uint32Array.from(index.array) : Uint32Array.from({ length: position.count }, (_, i) => i) } });
       geometry.dispose();
     }
-    if (jobs.some((job) => job.sculpt || job.projected)) for (const skin of await this.skins(jobs, sides, SKIN_SIDE)) {
+    if (jobs.some((job) => job.sculpt || job.projected || job.grain)) for (const skin of await this.skins(jobs, sides, SKIN_SIDE)) {
       bodies[skin.id] = { positions: packNumbers(skin.positions), normals: packNumbers(skin.normals), indices: packNumbers(skin.indices, "index"), ...(skin.uvs ? { uvs: packNumbers(skin.uvs) } : {}) };
+      if (skin.color && generation.version >= 4) litPixels(skin.color);
       const picture = (data?: Uint8ClampedArray) => (data ? this.pixels.photo({ width: skin.size!, height: skin.size!, data }) : undefined);
       skins[skin.id] = { color: picture(skin.color), bumps: picture(skin.bumps) };
       const material = generation.pieces.find((piece) => piece.id === skin.id)?.material;
@@ -339,13 +344,17 @@ export class Generate3dService {
   /** Sculpts the bodies, gives them the outline of the drawings, and puts what lies on them where it is seen. */
   private async shape(generation: Generation, sheets: Record<string, string>): Promise<{ generation: Generation; shaped: Shaped | null }> {
     const read = new Map<string, Pixels>(), boxes = new Map<string, Box>(), job: ShapeJob = { bodies: [], sources: [], loose: [], seen: [] }, sculpts = new Set(generation.pieces.filter((piece) => piece.shape?.type === "sculpt").map((piece) => piece.id));
-    if (sculpts.size || generation.materials.some((material) => material.projected && !material.ready)) for (const { side, picture, crop, mirrored } of generation.sides) {
+    if (sculpts.size || generation.materials.some((material) => material.projected && !material.ready)) for (const { side, turn, picture, crop, mirrored } of generation.sides) {
       if (!sheets[picture]) continue;
       const whole = read.get(picture) ?? (await this.pixels.read(sheets[picture])), box = widened(crop, whole.width, whole.height);
       read.set(picture, whole);
       if (!boxes.has(`${side} ${picture}`)) boxes.set(`${side} ${picture}`, box);
-      job.sources.push({ side, mirrored, close: picture === "close", pixels: cropPicture(whole, box) });
+      job.sources.push({ side, ...(turn ? { turn } : {}), mirrored, close: picture === "close", pixels: cropPicture(whole, box) });
     }
+    job.strokes = generation.strokes.flatMap(({ side, picture, path, width, depth }) => {
+      const box = boxes.get(`${side} ${picture}`), whole = read.get(picture);
+      return box && whole ? [{ side, close: picture === "close", width, depth, path: Array.from({ length: path.length / 2 }, (_, i): [number, number] => [(path[i * 2] / 1000) * whole.width - box.x, (path[i * 2 + 1] / 1000) * whole.height - box.y]) }] : [];
+    });
     if (!sculpts.size && !job.sources.length) return { generation, shaped: null };
     const place = placesOf(generation), parents = new Map(generation.pieces.map((piece) => [piece.id, piece]));
     /** Whether a piece lies on a sculpted body, or hangs from one or from another that does. */
@@ -357,7 +366,9 @@ export class Generate3dService {
       job.loose.push({ id: piece.id, along: goes, points: Float32Array.from(through(matrix, piece.pivot)) });
       if (piece.seat && (piece.shape?.type === "sweep" || piece.shape?.type === "band")) { const { path } = piece.shape; job.loose.push({ id: `${piece.id} path`, along: true, points: Float32Array.from(Array.from({ length: path.length / 3 }, (_, i) => through(matrix, path.slice(i * 3, i * 3 + 3))).flat()) }); }
       const { seen } = piece, box = seen && boxes.get(`${seen.side} ${seen.picture}`), whole = seen && read.get(seen.picture);
-      if (seen && box && whole) job.seen.push({ id: piece.id, side: seen.side, close: seen.picture === "close", at: [(seen.at[0] / 1000) * whole.width - box.x, (seen.at[1] / 1000) * whole.height - box.y], sink: piece.seat?.sink ?? 0, ...(piece.shape?.type === "eye" ? { around: piece.shape.radius } : {}) });
+      if (seen && box && whole && piece.shape?.type === "band") {
+        if (piece.seat) (job.lines ??= []).push({ id: piece.id, side: seen.side, close: seen.picture === "close", sink: piece.seat.sink, closed: piece.shape.closed, path: Array.from({ length: seen.at.length / 2 }, (_, i): [number, number] => [(seen.at[i * 2] / 1000) * whole.width - box.x, (seen.at[i * 2 + 1] / 1000) * whole.height - box.y]) });
+      } else if (seen && box && whole) job.seen.push({ id: piece.id, side: seen.side, close: seen.picture === "close", at: [(seen.at[0] / 1000) * whole.width - box.x, (seen.at[1] / 1000) * whole.height - box.y], sink: piece.seat?.sink ?? 0, ...(piece.shape?.type === "eye" ? { around: piece.shape.radius } : {}) });
       const node = scene.nodes.find((item) => item.id === pieces.get(piece.id))!;
       if (piece.shape?.type === "eye") { const { positions, indices } = eyeMesh(piece.shape); job.bodies.push({ id: piece.id, matrix, along: goes, mesh: { positions, indices } }); continue; }
       if (piece.shape?.type === "band") { const { positions, indices } = bandMesh(piece.shape); job.bodies.push({ id: piece.id, matrix, along: goes, mesh: { positions, indices } }); continue; }
