@@ -39,6 +39,21 @@ describe('ways of choosing in the 3D workspace', () => {
     modeling.pickAt('hand');
     expect(modeling.selection()).toEqual(['hand']);
   });
+  it('tell beforehand what a press or an area would take, without taking it (SC-0189)', () => {
+    const modeling = workspace();
+    expect(modeling.wouldPick(['hand', 'ball'], true)).toEqual(['arm', 'ball']);
+    for (const what of ['object', 'group'] as const) {
+      modeling.set({ pickWhat: what });
+      modeling.pick(null);
+      for (const id of ['hand', 'hand', 'hand', 'ball', 'hand', 'arm']) {
+        const before = modeling.selection(), told = modeling.wouldPick([id]);
+        expect(modeling.selection()).toEqual(before);
+        modeling.pickAt(id);
+        expect(modeling.selection()).toEqual(told);
+      }
+    }
+    expect(modeling.wouldPick(['hand', 'ball'], true)).toEqual(['hand', 'ball']);
+  });
   it('replace, add to and take from what is chosen with an area', () => {
     const modeling = workspace();
     modeling.pickMany(['hand'], 'set');

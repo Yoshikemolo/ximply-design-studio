@@ -16,7 +16,7 @@ import { Lattice3D, deformPoints, movePoints } from '../../domain/src/ffd3d';
 import { SHIFT_TURN, constrainMove, constrainScale } from '../../domain/src/constrain3d';
 import type { Matrix4 } from '../../domain/src/space3d';
 import type { EditChoice } from '../../domain/src/mesh-edit3d';
-import { EditView, MeshEdit3D } from './edit-view';
+import { EditView, HOVER, MeshEdit3D } from './edit-view';
 import { AreaMode, PartKind, PartPick, PickArea, PickMode, PickWhat, Region, Topology, areaPolygon, nearestPoint, topology } from '../../domain/src/select3d';
 import type { Point } from '../../domain/src/document';
 import { Stage, cameraOf, makeRenderer, shaped } from './stage';
@@ -82,6 +82,8 @@ export interface ViewportEvents {
   pickMany?(ids: string[], mode: PickMode): void;
   /** The faces, edges or corners a press or an area met. */
   pickParts?(parts: PartPick[], mode: PickMode): void;
+  /** What a press on a piece, or an area over some, would choose: the pieces to light under the pointer (SC-0189). */
+  wouldPick?(ids: string[], area: boolean): string[];
   /** Points of the box of a deformation met by a press or an area. */
   latticePick?(points: number[], mode: PickMode): void;
   /** Where a drag of the handles leaves every point of the box, in the coordinates of the shape. */
@@ -192,12 +194,13 @@ export class Viewport {
     };
     canvas.addEventListener('pointermove', watch);
     canvas.addEventListener('pointerdown', watch);
-    canvas.addEventListener('pointerleave', () => { if (this.hovered) this.hover(-1e6, -1e6); });
+    canvas.addEventListener('pointerleave', () => { this.rest = null; this.lightSoon(); });
+    this.orbit.addEventListener('change', () => { if (this.rest) this.lightSoon(); });
     canvas.addEventListener('pointermove', (event) => {
       if (this.depthDrag) { const value = this.alongNormal(event.clientX, event.clientY); if (value !== null) this.events.depth?.(value, false); }
       else if (this.options?.extrude) canvas.style.cursor = this.onArrow(event.clientX, event.clientY) ? 'grab' : '';
     });
-    canvas.addEventListener('pointermove', (event) => { if (this.options?.edgePick && !event.buttons) this.hover(event.clientX, event.clientY); else if (this.hovered && !this.options?.edgePick) this.hover(-1e6, -1e6); if (this.sketching || this.options?.sketch?.drawing) { const point = this.onSketch(event.clientX, event.clientY); if (point) this.events.sketch?.('move', point, event.shiftKey); } });
+    canvas.addEventListener('pointermove', (event) => { if (this.sketching || this.options?.sketch?.drawing) { const point = this.onSketch(event.clientX, event.clientY); if (point) this.events.sketch?.('move', point, event.shiftKey); } });
     host.ownerDocument.addEventListener('keydown', watch);
     host.ownerDocument.addEventListener('keyup', watch);
     this.unwatch = () => { host.ownerDocument.removeEventListener('keydown', watch); host.ownerDocument.removeEventListener('keyup', watch); };
@@ -208,8 +211,9 @@ export class Viewport {
     canvas.addEventListener('pointermove', (event) => {
       if (this.options?.edit?.pull) { if (!(event.buttons & 4)) this.pullTo(event, 'no'); }
       else if (this.area) this.growArea(event.clientX, event.clientY);
-      else if (this.choosingParts() && !event.buttons) this.hoverPart(event.clientX, event.clientY);
-      else if (this.partHover) this.hoverPart(-1e6, -1e6);
+      // A finger never rests on the view, and with a button down the pointer is doing something else.
+      this.rest = event.buttons || event.pointerType === 'touch' ? null : { x: event.clientX, y: event.clientY };
+      this.lightSoon();
     });
     this.areaMark = host.ownerDocument.createElementNS(SVG, 'svg');
     this.areaMark.setAttribute('class', 'viewport-3d-area');
@@ -418,8 +422,73 @@ export class Viewport {
   private endArea(): Viewport['area'] {
     const area = this.area;
     this.area = undefined;
+    this.areaPass = undefined;
+    this.lightSoon();
     this.areaMark.style.display = 'none';
     return area;
+  }
+  // ---- What would be chosen, lit before it is (SC-0189) ------------------------------------------
+  /** Where the pointer rests with no button down, in the page. */
+  private rest: { x: number; y: number } | null = null;
+  private lightFrame = 0;
+  private hoverPieces: string[] = [];
+  private hoverPass?: OutlinePass;
+  private latticeHover?: THREE.Points;
+  private latticeHoverKey = '';
+  /** Looks for it once a frame, however many moves of the pointer there were. */
+  private lightSoon(): void { this.lightFrame ||= requestAnimationFrame(() => { this.lightFrame = 0; this.light(); }); }
+  /**
+   * Lights what a press here would choose, or what the area being dragged would. It asks the
+   * functions that choose, so that both always agree. Nothing is lit over the handles, which
+   * would be dragged instead, nor while a tool draws.
+   */
+  private light(): void {
+    const o = this.options, area = this.area?.moved ? this.area : undefined, region = area && new Region(this.areaOutline(area));
+    const rest = this.rest && !this.dragging && !this.handles.axis && !this.sketching && !this.depthDrag ? this.rest : null, live = !!o && !!this.scene && (region ? !region.empty : !!rest);
+    const at = rest ?? { x: -1e6, y: -1e6 }, away = !live || !!o?.sketch || !!o?.extrude || !!o?.edit?.pull;
+    this.hover(o?.edgePick && !away && !region ? at.x : -1e6, at.y);
+    const face = o?.facePick && !away && !region && !o.edgePick, own = !away && !o?.edgePick && !o?.facePick;
+    this.hoverParts(face ? this.faceUnder(at.x, at.y) : own && this.choosingParts() && !o!.edit && !o!.lattice ? (region ? this.partsIn(region) : [this.partAt(at.x, at.y)].flatMap((part) => part ?? [])) : []);
+    const mouse = this.local(at.x, at.y);
+    if (this.viewOfEdit().light(own && o!.edit ? o!.edit : null, own && o!.edit ? (region ? this.editView.within(o!.edit, region, o!.areaMode ?? 'intersect') : this.editView.at(o!.edit, mouse.x, mouse.y)) : null)) this.draw();
+    const point = own && o!.lattice && !o!.edit && !region ? this.latticeAt(at.x, at.y) : -1;
+    this.hoverLattice(own && o!.lattice && !o!.edit ? (region ? this.latticeIn(region) : point < 0 ? [] : [point]) : []);
+    const met = own && this.choosing() && !this.choosingParts() && !o!.lattice ? (region ? this.piecesIn(region) : [this.at(at.x, at.y)].flatMap((id) => id ?? [])) : [];
+    this.lightPieces(met.length ? this.events.wouldPick?.(met, !!region) ?? met : []);
+  }
+  private lightPieces(ids: string[]): void {
+    if (ids.join() === this.hoverPieces.join()) return;
+    const marked = [...ids, ...this.hoverPieces].some((id) => { const node = nodeOf(this.scene!, id); return node?.light || node?.camera; });
+    this.hoverPieces = ids;
+    if (marked && this.options) this.mark(this.options);
+    this.draw();
+  }
+  /** The face a tool of parts would take, as one of the parts of the piece it works on. */
+  private faceUnder(clientX: number, clientY: number): PartPick[] {
+    const id = this.options!.facePick!, object = this.stage.object(id), node = nodeOf(this.scene!, id), topo = this.topologyOf(id);
+    const hit = object instanceof THREE.Mesh && node && topo ? this.cast(clientX, clientY, [object]).find((item) => item.object === object && item.face) : undefined;
+    return hit ? [{ id, kind: 'face', points: this.partPoint(node!, topo!.faceSeeds, topo!.faceOf[hit.faceIndex!]) }] : [];
+  }
+  private hoverLattice(points: number[]): void {
+    const edit = this.options?.lattice, node = edit && nodeOf(this.scene!, edit.id), key = node && points.length ? edit.id + points.join() + '|' + edit.lattice.points.join() : '';
+    if (key === this.latticeHoverKey) return;
+    this.latticeHoverKey = key;
+    if (this.latticeHover) { this.latticeHover.geometry.dispose(); this.detach(this.latticeHover); this.latticeHover = undefined; }
+    if (key) {
+      const values = points.flatMap((n) => [0, 1, 2].map((axis) => edit!.lattice.points[n * 3 + axis] - node!.pivot[axis]));
+      this.latticeHover = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(values, 3)), this.latticeHoverDots);
+      this.latticeHover.raycast = () => undefined;
+      this.latticeHover.renderOrder = 9;
+      this.attach(edit!.id, this.latticeHover);
+    }
+    this.draw();
+  }
+  /** What is seen does not change while an area grows, so its picture is taken once. */
+  private areaPass?: ReturnType<Viewport['idPass']>;
+  private seenPass(): ReturnType<Viewport['idPass']> {
+    if (!this.area) return this.idPass();
+    if (this.areaPass === undefined) this.areaPass = this.idPass();
+    return this.areaPass;
   }
   /** What an area met, sent as a choice of pieces or of their parts. */
   private chooseIn(area: NonNullable<Viewport['area']>): void {
@@ -540,7 +609,7 @@ export class Viewport {
    * cameras count by their marks.
    */
   private piecesIn(region: Region): string[] {
-    const met = new Set<string>(), inside = this.options?.areaMode === 'inside', pass = inside ? null : this.idPass();
+    const met = new Set<string>(), inside = this.options?.areaMode === 'inside', pass = inside ? null : this.seenPass();
     if (pass) {
       for (const span of region.spans(pass.width, pass.height)) for (let x = span.from; x <= span.to; x++) { const [piece] = this.seenAt(pass, x, span.y); if (piece) met.add(pass.pieces[piece - 1]); }
     } else for (const { node, object } of this.candidates()) {
@@ -575,7 +644,7 @@ export class Viewport {
   }
   /** The faces, edges or corners an area met on every piece: touched and seen, or wholly inside it, hidden or not. */
   private partsIn(region: Region): PartPick[] {
-    const kind = this.options?.partKind ?? 'face', inside = this.options?.areaMode === 'inside', pass = inside ? null : this.idPass(), out: PartPick[] = [];
+    const kind = this.options?.partKind ?? 'face', inside = this.options?.areaMode === 'inside', pass = inside ? null : this.seenPass(), out: PartPick[] = [];
     for (const { node, object } of this.candidates()) {
       const topo = this.topologyOf(node.id), piece = pass ? pass.pieces.indexOf(node.id) + 1 : 0;
       if (!topo || (pass && !piece)) continue;
@@ -656,14 +725,14 @@ export class Viewport {
     return best < 0 ? null : { id: hit.node.id, kind, points: this.partPoint(hit.node, topo.corners, best) };
   }
   private readonly partInk = new LineMaterial({ color: 0x5b92ff, linewidth: 4, depthTest: false, transparent: true });
-  private readonly partHoverInk = new LineMaterial({ color: 0x8fb4ff, linewidth: 3, depthTest: false, transparent: true, opacity: 0.8 });
+  private readonly partHoverInk = new LineMaterial({ color: HOVER, linewidth: 3, depthTest: false, transparent: true, opacity: 0.8 });
   private readonly partFace = new THREE.MeshBasicMaterial({ color: 0x5b92ff, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  private readonly partHoverFace = new THREE.MeshBasicMaterial({ color: 0x5b92ff, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  private readonly partHoverFace = new THREE.MeshBasicMaterial({ color: HOVER, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   private readonly partDots = new THREE.PointsMaterial({ color: 0x5b92ff, size: 9, sizeAttenuation: false, depthTest: false, transparent: true });
-  private readonly partHoverDots = new THREE.PointsMaterial({ color: 0x8fb4ff, size: 9, sizeAttenuation: false, depthTest: false, transparent: true });
+  private readonly partHoverDots = new THREE.PointsMaterial({ color: HOVER, size: 9, sizeAttenuation: false, depthTest: false, transparent: true });
   private partMarks: THREE.Object3D[] = [];
   private partKey = '';
-  private partHover?: THREE.Object3D;
+  private partHover: THREE.Object3D[] = [];
   private partHoverKey = '';
   /** The drawing of some parts of one piece over it. */
   private partDrawing(part: PartPick, hover: boolean): THREE.Object3D | null {
@@ -710,15 +779,15 @@ export class Viewport {
     for (const ink of [this.partInk, this.partFace, this.partDots]) ink.color.set(accent);
     for (const part of parts) { const drawing = this.partDrawing(part, false); if (drawing) { this.attach(part.id, drawing); this.partMarks.push(drawing); } }
   }
-  /** The part under the pointer, lit before it is pressed. */
-  private hoverPart(clientX: number, clientY: number): void {
-    const part = clientX > -1e5 ? this.partAt(clientX, clientY) : null, key = part ? JSON.stringify(part) : '';
-    this.renderer.domElement.style.cursor = part ? 'pointer' : '';
+  /** The parts a press or an area would take, lit before they are taken. */
+  private hoverParts(parts: PartPick[]): void {
+    const key = parts.length ? JSON.stringify(parts) : '';
     if (key === this.partHoverKey) return;
+    this.renderer.domElement.style.cursor = key && !this.area ? 'pointer' : '';
     this.partHoverKey = key;
-    if (this.partHover) { this.dropPart(this.partHover); this.partHover = undefined; }
-    const drawing = part && this.partDrawing(part, true);
-    if (drawing) { this.attach(part!.id, drawing); this.partHover = drawing; }
+    for (const item of this.partHover) this.dropPart(item);
+    this.partHover = [];
+    for (const part of parts) { const drawing = this.partDrawing(part, true); if (drawing) { this.attach(part.id, drawing); this.partHover.push(drawing); } }
     this.draw();
   }
   // ---- Edges: drawn for parts, chosen for fillets and chamfers (SC-0175) ----------------------------
@@ -1013,6 +1082,8 @@ export class Viewport {
   private latticeKey = '';
   private readonly latticeInk = new THREE.LineBasicMaterial({ color: 0xe8a33d, transparent: true, opacity: 0.75, depthTest: false });
   private readonly latticeDots = new THREE.PointsMaterial({ color: 0xe8a33d, size: 7, sizeAttenuation: false, depthTest: false });
+  /** The box and the marks of lights are amber already, so what is lit of them turns blue. */
+  private readonly latticeHoverDots = new THREE.PointsMaterial({ color: 0x8fb4ff, size: 11, sizeAttenuation: false, depthTest: false, transparent: true });
   private readonly latticeChosenDots = new THREE.PointsMaterial({ color: 0x5b92ff, size: 11, sizeAttenuation: false, depthTest: false });
   // ---- Edit mode (SC-0188) ---------------------------------------------------------------------
   private readonly editView = new EditView({
@@ -1109,11 +1180,11 @@ export class Viewport {
     this.attach(edit.id, group);
     this.latticeMark = group;
   }
-  private readonly hoverInk = new LineMaterial({ color: 0x8fb4ff, linewidth: 4, depthTest: false, transparent: true, opacity: 0.8 });
+  private readonly hoverInk = new LineMaterial({ color: HOVER, linewidth: 4, depthTest: false, transparent: true, opacity: 0.8 });
   private hover(clientX: number, clientY: number): void {
     const id = this.options?.edgePick?.id, near = id ? this.edgeNear(clientX, clientY) : null, key = near ? `${id}:${near.segment}` : '';
+    if ((this.hovered?.userData['key'] ?? '') === key) return;
     this.renderer.domElement.style.cursor = near ? 'pointer' : '';
-    if (this.hovered?.userData['key'] === key) return;
     if (this.hovered) { this.hovered.geometry.dispose(); this.detach(this.hovered); this.hovered = undefined; }
     const values = id ? this.edgeSegments(id) : null, object = id ? this.stage.object(id) : undefined, node = id ? nodeOf(this.scene!, id) : undefined;
     if (near && values && object && node) {
@@ -1167,6 +1238,8 @@ export class Viewport {
     if (!this.dragging) this.grasp(options);
     if (old?.nodes !== scene.nodes || oldOptions?.helpers !== options.helpers || oldOptions?.accent !== options.accent || this.marks.userData['for'] !== this.chosen.join()) this.mark(options);
     this.ruled(options);
+    // What lies under a pointer that has not moved may be another thing now.
+    if (this.rest) this.lightSoon();
     this.draw();
   }
   private grasp(options: ViewportOptions): void {
@@ -1200,7 +1273,7 @@ export class Viewport {
     this.outlined(options);
     if (!options.helpers) return;
     for (const node of this.scene!.nodes) if ((node.light || node.camera) && node.visible) {
-      const object = this.stage.object(node.id)!, color = this.chosen.includes(node.id) ? options.accent : '#d7a642';
+      const object = this.stage.object(node.id)!, color = this.chosen.includes(node.id) ? options.accent : this.hoverPieces.includes(node.id) ? '#8fb4ff' : '#d7a642';
       const helper = object instanceof THREE.Camera ? cameraMark(color) : object instanceof THREE.SpotLight ? spotMark(object, color)
         : object.children[0] instanceof THREE.RectAreaLight ? areaMark(object.children[0], color) : bulb(color, object instanceof THREE.DirectionalLight);
       helper.traverse((item) => { item.userData['marks'] = node.id; });
@@ -1297,7 +1370,8 @@ export class Viewport {
     if (!options) return;
     const flat = this.camera instanceof THREE.OrthographicCamera;
     if (!this.outlinePass || this.outlineFlat !== flat) {
-      if (this.outlinePass) { this.composer.removePass(this.outlinePass); this.outlinePass.dispose(); }
+      for (const pass of [this.outlinePass, this.hoverPass]) if (pass) { this.composer.removePass(pass); pass.dispose(); }
+      this.hoverPass = undefined;
       this.outlinePass = new OutlinePass(new THREE.Vector2(Math.max(1, this.host.clientWidth), Math.max(1, this.host.clientHeight)), this.stage.scene, this.camera);
       this.outlineFlat = flat;
       Object.assign(this.outlinePass, { edgeStrength: 3, edgeThickness: 1, edgeGlow: 0 });
@@ -1308,7 +1382,18 @@ export class Viewport {
     this.outlinePass.visibleEdgeColor.set(options.accent);
     this.outlinePass.hiddenEdgeColor.set(options.accent).multiplyScalar(0.35);
     // While edges are chosen the outline would hide them.
-    this.outlinePass.selectedObjects = options.edgePick || options.edit || this.choosingParts() ? [] : this.chosen.flatMap((id) => this.stage.object(id) ?? []).filter((object) => !(object instanceof THREE.Light || object instanceof THREE.Camera));
+    const bodies = (ids: readonly string[]) => ids.flatMap((id) => this.stage.object(id) ?? []).filter((object) => !(object instanceof THREE.Light || object instanceof THREE.Camera));
+    this.outlinePass.selectedObjects = options.edgePick || options.edit || this.choosingParts() ? [] : bodies(this.chosen);
+    // The same outline in the colour of what a press would choose. It costs a pass, so it is there only while something is lit.
+    const lit = bodies(this.hoverPieces);
+    if (lit.length && !this.hoverPass) {
+      this.hoverPass = new OutlinePass(new THREE.Vector2(Math.max(1, this.host.clientWidth), Math.max(1, this.host.clientHeight)), this.stage.scene, this.camera);
+      Object.assign(this.hoverPass, { edgeStrength: 3, edgeThickness: 1, edgeGlow: 0 });
+      this.hoverPass.visibleEdgeColor.set(HOVER);
+      this.hoverPass.hiddenEdgeColor.set(HOVER).multiplyScalar(0.35);
+      this.composer.addPass(this.hoverPass);
+    }
+    if (this.hoverPass) { this.hoverPass.enabled = lit.length > 0; this.hoverPass.renderCamera = this.camera; this.hoverPass.selectedObjects = lit; }
   }
   private effectsKey = '';
   private effectPassList: Pass[] = [];
@@ -1342,6 +1427,7 @@ export class Viewport {
     this.partHoverInk.resolution.set(this.host.clientWidth, this.host.clientHeight);
     this.hoverInk.resolution.set(this.host.clientWidth, this.host.clientHeight);
     if (!this.options?.edgePick && this.hovered) { this.hovered.geometry.dispose(); this.detach(this.hovered); this.hovered = undefined; this.renderer.domElement.style.cursor = ''; }
+    if (!options.edit) this.editView.light(null, null);
     this.sketchInk.resolution.set(this.host.clientWidth, this.host.clientHeight);
     this.drawSketch();
     this.drawSnap();
@@ -1412,6 +1498,8 @@ export class Viewport {
   }
   dispose(): void {
     cancelAnimationFrame(this.frame);
+    cancelAnimationFrame(this.lightFrame);
+    this.hoverPass?.dispose();
     this.watch.disconnect();
     this.unwatch();
     this.outlinePass?.dispose();
@@ -1428,7 +1516,7 @@ export class Viewport {
     this.sketchInk.dispose();
     this.hoverInk.dispose();
     this.pickedInk.dispose();
-    for (const ink of [this.partInk, this.partHoverInk, this.partFace, this.partHoverFace, this.partDots, this.partHoverDots, this.latticeInk, this.latticeDots, this.latticeChosenDots]) ink.dispose();
+    for (const ink of [this.partInk, this.partHoverInk, this.partFace, this.partHoverFace, this.partDots, this.partHoverDots, this.latticeInk, this.latticeDots, this.latticeHoverDots, this.latticeChosenDots]) ink.dispose();
     this.editView.dispose();
     this.areaMark.remove();
     this.edgeLines.dispose();

@@ -1,11 +1,46 @@
 {
-  "currentVersion": "0.32.0",
+  "currentVersion": "0.33.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.33.0",
+      "date": "2026-12-27",
+      "summary": "Selection tools light what they would take, and drawings enter 3D without needless faces",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "The selection tools of Drawing, Retouching and 3D Modeling light what a press would select: objects and groups, anchors and segments, pieces and linked sets, faces, edges and points. In 3D, what an area would choose is lit while it is dragged (SC-0189)."
+        },
+        {
+          "type": "Improvement",
+          "description": "In 3D, what is under the pointer is amber and what is chosen keeps the accent colour."
+        },
+        {
+          "type": "Improvement",
+          "description": "Pressing or pointing at objects on pages with thousands of paths is faster."
+        },
+        {
+          "type": "Improvement",
+          "description": "A drawing given depth comes without a bevel; add one in the panel of the piece (SC-0171)."
+        },
+        {
+          "type": "Fix",
+          "description": "Straight stretches of a drawing no longer bring 24 pieces each into 3D: they keep only their anchors, so the mesh has no needless faces. Pieces made before keep their points; bring the drawing in again to clean them."
+        },
+        {
+          "type": "Engineering",
+          "description": "The search a press makes in the Direct Selection, Group Selection and Select tools is shared with the preview."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.33.0.md",
+      "source": "doc/changelog/0.33.0.md"
+    },
     {
       "version": "0.32.0",
       "date": "2026-12-26",

@@ -455,7 +455,7 @@ function madeEdges(previous: Solid3D | null, next: Solid3D, tolerance: number): 
   before?.delete();
   return out;
 }
-function edgesOf(shape: Solid3D, query: EdgeQuery, made: ReadonlyMap<string, number[]>, tolerance: number): R.Edge[] | "all" {
+function edgesOf(shape: Solid3D, query: EdgeQuery, made: ReadonlyMap<string, readonly number[]>, tolerance: number): R.Edge[] | "all" {
   if (query.kind === "all") return "all";
   const points = query.kind === "picked" ? query.points : made.get(query.feature) ?? [];
   const edges = nearest(roundable(shape), points, tolerance);

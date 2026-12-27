@@ -2375,6 +2375,23 @@ textarea,
 .horizontal-ruler .ruler-cursor-marker { top: 0; bottom: 0; width: 2px; transform: translateX(-1px); }
 .vertical-ruler .ruler-cursor-marker { left: 0; right: 0; height: 2px; transform: translateY(-1px); }
 
+/* What a press of a selection tool would take, before it is pressed. */
+.selection-preview {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: #2680eb;
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 5;
+
+  circle { fill: #ffffff; }
+}
+
 .area-selection-overlay {
   width: 100%;
   height: 100%;

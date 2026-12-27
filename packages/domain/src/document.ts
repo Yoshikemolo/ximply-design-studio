@@ -221,6 +221,12 @@ export function validDashPattern(value: unknown): value is number[] {
     && value.every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 1000)
     && value.some((n, index) => index % 2 === 0 && n > 0);
 }
+/** Whether a point is clear of a path: a curve never leaves the box of its anchors and handles, so most paths are told apart without working out their curves. */
+function farFrom(curve: CurvePath, p: Point, pad: number): boolean {
+  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+  for (const node of curve.nodes) for (const q of [node.point, node.incoming, node.outgoing]) { left = Math.min(left, q.x); right = Math.max(right, q.x); top = Math.min(top, q.y); bottom = Math.max(bottom, q.y); }
+  return p.x < left - pad || p.x > right + pad || p.y < top - pad || p.y > bottom + pad;
+}
 export function hitTest(layer: Layer, point: Point): boolean {
   if (!layer.visible || layer.locked || layer.guide) return false;
   if (layer.dimension) {
@@ -245,6 +251,7 @@ export function hitTest(layer: Layer, point: Point): boolean {
   if (layer.curves) {
     let inside = false;
     for (const curve of layer.curves) {
+      if (farFrom(curve, p, pad)) continue;
       const pts = flatten(curve);
       if (pts.some((b, i) => i > 0 && segmentDistance(p, pts[i - 1], b) <= pad))
         return true;

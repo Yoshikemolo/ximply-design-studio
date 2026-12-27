@@ -207,6 +207,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
       this.views = (this.paneHosts?.toArray() ?? []).map((host, index) => new Viewport(host.nativeElement, {
         pick: (id, add) => { this.activePane.set(index); this.sceneChosen.set(false); this.modeling.pickAt(id, add); },
         pickMany: (ids, mode) => { this.activePane.set(index); this.sceneChosen.set(false); this.modeling.pickMany(ids, mode); },
+        wouldPick: (ids, area) => this.modeling.wouldPick(ids, area),
         latticePick: (points, mode) => { this.activePane.set(index); this.modeling.pickLattice(points, mode); },
         latticeMove: (points, done) => { const id = this.modeling.latticeId(); if (id) this.modeling.moveLattice(id, points, done); },
         editPick: (met, mode) => { this.activePane.set(index); this.edit.pick(met, mode); },

@@ -403,6 +403,17 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   readonly temporarySelect = signal(false);
   /** Alt changes what several path tools do, and the icon beside the cursor says so. */
   readonly altHeld = signal(false);
+  /** Where a mouse or a pen rests on the page with no button down; null during a press and outside. */
+  readonly hoverPoint = signal<{ x: number; y: number } | null>(null);
+  /** What a press would select there, with the tool that Ctrl or Alt give while they are held (SC-0189). */
+  readonly selectionPreview = computed(() => {
+    const point = this.hoverPoint();
+    // Ctrl on a handle of the Free Transform box distorts instead of selecting.
+    if (point && this.temporarySelect() && this.editor.tool() === "freeTransform" && this.editor.freeTransformHandleAt(point)) return null;
+    return point && !this.temporaryPan() && !this.textEditing() ? this.editor.selectionPreview(point, this.activeTool() as ToolId, this.altHeld()) : null;
+  }, { equal: (a, b) => a === b || (!!a && !!b && a.outline === b.outline && a.dots.join() === b.dots.join() && JSON.stringify(a.dots) === JSON.stringify(b.dots)) });
+  /** Keeps the place of the pointer; a finger never rests on the page. */
+  private rest(event?: PointerEvent) { this.hoverPoint?.set(event && !this.pointerActive && !this.pan && event.pointerType !== "touch" ? this.point(event) : null); }
   readonly textEditing = signal<string | null>(null);
   readonly textDraft = signal("");
   readonly traceOptions = signal<TraceOptions>({
@@ -2682,6 +2693,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     if (event.pointerType === "touch" && this.mobile() && (event.clientX <= EDGE_ZONE || event.clientX >= window.innerWidth - EDGE_ZONE)) return;
     this.canvas!.nativeElement.setPointerCapture(event.pointerId);
     this.pointerActive = true;
+    this.rest();
     this.hideDetail();
     const zoomMode = this.zoomMode(event);
     if (zoomMode) { this.beginZoomArea(event, zoomMode); return; }
@@ -2721,6 +2733,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     if (this.touchMoveCanvas(event) || this.pinchResidue) return;
     this.cursorPoint.set({ x: event.clientX, y: event.clientY });
     if (this.altHeld && this.altHeld() !== event.altKey) this.altHeld.set(event.altKey);
+    this.rest(event);
     if (this.zoomDrag) { this.updateZoomArea(event); return; }
     if (this.pan) {
       const view = this.viewport!.nativeElement;
@@ -2743,6 +2756,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     this.pan = undefined;
     this.stopLiquifyTimer();
     this.editor.end(event ? { alt: event.altKey } : undefined);
+    this.rest(event);
     const click = this.altClick;
     this.altClick = undefined;
     if (click && event && Math.hypot(event.clientX - click.x, event.clientY - click.y) < 3) this.openAffineDialog(click.tool);
@@ -2753,6 +2767,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   }
   pointerCancel() {
     this.pointerActive = false;
+    this.rest();
     this.restoreDetail();
     if (this.zoomDrag) { this.zoomDrag = undefined; this.zoomArea.set(null); return; }
     if (this.guideDrag) this.cancelGuide();

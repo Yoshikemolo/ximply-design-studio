@@ -174,10 +174,19 @@ export class ModelingService {
   pickAt(id: string | null, add = false): void {
     if (!id) { this.pick(null, add); return; }
     if (this.settings().pickWhat !== "group") { this.pick(topOf(this.scene(), id), add); return; }
-    const last = this.groupPress, level = climb(this.scene(), id, last?.id === id && this.selection().includes(last.level) ? last.level : null);
+    const level = this.levelAt(id);
     this.groupPress = { id, level };
     // With Shift a first press turns the piece over; a press that climbs adds the level, keeping the rest.
     if (add && level !== id) this.picked.set(combine(this.selection(), [level], "add")); else this.pick(level, add);
+  }
+  private levelAt(id: string): string {
+    const last = this.groupPress;
+    return climb(this.scene(), id, last?.id === id && this.selection().includes(last.level) ? last.level : null);
+  }
+  /** What a press on a piece, or an area that met some, would choose, for the view to light it first (SC-0189). */
+  wouldPick(ids: readonly string[], area = false): string[] {
+    if (this.settings().pickWhat !== "group") return resolvePicks(this.scene(), ids, "object");
+    return area ? [...ids] : ids.map((id) => this.levelAt(id));
   }
   /** The piece last pressed with Group selection and the level it reached. */
   private groupPress?: { id: string; level: string };

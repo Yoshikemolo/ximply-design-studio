@@ -3,11 +3,13 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import type { Point } from '../../domain/src/document';
-import { EditChoice, EditKind, NO_CHOICE, chosenPoints, edgeEnds, listOf } from '../../domain/src/mesh-edit3d';
+import { EditChoice, EditKind, NO_CHOICE, choose, chosenPoints, edgeEnds, listOf } from '../../domain/src/mesh-edit3d';
 import { PolyMesh, allEdges, drawn, edgeKey } from '../../domain/src/polymesh3d';
 import type { Vec3 } from '../../domain/src/scene3d';
 import type { AreaMode, Region } from '../../domain/src/select3d';
 
+/** What a press would choose is amber and what is chosen has the accent colour, as in 3ds Max: the two are told apart at a glance (SC-0189). */
+export const HOVER = 0xffa91f;
 /** The mesh of a piece being edited: what is chosen in it and what waits for the pointer (SC-0188). */
 export interface MeshEdit3D {
   id: string;
@@ -51,6 +53,12 @@ export class EditView {
   private readonly dots = nearer(new THREE.PointsMaterial({ color: '#8fa3c4', size: 6, sizeAttenuation: false, transparent: true }));
   private readonly chosenDots = nearer(new THREE.PointsMaterial({ color: 0x5b92ff, size: 10, sizeAttenuation: false, transparent: true }));
   private readonly faceInk = new THREE.MeshBasicMaterial({ color: 0x5b92ff, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  /** What a press would choose, in another colour than what is chosen (SC-0189). */
+  private readonly hoverInk = nearer(new LineMaterial({ color: HOVER, linewidth: 3, transparent: true }));
+  private readonly hoverDots = nearer(new THREE.PointsMaterial({ color: HOVER, size: 10, sizeAttenuation: false, transparent: true }));
+  private readonly hoverFace = new THREE.MeshBasicMaterial({ color: HOVER, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+  private hoverMark?: THREE.Group;
+  private hoverOf?: { mesh: PolyMesh; key: string };
   private mark?: THREE.Group;
   private last?: { edit: MeshEdit3D; pivot: string; look: string };
   private readonly ray = new THREE.Raycaster();
@@ -59,6 +67,7 @@ export class EditView {
   // ---- Drawing ----------------------------------------------------------------------------------
   draw(edit: MeshEdit3D | null, look: { accent: string; dark: boolean; width: number; height: number }): void {
     this.chosenInk.resolution.set(look.width, look.height);
+    this.hoverInk.resolution.set(look.width, look.height);
     const pivot = edit && this.host.pivot(edit.id), last = this.last, key = look.accent + look.dark;
     if (edit && pivot && last && last.edit.mesh === edit.mesh && last.edit.choice === edit.choice && last.edit.id === edit.id && last.edit.kind === edit.kind && last.edit.xray === edit.xray && last.pivot === pivot.join() && last.look === key) return;
     if (!edit && !this.mark) return;
@@ -76,17 +85,39 @@ export class EditView {
     const all = new Set(choice.points), lit = kind === 'vertex' ? allEdges(mesh).filter(([a, b]) => all.has(a) && all.has(b)).flat() : choice.edges.length ? choice.edges.flatMap(edgeEnds)
       : [...new Set(choice.faces.flatMap((at) => mesh.faces[at].map((a, i, face) => edgeKey(a, face[(i + 1) % face.length]))))].flatMap(edgeEnds);
     if (lit.length) add(new LineSegments2(new LineSegmentsGeometry().setPositions(place(lit)), this.chosenInk), 6);
-    if (choice.faces.length) {
-      const { geometry, faceOf } = this.solid(mesh), index = geometry.index!, position = geometry.getAttribute('position'), wanted = new Set(choice.faces), values: number[] = [];
-      for (let t = 0; t < faceOf.length; t++) if (wanted.has(faceOf[t])) for (let k = 0; k < 3; k++) { const at = index.getX(t * 3 + k); values.push(position.getX(at) - pivot[0], position.getY(at) - pivot[1], position.getZ(at) - pivot[2]); }
-      add(new THREE.Mesh(flat(values), this.faceInk), 4);
-    }
+    if (choice.faces.length) add(new THREE.Mesh(flat(this.trianglesOf(mesh, choice.faces, pivot)), this.faceInk), 4);
     // Points that stand alone are always seen: nothing else shows them.
     const used = kind === 'vertex' ? null : new Set([...mesh.faces.flat(), ...mesh.edges.flat()]), shown = mesh.points.map((_, i) => i).filter((i) => !all.has(i) && !used?.has(i));
     if (shown.length) add(new THREE.Points(flat(place(shown)), this.dots), 7);
     if (choice.points.length) add(new THREE.Points(flat(place(choice.points)), this.chosenDots), 8);
     this.host.attach(edit.id, group);
     this.mark = group;
+  }
+  /** Lights what was met, widened to the whole border or element at those levels. Tells whether the picture changed. */
+  light(edit: MeshEdit3D | null, met: EditChoice | null): boolean {
+    const some = !!met && met.points.length + met.edges.length + met.faces.length > 0, pivot = edit && some ? this.host.pivot(edit.id) : null;
+    const key = pivot ? [edit!.id, edit!.kind, edit!.xray, pivot, met!.points, met!.edges, met!.faces].join('|') : '';
+    if (key === (this.hoverOf?.key ?? '') && (!key || this.hoverOf!.mesh === edit!.mesh)) return false;
+    if (this.hoverMark) { this.hoverMark.traverse((item) => (item as THREE.Mesh).geometry?.dispose()); this.host.detach(this.hoverMark); this.hoverMark = undefined; }
+    this.hoverOf = key ? { mesh: edit!.mesh, key } : undefined;
+    if (!pivot || !edit) return true;
+    const { mesh, kind } = edit, taken = choose(mesh, kind, NO_CHOICE, met!, 'set'), group = new THREE.Group();
+    const place = (list: readonly number[]) => list.flatMap((i) => mesh.points[i].map((value, axis) => value - pivot[axis]));
+    const add = (item: THREE.Object3D, order: number) => { item.renderOrder = order; item.raycast = () => undefined; item.frustumCulled = false; group.add(item); };
+    for (const ink of [this.hoverInk, this.hoverDots, this.hoverFace]) ink.depthTest = !edit.xray;
+    const ends = taken.edges.length ? taken.edges.flatMap(edgeEnds) : [...new Set(taken.faces.flatMap((at) => mesh.faces[at].map((a, i, face) => edgeKey(a, face[(i + 1) % face.length]))))].flatMap(edgeEnds);
+    if (ends.length) add(new LineSegments2(new LineSegmentsGeometry().setPositions(place(ends)), this.hoverInk), 9);
+    if (taken.faces.length) add(new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(this.trianglesOf(mesh, taken.faces, pivot), 3)), this.hoverFace), 4);
+    if (taken.points.length) add(new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(place(taken.points), 3)), this.hoverDots), 10);
+    this.host.attach(edit.id, group);
+    this.hoverMark = group;
+    return true;
+  }
+  /** The triangles of some faces, about the insertion point of the piece. */
+  private trianglesOf(mesh: PolyMesh, faces: readonly number[], pivot: Vec3): number[] {
+    const { geometry, faceOf } = this.solid(mesh), index = geometry.index!, position = geometry.getAttribute('position'), wanted = new Set(faces), values: number[] = [];
+    for (let t = 0; t < faceOf.length; t++) if (wanted.has(faceOf[t])) for (let k = 0; k < 3; k++) { const at = index.getX(t * 3 + k); values.push(position.getX(at) - pivot[0], position.getY(at) - pivot[1], position.getZ(at) - pivot[2]); }
+    return values;
   }
   private clear(): void {
     this.last = undefined;
@@ -97,8 +128,9 @@ export class EditView {
   }
   dispose(): void {
     this.clear();
+    this.light(null, null);
     this.made?.geometry.dispose();
-    for (const ink of [this.edgeInk, this.chosenInk, this.dots, this.chosenDots, this.faceInk]) ink.dispose();
+    for (const ink of [this.edgeInk, this.chosenInk, this.dots, this.chosenDots, this.faceInk, this.hoverInk, this.hoverDots, this.hoverFace]) ink.dispose();
   }
 
   // ---- Finding ----------------------------------------------------------------------------------

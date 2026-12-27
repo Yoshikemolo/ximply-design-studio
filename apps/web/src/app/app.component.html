@@ -598,7 +598,7 @@
               (dblclick)="canvasDoubleClick($event)"
               (contextmenu)="openCanvasContext($event)"
               (pointermove)="pointerMove($event)"
-              (pointerleave)="cursorPoint.set(null)"
+              (pointerleave)="cursorPoint.set(null); hoverPoint.set(null)"
               (pointerup)="pointerUp($event)"
               (pointercancel)="pointerCancel()"
               (lostpointercapture)="pointerLost()"
@@ -674,6 +674,12 @@
                 @if (dimensionPreviewShape(); as preview) {<g class="dimension-preview"><path [attr.d]="preview.path" vector-effect="non-scaling-stroke"></path>@for (head of preview.heads; track $index) {<polygon [attr.points]="head"></polygon>}<text [attr.transform]="preview.transform" [attr.font-size]="preview.fontSize" text-anchor="middle" dominant-baseline="central">{{ preview.text }}</text></g>}
                 @if (editor.dimensionSnapTarget(); as target) {<rect class="snap-marker" [attr.x]="target.point.x - 4 / editor.zoom()" [attr.y]="target.point.y - 4 / editor.zoom()" [attr.width]="8 / editor.zoom()" [attr.height]="8 / editor.zoom()" vector-effect="non-scaling-stroke"></rect>}
                 @if (editor.selected(); as selected) {@if (selected.dimension && preferences.dimensionsVisible() && !preferences.dimensionsLocked()) {@let position = dimensionLabelPosition(selected);<rect [attr.x]="position.x - 4 / editor.zoom()" [attr.y]="position.y - 4 / editor.zoom()" [attr.width]="8 / editor.zoom()" [attr.height]="8 / editor.zoom()" vector-effect="non-scaling-stroke"></rect>}}
+              </svg>
+            }
+            @if (selectionPreview(); as preview) {
+              <svg class="selection-preview" [attr.viewBox]="'0 0 ' + editor.document().width + ' ' + editor.document().height" aria-hidden="true">
+                @if (preview.outline) {<path [attr.d]="preview.outline" vector-effect="non-scaling-stroke"></path>}
+                @for (dot of preview.dots; track $index) {<circle [attr.cx]="dot.x" [attr.cy]="dot.y" [attr.r]="5 / editor.zoom()" vector-effect="non-scaling-stroke"></circle>}
               </svg>
             }
             @if (editor.areaSelection()) {

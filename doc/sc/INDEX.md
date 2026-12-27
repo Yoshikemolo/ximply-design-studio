@@ -191,3 +191,4 @@
 | [SC-0186 — Free-form deformation (FFD) of the pieces of the 3D workspace](SC-0186.md) |
 | [SC-0187 — Menu of the chosen 3D pieces and conversion to meshes](SC-0187.md) |
 | [SC-0188 — Edit mode for the mesh of a 3D piece](SC-0188.md) |
+| [SC-0189 — What a selection tool would take is lit under the pointer](SC-0189.md) |
