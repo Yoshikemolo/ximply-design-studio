@@ -4,6 +4,8 @@ import { GENERATION_LIMITS, GenerationError, generatedParts, generatedScene, mer
 import { emptyScene, newMaterial, newNode, validFeatures, validScene, type Scene3D } from '../src/scene3d';
 import { packNumbers, unpackFloats, unpackIndices } from '../src/space3d';
 import type { Feature3D } from '../src/part3d';
+import { READY_MATERIALS } from '../src/material-library';
+import { seatPieces } from '../src/seat3d';
 
 /** SC-0174: the format of Generate 3D object from selection, read strictly and turned into pieces of a scene. */
 const skill = readFileSync(new URL('../../../services/api/src/skills/scene3d-from-drawing.v3.md', import.meta.url), 'utf8');
@@ -33,6 +35,58 @@ describe('the skill and the domain agree', () => {
   });
 });
 
+describe('version 3: sculpted bodies', () => {
+  const now = readFileSync(new URL('../../../services/api/src/skills/scene3d-from-drawing.v4.md', import.meta.url), 'utf8');
+  const bird = (): Record<string, any> => { const text = now.split('## Example')[1].split('## What to take from the user')[0]; return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)); };
+  const limb = { kind: 'limb', path: [0, 0, 0, 0, 1, 0], radii: [0.2, 0.2] }, body = { type: 'sculpt', color: '#ffffff', forms: [limb] };
+  const third = (piece: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ ...minimal(piece), version: 3, ...extra });
+  it('states its limits and names only materials the editor has', () => {
+    const L = GENERATION_LIMITS;
+    for (const words of [`At most ${L.pieces} pieces, ${L.sculpts} of them sculpts and ${L.parts} parts, ${L.materials} materials and ${L.textures} textures`, `1 to ${L.forms} forms and at most ${L.paint} tones`, `at most ${L.totalPoints}`, `at most ${L.meshCorners} corners`]) expect(now.replace(/\s+/g, ' ')).toContain(words);
+    const named = now.split('seen on every side and at any distance.')[1].split('- `"texture"`')[0].split('\n').slice(1).join(' ').match(/[a-z]+(-[a-z]+)*/g)!;
+    expect(named.length).toBeGreaterThan(25);
+    expect(named.filter((id) => !READY_MATERIALS.some((item) => item.id === id))).toEqual([]);
+  });
+  it('reads its example, with defaults', () => {
+    const generation = parseGeneration(bird()), shape = generation.pieces.find((piece) => piece.id === 'body')!.shape as Extract<Generation['pieces'][number]['shape'], { type: 'sculpt' }>;
+    expect(shape.forms[1]).toEqual({ kind: 'ball', at: [0, 0.06, 0.05], radii: [0.026, 0.025, 0.028], rotation: [0, 0, 0], op: 'add', blend: 0.015, mirror: false });
+    expect(shape.forms[0]).toMatchObject({ flat: 1, facing: [0, 0, 1], blend: 0 });
+    expect(generation.sides[0]).toEqual({ side: 'front', picture: 'views', crop: [80, 60, 170, 400], mirrored: false });
+    expect(generation.pieces.find((piece) => piece.id === 'eye-left')!.seat).toEqual({ on: 'body', sink: 0.001 });
+  });
+  it('refuses what an earlier version does not have, and values out of bounds', () => {
+    expect(parseGeneration(third({ shape: body })).pieces[0].shape?.type).toBe('sculpt');
+    refused(minimal({ shape: body }));
+    refused({ ...minimal(), sides: [{ side: 'front', picture: 'views', crop: [0, 0, 10, 10] }] });
+    // The service fills in the empty list for every version.
+    expect(parseGeneration({ ...minimal(), sides: [] }).sides).toEqual([]);
+    for (const wrong of [{ forms: [] }, { forms: [{ ...limb, op: 'carve' }] }, { forms: [{ ...limb, radii: [0.1] }] }, { forms: [{ ...limb, facing: [0, 0, 0] }] }, { forms: Array(161).fill(limb) }, { detail: 500 }, { forms: [{ kind: 'blob', at: [0, 0, 0] }] }, { paint: [{ at: [0, 0, 0] }] }]) refused(third({ shape: { ...body, ...wrong } }));
+    for (const side of [{ side: 'bottom', picture: 'views', crop: [0, 0, 9, 9] }, { side: 'front', picture: 'https://example.test', crop: [0, 0, 9, 9] }, { side: 'front', picture: 'views', crop: [995, 0, 9, 9] }]) refused(third({}, { sides: [side] }));
+    refused(third({ shape: body, seat: { on: 'a' } }));
+    refused(third({ seat: { on: 'ghost' } }));
+  });
+  it('dresses a sculpted piece in its own pictures and takes ready materials of the collection', () => {
+    const generation = parseGeneration(bird()), one = { positions: packNumbers([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: packNumbers([0, 1, 2], 'index') };
+    const { scene } = mergeGeneration(emptyScene(), generation, { name: 'Bird', makeId: counter(), bodies: { body: one }, skins: { body: { color: 'data:image/png;base64,AAAA', bumps: 'data:image/png;base64,BBBB' } }, sizes: { steel: 0.12 } });
+    expect(validScene(scene)).toBe(true);
+    const bodyNode = scene.nodes.find((node) => node.shape?.type === 'mesh')!, dress = scene.materials.find((item) => item.id === bodyNode.material)!;
+    expect(bodyNode.shape!.type).toBe('mesh');
+    expect(Object.keys(dress.maps).sort()).toEqual(['color', 'normal']);
+    expect(scene.materials.some((item) => item.name === 'Painted wood')).toBe(false);
+    expect(scene.materials.find((item) => item.name === 'Steel')!.graph).toBeTruthy();
+  });
+  it('puts the pieces that lie on a body on its skin, wherever they were placed', () => {
+    const generation = parseGeneration({ ...minimal(), version: 3, pieces: [
+      { id: 'body', name: 'Body', position: [2, 0, 0], shape: { type: 'sculpt', color: '#ffffff', forms: [{ kind: 'ball', at: [0, 0, 0], radii: [0.5, 0.5, 0.5] }] } },
+      { id: 'eye', name: 'Eye', parent: 'body', position: [0, 0, 0.9], shape: { type: 'sphere', radius: 0.1 }, seat: { on: 'body', sink: 0.05 } },
+      { id: 'band', name: 'Band', shape: { type: 'sweep', radius: 0.02, closed: true, path: [[2.8, 0, 0], [2, 0, 0.3], [1.4, 0, 0]] }, seat: { on: 'body' } }] });
+    const places: Record<string, number[]> = { body: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 0, 0, 1], band: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] };
+    const seated = seatPieces(generation, (current) => (id) => places[id] ?? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 0, current.pieces[1].position[2], 1]);
+    seated.pieces[1].position.forEach((value, axis) => expect(value).toBeCloseTo([0, 0, 0.45][axis], 3));
+    (seated.pieces[2].shape as { path: number[] }).path.forEach((value, at) => expect(value).toBeCloseTo([2.5, 0, 0, 2, 0, 0.5, 1.5, 0, 0][at], 3));
+  });
+});
+
 describe('reading an answer', () => {
   it('refuses fields the format does not have, at any depth', () => {
     const changes: ((value: Record<string, any>) => void)[] = [
@@ -56,7 +110,7 @@ describe('reading an answer', () => {
       { position: [0, Number.NaN, 0] }, { position: [0, Infinity, 0] }, { position: [0, 1] }, { shape: { type: 'sphere', radius: 0 } }, { shape: { type: 'cylinder', top: 0, bottom: 0, height: 1 } },
       { shape: { type: 'lathe', profile: [-0.1, 0, 0.1, 1] } }, { shape: { type: 'cone', radius: 1 } }, { shape: { type: 'sweep', path: [0, 0, 0, 1, 1], radius: 0.1 } }, { smooth: 1 }, { parent: 5 }]) refused(minimal(piece));
     refused({ ...minimal(), version: true });
-    refused({ ...minimal(), version: 3 });
+    refused({ ...minimal(), version: 4 });
     refused({ ...minimal(), format: 'other' });
     refused('{"format": "xds-scene3d-generation"}');
     refused([minimal()]);

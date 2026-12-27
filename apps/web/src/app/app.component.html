@@ -787,8 +787,15 @@
                   <button type="button" role="radio" [attr.aria-checked]="!agent3d() && agent.result() === 'vector'" [class.active]="!agent3d() && agent.result() === 'vector'" [disabled]="agent.busy() || agent.action() === 'split'" (click)="agent3d.set(false); agent.output.set('vector')">{{ t("Vector") }}</button>
                   @if (generate3d.available()) {<button type="button" role="radio" [attr.aria-checked]="agent3d()" [class.active]="agent3d()" [disabled]="agent.busy() || generate3d.busy()" (click)="agent3d.set(true)">{{ t("3D") }}</button>}
                 </div>
-                @if (agent3d()) {<p class="hint">{{ t("The model builds the selected illustration as 3D pieces with their materials, links and insertion points, added to the page as a new 3D object.") }}</p>} @else {
-                <p class="hint">{{ t(agent.result() === 'vector' ? (agent.pictures() ? 'The model traces the pictures into editable paths and groups with flat colours.' : 'The model draws editable paths and groups from the drawing itself, sent as SVG.') : agent.action() === 'split' ? 'Each illustration is cut out with its own pixels and a transparent background.' : 'The model paints a picture, inserted as an image.') }}</p>}
+                @if (agent3d()) {<p class="hint">{{ t("The model decides from the picture how to build each part: soft bodies sculpted as one mesh, hard parts with their edges, and the picture laid on them as textures.") }}</p>
+                <div class="agent-choice">
+                  <label for="generate3d-quality">{{ t("Quality") }}</label>
+                  <select id="generate3d-quality" aria-describedby="generate3d-quality-note" [disabled]="generate3d.busy()" (change)="agent.setQuality(agentQuality($event))">
+                    @for (item of agent.qualities; track item.quality) {<option [value]="item.quality" [selected]="item.quality === agent.quality()">{{ t(item.title) }}</option>}
+                  </select>
+                </div>
+                <p id="generate3d-quality-note" class="hint">{{ t(generate3dNotes[(ai.current()?.noBitmap ? 'plain-' : '') + agent.quality()]) }}</p>} @else {
+                <p class="hint">{{ t(agent.result() === 'vector' ? (agent.pictures() ? 'The model traces the pictures into editable paths and groups with flat colours.' : 'The model draws editable paths and groups from the drawing itself, sent as SVG.') : agent.action() === 'split' ? 'Each illustration is cut out with its own pixels and a transparent background.' : 'The model paints a picture, inserted as an image.') }}</p>
                 @if (agent.canSeparate()) {
                   <div class="agent-choice">
                     <label for="agent-separate">{{ t("Objects") }}</label>
@@ -816,6 +823,7 @@
                 }
                 @if (agentWorkNote(); as note) {<p class="hint" aria-live="polite">{{ note }}</p>}
                 @if (ai.current()?.noBitmap; as reason) {<p class="panel-tip agent-limit"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t(reason) }}</span></p>}
+                }
               </fieldset>
               <fieldset class="agent-block">
                 <legend>{{ t("Quick actions") }}</legend>
@@ -837,7 +845,7 @@
                     @for (item of agent.filtered(); track item.id) {
                       <li>
                         <button type="button" class="icon-only favourite" [attr.aria-pressed]="item.favorite" [title]="t(item.favorite ? 'Remove from favourites' : 'Mark as favourite')" [attr.aria-label]="t(item.favorite ? 'Remove from favourites' : 'Mark as favourite')" (click)="agent.toggleFavourite(item.id)"><img [src]="'/assets/icons/' + (item.favorite ? 'favorite-on' : 'favorite') + '.svg'" alt="" /></button>
-                        <button type="button" class="agent-library-use" [title]="item.prompt || t(agentActionTitle(item.action))" (click)="useLibraryPrompt(item)"><span>{{ item.builtIn ? t(item.title) : item.title }}</span><small>{{ t(agentActionTitle(item.action)) }}</small></button>
+                        <button type="button" class="agent-library-use" [disabled]="agent.busy() || generate3d.busy()" [title]="item.prompt || t(agentActionTitle(item.action))" (click)="useLibraryPrompt(item)"><span>{{ item.builtIn ? t(item.title) : item.title }}</span><small>{{ t(agentActionTitle(item.action)) }}</small></button>
                         <button type="button" class="icon-only destructive" [title]="t('Remove prompt')" [attr.aria-label]="t('Remove prompt')" (click)="removeAgentPrompt(item)"><span class="destructive-icon alone" aria-hidden="true"></span></button>
                       </li>
                     } @empty {

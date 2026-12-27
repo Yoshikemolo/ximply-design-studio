@@ -462,6 +462,8 @@ export class ModelingService {
     return { mesh: { positions: built.positions, normals: built.normals, indices: built.indices, ...(packedLength(built.lines) ? { lines: built.lines } : {}) },
       failed: [...new Set(built.errors.map((error) => error.feature))] };
   }
+  /** A scene seen from its sides, for the model that corrects it (SC-0197). */
+  async sheet(scene: Scene3D): Promise<string> { return (await import("../../../../packages/renderer-3d/src/view-sheet")).viewSheet(scene); }
   /** Meshes of the pieces the kernel can neither build exactly nor finds stored, made by Three.js. */
   private async meshesFor(scene: Scene3D, ids: readonly string[]): Promise<{ meshes: Mesh3D[]; meshOf: (id: string) => string }> {
     const { buildShape, storedMesh } = await import("../../../../packages/renderer-3d/src/geometry"), { mergeVertices } = await import("three/addons/utils/BufferGeometryUtils.js");

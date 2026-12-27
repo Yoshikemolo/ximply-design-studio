@@ -12,7 +12,7 @@ import { cutSprites, removeSheet, sheetColour, trimPicture } from "../../../../p
 import type { Layer } from "../../../../packages/domain/src/document";
 import { PAGE_PPI } from "../../../../packages/domain/src/rasterize";
 import { AGENT_QUALITIES, AgentQuality,
-  AGENT_ACTIONS, AgentAction, AgentOutput, AgentPlan, AgentRequest, AgentResult, AgentScope, AgentSeparation, LibraryPrompt, SavedPrompt,
+  AGENT_ACTIONS, AgentAction, AgentOutput, AgentPlan, AgentRequest, AgentResult, AgentScope, AgentSeparation, LibraryPrompt, PromptOutput, SavedPrompt,
   filterPrompts, hiddenDefaults, promptLibrary, removePrompt, requestProblem, restoreDefaults, savePrompt, toggleFavourite,
 } from "../../../../packages/domain/src/agent-prompts";
 import { providerOutput, providerTitle } from "../../../../packages/domain/src/agent-providers";
@@ -50,7 +50,7 @@ interface Job {
  * new object. The provider token never reaches the browser; the API holds it.
  */
 const QUALITY_KEY = "xds-agent-quality";
-function storedQuality(): AgentQuality {
+export function storedQuality(): AgentQuality {
   let stored: string | null = null;
   try { stored = localStorage.getItem(QUALITY_KEY); } catch { /* The usual one is used. */ }
   return AGENT_QUALITIES.find((item) => item.quality === stored)?.quality ?? "balanced";
@@ -166,11 +166,12 @@ export class AgentToolsService {
     this.prompt.set(prompt.prompt);
     this.action.set(prompt.action);
     this.creativity.set(prompt.creativity);
-    this.output.set(prompt.output ?? "bitmap");
+    // The panel chooses the 3D result; bitmap or vector stays as it was for the next request.
+    if (prompt.output !== "scene3d") this.output.set(prompt.output ?? "bitmap");
   }
-  async savePrompt(title: string): Promise<boolean> {
+  async savePrompt(title: string, output: PromptOutput = this.result()): Promise<boolean> {
     try {
-      return await this.storePrompts(savePrompt(this.saved(), { title, prompt: this.prompt(), action: this.action(), creativity: this.creativity(), output: this.result() }, () => crypto.randomUUID()), "The prompt was saved.");
+      return await this.storePrompts(savePrompt(this.saved(), { title, prompt: this.prompt(), action: this.action(), creativity: this.creativity(), output }, () => crypto.randomUUID()), "The prompt was saved.");
     } catch (error) {
       this.outcome.set({ ok: false, text: (error as Error).message });
       return false;

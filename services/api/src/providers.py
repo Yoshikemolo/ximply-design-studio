@@ -140,7 +140,7 @@ class Provider(Protocol):
     def edit_image(self, token: str, images: list[bytes], prompt: str, transparent: bool, on_model: OnModel | None = None, size: Surface | None = None, quality: Quality = 'balanced') -> bytes: ...
     def vectorize(self, token: str, image: bytes, prompt: str, temperature: float, on_model: OnModel | None = None) -> str: ...
     def plan(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict: ...
-    def build3d(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict: ...
+    def build3d(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None, thorough: bool = False) -> dict: ...
 
 
 class NoRedirects(urllib.request.HTTPRedirectHandler):
@@ -444,22 +444,23 @@ class OpenAiProvider(HttpProvider):
     def plan(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
         return self._pooled('text', token, self.text_models, lambda model: plan_from(self._write(model, token, images, prompt)), on_model)
 
-    def build3d(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
+    def build3d(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None, thorough: bool = False) -> dict:
         # JSON mode makes the answer one object; its fields are still checked here (SC-0174).
         return self.longer(lambda: self._pooled('text', token, self.text_models, lambda model: generation_from(
-            self._write(model, token, images, prompt, shaped={'text': {'format': {'type': 'json_object'}}})), on_model))
+            self._write(model, token, images, prompt, shaped={'text': {'format': {'type': 'json_object'}}}, thorough=thorough)), on_model))
 
-    def _write(self, model: str, token: str, images: list[bytes], prompt: str, temperature: float | None = None, shaped: dict | None = None) -> str:
-        content = [{'type': 'input_text', 'text': prompt}, *({'type': 'input_image', 'image_url': png_url(image)} for image in images)]
+    def _write(self, model: str, token: str, images: list[bytes], prompt: str, temperature: float | None = None, shaped: dict | None = None, thorough: bool = False) -> str:
+        detail = {'detail': 'high'} if thorough else {}
+        content = [{'type': 'input_text', 'text': prompt}, *({'type': 'input_image', 'image_url': png_url(image), **detail} for image in images)]
 
         def ask(settings: dict) -> dict:
             return self._json(post(OPENAI + '/responses', {'model': model, **settings, **(shaped or {}), 'input': [{'role': 'user', 'content': content}]},
                                    {'Authorization': 'Bearer ' + token}), MAX_TEXT_ANSWER)
         try:
-            answer = ask({} if temperature is None else {'temperature': temperature})
+            answer = ask({**({} if temperature is None else {'temperature': temperature}), **({'reasoning': {'effort': 'high'}} if thorough else {})})
         except IdentityError as refused:
-            # Reasoning models refuse a temperature; the instruction already carries the creativity.
-            if 'temperature' not in refused.reason:
+            # Reasoning models refuse a temperature, whose instruction already carries the creativity, and the others refuse an effort.
+            if 'temperature' not in refused.reason and not (thorough and 'reasoning' in refused.reason):
                 raise
             answer = ask({})
         text = answer.get('output_text') or ''.join(part.get('text', '') for item in answer.get('output', []) if isinstance(item, dict)
@@ -488,11 +489,12 @@ class AnthropicProvider(HttpProvider):
     def plan(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
         return self._written(token, images, prompt, plan_from, on_model)
 
-    def build3d(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
+    def build3d(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None, thorough: bool = False) -> dict:
         # The skill asks for one JSON object; what comes back is checked field by field (SC-0174).
-        return self.longer(lambda: self._written(token, images, prompt, generation_from, on_model))
+        # Its models think at their middle effort unless asked, and thinking shares the room of the answer.
+        return self.longer(lambda: self._written(token, images, prompt, generation_from, on_model, {'max_tokens': ANTHROPIC_MAX_TOKENS * 2, 'output_config': {'effort': 'high'}} if thorough else {}))
 
-    def _written(self, token: str, images: list[bytes], prompt: str, read: Callable[[str], Any], on_model: OnModel | None) -> Any:
+    def _written(self, token: str, images: list[bytes], prompt: str, read: Callable[[str], Any], on_model: OnModel | None, settings: dict | None = None) -> Any:
         encoded = [base64.b64encode(image).decode() for image in images]
         if any(len(data) > ANTHROPIC_IMAGE_CHARS for data in encoded):
             raise IdentityError(422, 'Claude accepts images of up to 10 MB; choose a smaller selection or another provider')
@@ -500,7 +502,7 @@ class AnthropicProvider(HttpProvider):
 
         def call(model: str) -> Any:
             return read(self._exchange(post(ANTHROPIC + '/messages', {
-                'model': model, 'max_tokens': ANTHROPIC_MAX_TOKENS, 'stream': True, 'messages': [{'role': 'user', 'content': content}]},
+                'model': model, 'max_tokens': ANTHROPIC_MAX_TOKENS, 'stream': True, **(settings or {}), 'messages': [{'role': 'user', 'content': content}]},
                 {'x-api-key': token, 'anthropic-version': ANTHROPIC_VERSION}), self._message))
         return self._pooled('text', token, self.text_models, call, on_model)
 
@@ -593,9 +595,9 @@ class OpenRouterProvider(HttpProvider):
     def plan(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
         return self._written(token, images, prompt, plan_from, on_model)
 
-    def build3d(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
+    def build3d(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None, thorough: bool = False) -> dict:
         # A model that cannot keep to JSON is still checked field by field (SC-0174).
-        return self.longer(lambda: self._written(token, images, prompt, generation_from, on_model, {'response_format': {'type': 'json_object'}}))
+        return self.longer(lambda: self._written(token, images, prompt, generation_from, on_model, {'response_format': {'type': 'json_object'}, **({'reasoning': {'effort': 'high'}} if thorough else {})}))
 
     def _written(self, token: str, images: list[bytes], prompt: str, read: Callable[[str], Any], on_model: OnModel | None, shaped: dict | None = None) -> Any:
         content = [{'type': 'text', 'text': prompt}, *({'type': 'image_url', 'image_url': {'url': png_url(image)}} for image in images)]

@@ -14,8 +14,9 @@ import { newLayer, type Layer } from '../../../packages/domain/src/document';
 import { emptyScene, newNode, validScene } from '../../../packages/domain/src/scene3d';
 import { packNumbers } from '../../../packages/domain/src/space3d';
 import type { Feature3D } from '../../../packages/domain/src/part3d';
-import type { Generation3dRequest, Generation3dResult } from '../../../packages/domain/src/scene3d-generation';
+import type { Generation3dRequest, Generation3dResult, Generation3dViews } from '../../../packages/domain/src/scene3d-generation';
 import type { Pixels } from '../../../packages/domain/src/agent-surfaces';
+import { makeSkins } from '../../../packages/domain/src/skin3d';
 import { translate } from '../src/app/i18n';
 import { ES_GENERATE_3D } from '../src/app/i18n-generate3d';
 
@@ -52,9 +53,11 @@ class TestPixels extends AgentPixelsService {
 }
 class FakeSession {
   requests: Generation3dRequest[] = [];
+  views: () => Promise<string> = async () => { throw new Error('No sides'); };
   answer: () => Promise<unknown> = async () => example();
-  async generate3d(request: Generation3dRequest, _signal?: AbortSignal, onEvent?: (event: { type: 'trying'; model: string }) => void): Promise<Generation3dResult> {
+  async generate3d(request: Generation3dRequest, _signal?: AbortSignal, onEvent?: (event: { type: 'trying'; model: string }) => void): Promise<Generation3dResult | Generation3dViews> {
     this.requests.push(request);
+    if (request.stage === 'views') return { kind: 'views', image: await this.views() };
     onEvent?.({ type: 'trying', model: 'text-model' });
     return { kind: 'scene3d', skill: 1, generation: await this.answer(), provider: request.provider, model: 'text-model' };
   }
@@ -72,6 +75,7 @@ function setup(layers: Layer[], selected: string[], active: ProviderId | null = 
   // The solid kernel is stood in for: a part becomes one triangle, and a feature named "bevel" fails.
   const modeling = {
     render: vi.fn(async () => undefined),
+    sheet: vi.fn(async () => 'data:image/png;base64,AAAA'),
     partMesh: vi.fn(async (features: Feature3D[]) => ({ mesh: { positions: packNumbers([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: packNumbers([0, 1, 2], 'index') }, failed: features.filter((feature) => feature.id === 'bevel').map((feature) => feature.id) })),
   };
   const service = new Generate3dService(editor, session as unknown as SessionService, providers, new TestPixels(), modeling as unknown as ModelingService);
@@ -102,7 +106,7 @@ describe('generating', () => {
   it('sends the picture of the selection and adds a new 3D object with one group, as one step', async () => {
     const { editor, session, modeling, service } = setup([rect('a', 100, 100, 50, 100, '#ff0000', { name: 'Red half' }), rect('b', 150, 100, 50, 100, '#0000ff')], ['a', 'b']);
     const before = editor.document();
-    const id = await service.generate({ prompt: '  a lamp  ' });
+    const id = await service.generate({ prompt: '  a lamp  ', quality: 'fast' });
     expect(id).toBeTruthy();
     const [request] = session.requests;
     expect(request.provider).toBe('anthropic');
@@ -181,11 +185,66 @@ describe('generating', () => {
   });
 });
 
+describe('with sides and corrections', () => {
+  const picture = () => { const canvas = createCanvas(120, 80), context = canvas.getContext('2d'); context.fillStyle = '#336699'; context.fillRect(10, 10, 30, 60); return canvas.toDataURL('image/png'); };
+  const answer = (name: string) => ({ format: 'xds-scene3d-generation', version: 3, name, sides: [{ side: 'front', picture: 'views', crop: [0, 0, 400, 1000] }], materials: [{ id: 'm', name: 'Fur', color: '#336699', projected: true, relief: 0.2 }],
+    pieces: [{ id: 'a', name, material: 'm', shape: { type: 'sculpt', color: '#336699', detail: 24, forms: [{ kind: 'ball', at: [0, 0, 0], radii: [0.3, 0.6, 0.3] }] } }] });
+  function ready(quality: 'fast' | 'balanced' | 'best', provider: 'openai' | 'anthropic' = 'openai') {
+    const made = setup([rect('a', 0, 0, 40, 40, '#00ff00')], ['a'], provider);
+    made.service.skins = async (bodies, sides, size) => makeSkins(bodies, sides, Math.min(size, 256));
+    let count = 0;
+    made.session.views = async () => picture();
+    made.session.answer = async () => answer(`Try ${++count}`);
+    return { ...made, run: () => made.service.generate({ quality }) };
+  }
+  it('asks as many times as the quality says, and passes on what each stage needs', async () => {
+    const best = ready('best'), id = await best.run();
+    expect(best.session.requests.map((request) => request.stage)).toEqual(['views', 'build', 'review', 'review']);
+    expect(best.session.requests.map((request) => [!!request.viewsPng, !!request.renderPng, request.previous?.includes('Try') ?? false])).toEqual([[false, false, false], [true, false, false], [true, true, true], [true, true, true]]);
+    const scene = best.editor.document().layers.find((layer) => layer.id === id)!.scene3d!, node = scene.nodes.find((item) => item.name === 'Try 3')!;
+    expect(validScene(scene)).toBe(true);
+    const material = scene.materials.find((item) => item.id === node.material)!, skin = await decode(scene.textures.find((item) => item.id === material.maps.color)!.source);
+    expect([skin.width, !!material.maps.normal]).toEqual([256, true]);
+    // The blue of the drawing, and none of the clear background, covers the skin.
+    const middle = Array.from({ length: 256 * 256 }, (_, at) => Array.from(skin.data.slice(at * 4, at * 4 + 4))).filter((pixel) => pixel[3] === 255 && pixel[2] > 0);
+    expect(middle.length).toBeGreaterThan(1000);
+    expect(middle.filter((pixel) => Math.abs(pixel[2] - 0x99) >= 14).slice(0, 5)).toEqual([]);
+    const fast = ready('fast');
+    await fast.run();
+    expect(fast.session.requests.map((request) => request.stage)).toEqual(['build']);
+    const balanced = ready('balanced');
+    await balanced.run();
+    expect(balanced.session.requests.map((request) => request.stage)).toEqual(['views', 'build', 'review']);
+  });
+  it('goes on without the sides or the correction that fails, and says so', async () => {
+    const one = ready('balanced');
+    one.session.views = async () => { throw new Error('Refused'); };
+    expect(await one.run()).toBeTruthy();
+    expect(one.service.message()).toEqual({ ok: true, text: 'The 3D object was added, but its sides could not be drawn, so it was built from the picture alone.' });
+    const two = ready('best');
+    let count = 0;
+    two.session.answer = async () => { if (count++) throw new Error('Busy'); return answer('First'); };
+    const id = await two.run();
+    expect(two.editor.document().layers.find((layer) => layer.id === id)!.scene3d!.nodes[1].name).toBe('First');
+    expect(two.service.message()).toEqual({ ok: true, text: 'The 3D object was added without its last correction, which could not be made.' });
+  });
+  it('adds nothing when it is cancelled between stages', async () => {
+    const one = ready('best'), before = one.editor.document();
+    one.modeling.sheet.mockImplementation(async () => { one.service.cancel(); return 'data:image/png;base64,AAAA'; });
+    one.session.answer = async () => { if (one.modeling.sheet.mock.calls.length) throw new Error('aborted'); return answer('First'); };
+    expect(await one.run()).toBeNull();
+    expect(one.service.message()).toEqual({ ok: false, text: 'The request was cancelled.' });
+    expect(one.editor.document()).toBe(before);
+  });
+});
+
 describe('words of the command', () => {
   it('has Spanish for every message of the command and of its route', () => {
     const texts = [...readFileSync('apps/web/src/app/generate3d.service.ts', 'utf8').matchAll(/"([A-Z][^"]*\.)"/g),
       ...readFileSync('services/api/src/scene_generation.py', 'utf8').matchAll(/IdentityError\(502, '([^']+)'\)/g)].map((match) => match[1]);
-    expect(texts.length).toBeGreaterThan(8);
+    const panel = readFileSync('apps/web/src/app/app.component.ts', 'utf8').split('readonly generate3dPhases')[1].split('generate3dModelNote')[0];
+    texts.push(...[...panel.matchAll(/: "([A-Z][^"]*)"/g)].map((match) => match[1]));
+    expect(texts.length).toBeGreaterThan(18);
     for (const text of texts) expect(ES_GENERATE_3D[text] ?? (translate(text, 'es') === text ? undefined : text), text).toBeTruthy();
     expect(ES_GENERATE_3D['Generate 3D object from selection']).toBe('Generar objeto 3D a partir de la selección');
   });

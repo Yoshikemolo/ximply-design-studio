@@ -1,11 +1,78 @@
 {
-  "currentVersion": "0.38.0",
+  "currentVersion": "0.39.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.39.0",
+      "date": "2026-12-27",
+      "summary": "3D objects from a picture have sculpted bodies of one skin, exact hard parts and textures laid on from every side, and are corrected against the picture",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Generating a 3D object builds soft things, such as animals, people, plants or cloth, as one continuous sculpted mesh, and hard things as parts with real edges, instead of basic shapes laid over each other. Nobody has to say which is which: the model works it out from the picture (SC-0197)."
+        },
+        {
+          "type": "Feature",
+          "description": "The object is first drawn from its sides, and those drawings are laid on the mesh as its texture, with small relief when the surface has it. This needs a provider that paints pictures; with the others the picture itself is used."
+        },
+        {
+          "type": "Feature",
+          "description": "What was built is photographed from its sides and sent back to be compared with the picture and corrected."
+        },
+        {
+          "type": "Feature",
+          "description": "Eyes, collars, buttons and other pieces that lie on a body are placed exactly on its skin."
+        },
+        {
+          "type": "Feature",
+          "description": "Generated objects can use the ready materials of the collection, such as glass, wood or brushed metal."
+        },
+        {
+          "type": "Feature",
+          "description": "A default saved prompt, Image to 3D generation, selects the 3D result with words that fit any picture (SC-0152)."
+        },
+        {
+          "type": "Improvement",
+          "description": "The 3D result has its own Quality in the tools panel, which says how many requests it makes: about one, three or four. The progress says which step it is on."
+        },
+        {
+          "type": "Improvement",
+          "description": "Models that can think longer are asked to when the quality is Balanced or Best."
+        },
+        {
+          "type": "Improvement",
+          "description": "Colours of generated objects are matched to the light of a new scene, which made them look washed out."
+        },
+        {
+          "type": "Improvement",
+          "description": "A saved prompt keeps the 3D result too."
+        },
+        {
+          "type": "Security",
+          "description": "Every answer goes on being checked field by field in the server and in the editor, with limits for bodies, tones and sides. The drawing of the sides and the picture of the result go only to the provider in use, on the same request of the person."
+        },
+        {
+          "type": "Engineering",
+          "description": "Format version 3 and skill version 4 of generated objects; answers in versions 1 and 2 are still read. The server and the editor have to be updated together."
+        },
+        {
+          "type": "Engineering",
+          "description": "`POST /api/ai/generate-3d` takes a stage: drawing the sides, building or reviewing."
+        },
+        {
+          "type": "Engineering",
+          "description": "A list of saved prompts that holds the 3D result cannot be read by an earlier server."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.39.0.md",
+      "source": "doc/changelog/0.39.0.md"
+    },
     {
       "version": "0.38.0",
       "date": "2026-12-27",

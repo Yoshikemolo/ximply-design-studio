@@ -5,6 +5,7 @@ Application data and bundled Markdown are generated; do not edit them.
 
 [Unreleased](doc/changelog/Unreleased.md)
 
+- [0.39.0 — 3D objects from a picture have sculpted bodies of one skin, exact hard parts and textures laid on from every side, and are corrected against the picture](doc/changelog/0.39.0.md)
 - [0.38.0 — A collection of 75 materials in twelve families, most of them with procedural patterns, faster views, and views that follow their camera](doc/changelog/0.38.0.md)
 - [0.37.0 — Pictures and bitmaps of the clipboard are pasted, and files of the desktop dropped, on the canvas of Drawing, Retouching and 3D Modeling](doc/changelog/0.37.0.md)
 - [0.36.0 — Subdivision surface and Decimate stay as modifiers of a piece, to be adjusted, turned off, moved, applied or removed at any time](doc/changelog/0.36.0.md)

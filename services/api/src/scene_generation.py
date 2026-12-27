@@ -17,9 +17,11 @@ from .identity import IdentityError
 from .scene3d import Real
 
 LOG = logging.getLogger('xds.agent_tools')
-SKILL_VERSION = 3
-FORMAT_VERSION = 2
+SKILL_VERSION = 4
+FORMAT_VERSION = 3
 SKILL_PATH = Path(__file__).resolve().parent / 'skills' / f'scene3d-from-drawing.v{SKILL_VERSION}.md'
+VIEWS_PATH = SKILL_PATH.with_name('scene3d-views.v1.md')
+REVIEW_PATH = SKILL_PATH.with_name('scene3d-review.v1.md')
 FORMAT = 'xds-scene3d-generation'
 
 MAX_ANSWER_CHARS = 2_000_000
@@ -35,6 +37,11 @@ MAX_MESH_CORNERS = 5000
 MAX_MESH_TRIANGLES = 10000
 MAX_TOTAL_POINTS = 50000
 MAX_PARTS = 24
+MAX_SCULPTS = 40
+MAX_FORMS = 160
+MAX_LIMB_POINTS = 40
+MAX_PAINT = 60
+MAX_SIDES = 6
 MAX_FEATURES = 40
 MAX_SECTIONS = 20
 MAX_PICKED = 200
@@ -395,7 +402,69 @@ def step_points(step: BaseModel) -> int:
     return 1
 
 
-Shape = Annotated[Box | Sphere | Cylinder | Torus | Capsule | Plane | Extrude | Lathe | Sweep | Mesh | Part, Field(discriminator='type')]
+class FormBase(Strict):
+    op: Literal['add', 'carve'] = 'add'
+    blend: Extent = 0
+    mirror: Flag = False
+    color: Color | None = None
+
+
+class BallForm(FormBase):
+    kind: Literal['ball']
+    at: Vector
+    radii: Scale
+    rotation: Turn = [0, 0, 0]
+
+
+class BoxForm(FormBase):
+    kind: Literal['box']
+    at: Vector
+    size: Scale
+    round: Extent = 0
+    rotation: Turn = [0, 0, 0]
+
+
+class LimbForm(FormBase):
+    kind: Literal['limb']
+    path: points(3, 2, MAX_LIMB_POINTS)
+    radii: Annotated[list[Size], Field(min_length=2, max_length=MAX_LIMB_POINTS)]
+    flat: Annotated[Real, Field(ge=0.05, le=1)] = 1
+    facing: Vector = [0, 0, 1]
+
+    @model_validator(mode='after')
+    def measured(self):
+        if len(self.radii) != len(self.path) // 3:
+            raise ValueError('A limb needs one radius for each point of its path')
+        if length(self.facing) < 1e-6:
+            raise ValueError('A direction cannot be zero')
+        return self
+
+
+class Paint(Strict):
+    at: Vector
+    radii: Scale
+    color: Color
+    rotation: Turn = [0, 0, 0]
+    soft: Extent = 0.02
+    mirror: Flag = False
+
+
+class Sculpt(Strict):
+    """An organic body (format version 3, SC-0197): forms that melt into one skin, and the tones painted on it."""
+    type: Literal['sculpt']
+    color: Color
+    detail: Annotated[Real, Field(ge=24, le=160)] = 100
+    forms: Annotated[list[Annotated[BallForm | BoxForm | LimbForm, Field(discriminator='kind')]], Field(min_length=1, max_length=MAX_FORMS)]
+    paint: Annotated[list[Paint], Field(max_length=MAX_PAINT)] = []
+
+    @model_validator(mode='after')
+    def solid(self):
+        if all(form.op == 'carve' for form in self.forms):
+            raise ValueError('A body needs a form that adds')
+        return self
+
+
+Shape = Annotated[Box | Sphere | Cylinder | Torus | Capsule | Plane | Extrude | Lathe | Sweep | Mesh | Part | Sculpt, Field(discriminator='type')]
 
 
 class Material(Strict):
@@ -410,11 +479,12 @@ class Material(Strict):
     transmission: Unit = 0
     doubleSided: Flag = False
     texture: Ident | None = None
+    projected: Flag | None = None
+    relief: Unit | None = None
+    ready: Ident | None = None
 
 
-class Texture(Strict):
-    id: Ident
-    name: Name
+class Cropped(Strict):
     crop: Annotated[list[Real], Field(min_length=4, max_length=4)]
 
     @model_validator(mode='after')
@@ -423,6 +493,24 @@ class Texture(Strict):
         if not (0 <= x <= 1000 and 0 <= y <= 1000 and width >= 1 and height >= 1 and x + width <= 1000 and y + height <= 1000):
             raise ValueError('A crop box must lie inside the picture')
         return self
+
+
+class Texture(Cropped):
+    id: Ident
+    name: Name
+
+
+class Side(Cropped):
+    """Where one of the pictures sent shows the object straight from a side."""
+    side: Literal['front', 'right', 'back', 'left', 'top']
+    picture: Literal['selection', 'views']
+    mirrored: Flag = False
+
+
+class Seat(Strict):
+    """The sculpted body a piece lies on, and how deep below its skin."""
+    on: Ident
+    sink: Coordinate = 0
 
 
 class Piece(Strict):
@@ -436,6 +524,7 @@ class Piece(Strict):
     material: Ident | None = None
     smooth: Flag | None = None
     shape: Shape | None = None
+    seat: Seat | None = None
 
 
 def shape_points(shape: BaseModel | None) -> int:
@@ -450,6 +539,8 @@ def shape_points(shape: BaseModel | None) -> int:
         return len(shape.positions) // 3 + len(shape.indices) // 3
     if isinstance(shape, Part):
         return sum(step_points(step) for step in shape.features)
+    if isinstance(shape, Sculpt):
+        return sum(len(form.radii) if isinstance(form, LimbForm) else 1 for form in shape.forms) + len(shape.paint)
     return 0
 
 
@@ -467,6 +558,7 @@ class Generation(Strict):
     materials: Annotated[list[Material], Field(max_length=MAX_MATERIALS)] = []
     textures: Annotated[list[Texture], Field(max_length=MAX_TEXTURES)] = []
     pieces: Annotated[list[Piece], Field(min_length=1, max_length=MAX_PIECES)]
+    sides: Annotated[list[Side], Field(max_length=MAX_SIDES)] = []
 
     @model_validator(mode='after')
     def linked(self):
@@ -481,6 +573,9 @@ class Generation(Strict):
                 raise ValueError('A piece names a material that does not exist')
             if piece.parent is not None and piece.parent not in pieces:
                 raise ValueError('A piece hangs from a piece that does not exist')
+        bodies = {piece.id for piece in self.pieces if isinstance(piece.shape, Sculpt)}
+        if any(piece.seat is not None and (piece.seat.on == piece.id or piece.seat.on not in bodies) for piece in self.pieces):
+            raise ValueError('A piece can only lie on a sculpted body')
         for piece in self.pieces:
             depth, at = 0, piece.parent
             while at is not None:
@@ -493,6 +588,10 @@ class Generation(Strict):
         parts = sum(isinstance(piece.shape, Part) for piece in self.pieces)
         if parts > MAX_PARTS or (parts and self.version < 2):
             raise ValueError(f'At most {MAX_PARTS} pieces can be parts, and only in version 2 of the format')
+        sculpts = sum(isinstance(piece.shape, Sculpt) for piece in self.pieces)
+        newer = sculpts or self.sides or any(material.model_fields_set & {'projected', 'relief', 'ready'} for material in self.materials)
+        if sculpts > MAX_SCULPTS or (newer and self.version < 3):
+            raise ValueError(f'At most {MAX_SCULPTS} pieces can be sculpted bodies, and only in version 3 of the format')
         return self
 
 
@@ -522,9 +621,23 @@ def generation_from(text: str) -> dict:
     return generation.model_dump(exclude_none=True)
 
 
-def generation_instruction(prompt: str) -> str:
-    """The skill, then the user's words, which only say what to build."""
-    parts = [skill_text(), 'Image 1 is the illustration the user selected.']
-    if prompt.strip():
-        parts.append('Instruction of the user: ' + prompt.strip())
+def spoken(prompt: str) -> list[str]:
+    return ['Instruction of the user: ' + prompt.strip()] if prompt.strip() else []
+
+
+def views_instruction(prompt: str) -> str:
+    """How to draw the sides of the object, before it is modelled (SC-0197)."""
+    return '\n\n'.join([VIEWS_PATH.read_text(encoding='utf-8'), *spoken(prompt)])
+
+
+def generation_instruction(prompt: str, views: bool = False, previous: str | None = None) -> str:
+    """The skill, then which pictures go with it and the user's words, which only say what to build."""
+    parts = [skill_text(), 'Image 1 ("selection") is the illustration the user selected.']
+    if views:
+        parts.append('Image 2 ("views") shows the same object straight from its sides, drawn for you to measure from.')
+    else:
+        parts.append('There is no picture of the sides: infer them from image 1.')
+    parts += spoken(prompt)
+    if previous is not None:
+        parts += [REVIEW_PATH.read_text(encoding='utf-8').replace('{image}', 'Image 3' if views else 'Image 2'), 'Your previous answer:\n' + previous]
     return '\n\n'.join(parts)

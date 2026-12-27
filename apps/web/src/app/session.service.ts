@@ -1,7 +1,7 @@
 import { Injectable, computed, signal } from "@angular/core";
 import { AgentEvent, AgentRequest, AgentResult, SavedPrompt } from "../../../../packages/domain/src/agent-prompts";
 import { DataPolicy, ProviderId, ProviderList } from "../../../../packages/domain/src/agent-providers";
-import type { Generation3dRequest, Generation3dResult } from "../../../../packages/domain/src/scene3d-generation";
+import type { Generation3dRequest, Generation3dResult, Generation3dViews } from "../../../../packages/domain/src/scene3d-generation";
 
 /**
  * Sign-in with Keycloak and the licence of advanced mode (FEAT-0032, ADR-0012, ADR-0041).
@@ -313,8 +313,8 @@ export class SessionService {
     return this.streamed<AgentResult>("/api/ai/generate", request, signal, onEvent);
   }
   /** Generate 3D object from selection (SC-0174): the same path to the model, for a 3D object. */
-  generate3d(request: Generation3dRequest, signal?: AbortSignal, onEvent?: (event: AgentEvent) => void): Promise<Generation3dResult> {
-    return this.streamed<Generation3dResult>("/api/ai/generate-3d", request, signal, onEvent);
+  generate3d(request: Generation3dRequest, signal?: AbortSignal, onEvent?: (event: AgentEvent) => void): Promise<Generation3dResult | Generation3dViews> {
+    return this.streamed<Generation3dResult | Generation3dViews>("/api/ai/generate-3d", request, signal, onEvent);
   }
   private async streamed<T>(path: string, request: unknown, signal?: AbortSignal, onEvent?: (event: AgentEvent) => void): Promise<T> {
     // The answer streams one JSON object per line: the models tried, heartbeats while the model

@@ -1,15 +1,17 @@
 // @vitest-environment happy-dom
 import '@angular/compiler';
+import { signal } from '@angular/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { createCanvas } from '@napi-rs/canvas';
 import { EditorService } from '../src/app/editor.service';
 import { AgentToolsService, describe as describeRequest } from '../src/app/agent-tools.service';
 import { AgentProvidersService } from '../src/app/agent-providers.service';
+import { translate } from '../src/app/i18n';
 import type { SessionService } from '../src/app/session.service';
 import type { ProviderId } from '../../../packages/domain/src/agent-providers';
 import { newLayer, type Layer } from '../../../packages/domain/src/document';
-import type { AgentRequest, AgentResult, SavedPrompt } from '../../../packages/domain/src/agent-prompts';
+import { DEFAULT_PROMPTS, type AgentRequest, type AgentResult, type SavedPrompt } from '../../../packages/domain/src/agent-prompts';
 
 beforeEach(() => {
   localStorage.clear();
@@ -315,6 +317,27 @@ describe('bitmap or vector result (FEAT-0029, SC-0157)', () => {
     tools.output.set('bitmap');
     tools.usePrompt(session.stored[0]);
     expect(tools.output()).toBe('vector');
+  });
+
+  it('selects the 3D result with the prompt for it, saves it, and leaves it with any other', async () => {
+    const { AppComponent } = await import('../src/app/app.component');
+    const { session, tools } = setup([], []);
+    const app = Object.assign(Object.create(AppComponent.prototype), { agent: tools, agent3d: signal(false), libraryOpen: signal(true), promptTitle: signal('My 3D') });
+    const shipped = tools.library().find((prompt) => prompt.id === 'default-image-to-3d')!;
+    tools.action.set('style'); tools.output.set('vector');
+    app.useLibraryPrompt(shipped);
+    expect([app.agent3d(), app.libraryOpen(), tools.action(), tools.prompt()]).toEqual([true, false, 'free', shipped.prompt]);
+    expect(tools.output()).toBe('vector');
+    await app.saveAgentPrompt();
+    expect(session.stored[0]).toMatchObject({ title: 'My 3D', output: 'scene3d' });
+    app.useLibraryPrompt(tools.library().find((prompt) => prompt.id === 'default-watercolour')!);
+    expect([app.agent3d(), tools.output()]).toEqual([false, 'bitmap']);
+    app.useLibraryPrompt(tools.library().find((prompt) => prompt.title === 'My 3D')!);
+    expect(app.agent3d()).toBe(true);
+  });
+
+  it('shows the title of every default in Spanish', () => {
+    for (const { title } of DEFAULT_PROMPTS) expect(translate(title, 'es'), title).not.toBe(title);
   });
 });
 

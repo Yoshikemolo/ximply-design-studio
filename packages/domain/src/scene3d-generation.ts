@@ -2,20 +2,24 @@ import { emptyScene, freeName, Material3D, Mesh3D, newMaterial, newNode, Node3D,
 import { localMatrix, packNumbers, quatFromDegrees } from "./space3d";
 import type { BodyShape, EdgeQuery, Feature3D, Operation, SketchPlane } from "./part3d";
 import type { Box } from "./rasterize";
+import { rgbOf, type Sculpt, type SculptForm } from "./sculpt3d";
+import { type SideName, toScreen } from "./project3d";
+import { fitGraph } from "./material-graph";
+import { READY_MATERIALS } from "./material-library";
 
 /**
  * Generate 3D object from selection (SC-0174): the format a model answers in, as the versioned
- * skill services/api/src/skills/scene3d-from-drawing.v3.md describes it, and how an answer
+ * skill services/api/src/skills/scene3d-from-drawing.v4.md describes it, and how an answer
  * becomes pieces of a scene. The service checks the same rules (services/api/src/scene_generation.py);
  * the editor checks them again, since an answer is untrusted data: it is read as JSON only,
  * nothing in it is run or fetched, and words inside it are only names.
  */
 export const GENERATION_FORMAT = "xds-scene3d-generation";
-/** The version of the format the skill asks for; answers in version 1, without parts, are still read. */
-export const GENERATION_SKILL = 2;
+/** The version of the format the skill asks for; answers in versions 1 and 2, without sculpted bodies, are still read. */
+export const GENERATION_SKILL = 3;
 export const GENERATION_LIMITS = {
   pieces: 200, materials: 64, textures: 16, depth: 16, outlines: 16, holes: 16, outlinePoints: 500, pathPoints: 500, parts: 24, features: 40, sections: 20, picked: 200,
-  meshCorners: 5000, meshTriangles: 10000, totalPoints: 50000, name: 80, reach: 1000, least: 0.0001,
+  sculpts: 40, forms: 160, limbPoints: 40, paint: 60, sides: 6, meshCorners: 5000, meshTriangles: 10000, totalPoints: 50000, name: 80, reach: 1000, least: 0.0001,
 } as const;
 
 export type GeneratedShape =
@@ -30,20 +34,33 @@ export type GeneratedShape =
   | { type: "sweep"; path: number[]; radius: number; closed: boolean }
   | { type: "mesh"; positions: number[]; indices: number[] }
   /** A parametric part (format version 2): features the solid kernel builds, in the coordinates of the piece. */
-  | { type: "part"; features: Feature3D[] };
+  | { type: "part"; features: Feature3D[] }
+  /** An organic body (format version 3, SC-0197): forms that melt into one skin. */
+  | ({ type: "sculpt" } & Sculpt);
 export interface GeneratedMaterial {
   id: string; name: string; color: string; metalness: number; roughness: number; opacity: number; emissive: string; emissiveIntensity: number;
   transmission: number; doubleSided: boolean; texture?: string;
+  /** Its colour is laid on from the pictures of the sides, and how deep the marks of those pictures look. */
+  projected?: boolean; relief?: number;
+  /** A material of the collection of the editor, by its id (SC-0195). */
+  ready?: string;
 }
+/** Where one of the pictures sent shows the object straight from a side: a box in thousandths of that picture. */
+export interface GeneratedSide { side: SideName; picture: "selection" | "views"; crop: [number, number, number, number]; mirrored: boolean }
 /** A region of the picture sent, in thousandths of its width and height from its top left corner. */
 export interface GeneratedTexture { id: string; name: string; crop: [number, number, number, number] }
 export interface GeneratedPiece {
   id: string; name: string; parent: string | null; position: Vec3; rotation: Vec3; scale: Vec3; pivot: Vec3; material?: string; smooth?: boolean; shape?: GeneratedShape;
+  /** The sculpted body it lies on, and how deep below its skin: the editor finds the exact place. */
+  seat?: { on: string; sink: number };
 }
-export interface Generation { format: typeof GENERATION_FORMAT; version: 1 | 2; name: string; materials: GeneratedMaterial[]; textures: GeneratedTexture[]; pieces: GeneratedPiece[] }
+export interface Generation { format: typeof GENERATION_FORMAT; version: 1 | 2 | 3; name: string; materials: GeneratedMaterial[]; textures: GeneratedTexture[]; pieces: GeneratedPiece[]; sides: GeneratedSide[] }
 
 /** What the editor sends, and what the service answers. */
-export interface Generation3dRequest { provider?: string; dataPolicy?: string; prompt: string; selectionPng: string }
+export interface Generation3dRequest { provider?: string; dataPolicy?: string; prompt: string; selectionPng: string;
+  /** Drawing the sides of the object, building it, or correcting what was built (SC-0197). */
+  stage?: "views" | "build" | "review"; quality?: "fast" | "balanced" | "best"; viewsPng?: string; renderPng?: string; previous?: string }
+export interface Generation3dViews { kind: "views"; image: string; provider?: string; model?: string }
 export interface Generation3dResult { kind: "scene3d"; skill: number; generation: unknown; provider?: string; model?: string }
 
 /** Why an answer cannot be used, with where the problem is. */
@@ -301,8 +318,33 @@ function shapeOf(value: unknown, where: string, version: number): GeneratedShape
     case "part":
       if (version < 2) fail(`${where}.type`, "Parts are part of version 2 of the format");
       return partOf(value, where);
+    case "sculpt":
+      if (version < 3) fail(`${where}.type`, "Sculpted bodies are part of version 3 of the format");
+      return sculptOf(value, where);
     default: return fail(`${where}.type`, "This shape is not part of the format");
   }
+}
+/** An organic body: every form and every tone of its skin. */
+function sculptOf(value: unknown, where: string): Extract<GeneratedShape, { type: "sculpt" }> {
+  const s = object(value, where, ["type", "color", "forms"], ["detail", "paint"]);
+  const none: Vec3 = [0, 0, 0], turn = (item: unknown, at: string) => vec3(item, at, -360, 360), sizes = (item: unknown, at: string) => vec3(item, at, L.least, L.reach);
+  const forms = list(s.forms, `${where}.forms`, 1, L.forms).map((item, index): SculptForm => {
+    const at = `${where}.forms.${index}`, kind = choice((item as Fields | null)?.["kind"], `${at}.kind`, ["ball", "limb", "box"] as const), common = ["op", "blend", "mirror", "color"];
+    const f = object(item, at, kind === "ball" ? ["kind", "at", "radii"] : kind === "box" ? ["kind", "at", "size"] : ["kind", "path", "radii"], [...common, ...(kind === "limb" ? ["flat", "facing"] : kind === "box" ? ["rotation", "round"] : ["rotation"])]);
+    const base = { op: or(f, "op", (v, place) => choice(v, place, ["add", "carve"] as const), "add" as const, at), blend: or(f, "blend", extent, 0, at), mirror: or(f, "mirror", flag, false, at), ...(Object.hasOwn(f, "color") ? { color: color(f.color, `${at}.color`) } : {}) };
+    if (kind === "ball") return { kind, at: vec3(f.at, `${at}.at`), radii: sizes(f.radii, `${at}.radii`), rotation: or(f, "rotation", turn, none, at), ...base };
+    if (kind === "box") return { kind, at: vec3(f.at, `${at}.at`), size: sizes(f.size, `${at}.size`), round: or(f, "round", extent, 0, at), rotation: or(f, "rotation", turn, none, at), ...base };
+    const path = points(f.path, `${at}.path`, 3, 2, L.limbPoints), radii = list(f.radii, `${at}.radii`, 2, L.limbPoints).map((radius, i) => size(radius, `${at}.radii.${i}`)), facing = or<Vec3>(f, "facing", vec3, [0, 0, 1], at);
+    if (radii.length !== path.length / 3) fail(`${at}.radii`, "A limb needs one radius for each point of its path");
+    if (Math.hypot(...facing) < 1e-6) fail(`${at}.facing`, "A direction cannot be zero");
+    return { kind, path, radii, flat: or(f, "flat", (v, place) => real(v, place, 0.05, 1), 1, at), facing, ...base };
+  });
+  if (!forms.some((form) => form.op === "add")) fail(`${where}.forms`, "A body needs a form that adds");
+  const paint = or(s, "paint", (items, at) => list(items, at, 0, L.paint).map((item, index) => {
+    const place = `${at}.${index}`, p = object(item, place, ["at", "radii", "color"], ["rotation", "soft", "mirror"]);
+    return { at: vec3(p.at, `${place}.at`), radii: sizes(p.radii, `${place}.radii`), rotation: or(p, "rotation", turn, none, place), color: color(p.color, `${place}.color`), soft: or(p, "soft", extent, 0.02, place), mirror: or(p, "mirror", flag, false, place) };
+  }), [], where);
+  return { type: "sculpt", color: color(s.color, `${where}.color`), detail: or(s, "detail", (v, at) => real(v, at, 24, 160), 100, where), forms, paint };
 }
 /** How many points a shape carries, which bounds the work of building it. */
 function shapePoints(shape: GeneratedShape | undefined): number {
@@ -312,6 +354,7 @@ function shapePoints(shape: GeneratedShape | undefined): number {
     case "sweep": return shape.path.length / 3;
     case "mesh": return shape.positions.length / 3 + shape.indices.length / 3;
     case "part": return shape.features.reduce((sum, feature) => sum + featurePoints(feature), 0);
+    case "sculpt": return shape.forms.reduce((sum, form) => sum + (form.kind === "limb" ? form.radii.length : 1), shape.paint.length);
     default: return 0;
   }
 }
@@ -321,34 +364,49 @@ function unique(items: readonly { id: string }[], where: string): Set<string> {
   return ids;
 }
 
+function seatOf(value: unknown, where: string): { on: string; sink: number } {
+  const seat = object(value, where, ["on"], ["sink"]);
+  return { on: ident(seat.on, `${where}.on`), sink: or(seat, "sink", (v, at) => real(v, at, -L.reach, L.reach), 0, where) };
+}
+/** The light of a new scene makes colours look brighter than they are, so colours taken from how a thing looks are toned down. */
+const SCENE_LIGHT = 0.6;
+function asSeen(hex: string): string {
+  return `#${rgbOf(hex).map((part) => toScreen(part * SCENE_LIGHT).toString(16).padStart(2, "0")).join("")}`;
+}
+function cropBox(value: unknown, where: string): [number, number, number, number] {
+  const [x, y, width, height] = list(value, where, 4, 4).map((part, at) => real(part, `${where}.${at}`, 0, 1000));
+  if (width < 1 || height < 1 || x + width > 1000 || y + height > 1000) fail(where, "A crop box must lie inside the picture");
+  return [x, y, width, height];
+}
 /** Reads an answer strictly: known fields, bounded numbers, plain names, and links that lead somewhere without going round. */
 export function parseGeneration(value: unknown): Generation {
-  const top = object(value, "root", ["format", "version", "name", "pieces"], ["materials", "textures"]);
+  const top = object(value, "root", ["format", "version", "name", "pieces"], ["materials", "textures", "sides"]);
   if (top.format !== GENERATION_FORMAT) fail("root.format", "This is not a generation of XDS");
-  if (top.version !== 1 && top.version !== GENERATION_SKILL) fail("root.version", "This version of the format is not known");
-  const version = top.version as 1 | 2;
+  if (top.version !== 1 && top.version !== 2 && top.version !== GENERATION_SKILL) fail("root.version", "This version of the format is not known");
+  const version = top.version as 1 | 2 | 3;
+
   const textures = or(top, "textures", (items, where) => list(items, where, 0, L.textures), [], "root").map((item, index): GeneratedTexture => {
     const where = `textures.${index}`, texture = object(item, where, ["id", "name", "crop"], []);
-    const [x, y, width, height] = list(texture.crop, `${where}.crop`, 4, 4).map((part, at) => real(part, `${where}.crop.${at}`, 0, 1000));
-    if (width < 1 || height < 1 || x + width > 1000 || y + height > 1000) fail(`${where}.crop`, "A crop box must lie inside the picture");
-    return { id: ident(texture.id, `${where}.id`), name: name(texture.name, `${where}.name`), crop: [x, y, width, height] };
+    return { id: ident(texture.id, `${where}.id`), name: name(texture.name, `${where}.name`), crop: cropBox(texture.crop, `${where}.crop`) };
   });
   const materials = or(top, "materials", (items, where) => list(items, where, 0, L.materials), [], "root").map((item, index): GeneratedMaterial => {
-    const where = `materials.${index}`, m = object(item, where, ["id", "name", "color"], ["metalness", "roughness", "opacity", "emissive", "emissiveIntensity", "transmission", "doubleSided", "texture"]);
+    const where = `materials.${index}`, m = object(item, where, ["id", "name", "color"], ["metalness", "roughness", "opacity", "emissive", "emissiveIntensity", "transmission", "doubleSided", "texture", ...(version < 3 ? [] : ["projected", "relief", "ready"])]);
     return {
       id: ident(m.id, `${where}.id`), name: name(m.name, `${where}.name`), color: color(m.color, `${where}.color`), metalness: or(m, "metalness", unit, 0, where), roughness: or(m, "roughness", unit, 0.5, where),
       opacity: or(m, "opacity", unit, 1, where), emissive: or(m, "emissive", color, "#000000", where), emissiveIntensity: or(m, "emissiveIntensity", (v, at) => real(v, at, 0, 10), 1, where),
       transmission: or(m, "transmission", unit, 0, where), doubleSided: or(m, "doubleSided", flag, false, where), ...(Object.hasOwn(m, "texture") ? { texture: ident(m.texture, `${where}.texture`) } : {}),
+      ...(Object.hasOwn(m, "projected") ? { projected: flag(m.projected, `${where}.projected`) } : {}), ...(Object.hasOwn(m, "relief") ? { relief: unit(m.relief, `${where}.relief`) } : {}), ...(Object.hasOwn(m, "ready") ? { ready: ident(m.ready, `${where}.ready`) } : {}),
     };
   });
   const pieces = list(top.pieces, "pieces", 1, L.pieces).map((item, index): GeneratedPiece => {
-    const where = `pieces.${index}`, p = object(item, where, ["id", "name"], ["parent", "position", "rotation", "scale", "pivot", "material", "smooth", "shape"]);
+    const where = `pieces.${index}`, p = object(item, where, ["id", "name"], ["parent", "position", "rotation", "scale", "pivot", "material", "smooth", "shape", ...(version < 3 ? [] : ["seat"])]);
     const parent = Object.hasOwn(p, "parent") && p.parent !== null ? ident(p.parent, `${where}.parent`) : null;
     return {
       id: ident(p.id, `${where}.id`), name: name(p.name, `${where}.name`), parent, position: or(p, "position", vec3, [0, 0, 0], where),
       rotation: or(p, "rotation", (v, at) => vec3(v, at, -360, 360), [0, 0, 0], where), scale: or(p, "scale", (v, at) => vec3(v, at, L.least, L.reach), [1, 1, 1], where),
       pivot: or(p, "pivot", vec3, [0, 0, 0], where), ...(Object.hasOwn(p, "material") ? { material: ident(p.material, `${where}.material`) } : {}),
       ...(Object.hasOwn(p, "smooth") ? { smooth: flag(p.smooth, `${where}.smooth`) } : {}), ...(Object.hasOwn(p, "shape") ? { shape: shapeOf(p.shape, `${where}.shape`, version) } : {}),
+      ...(Object.hasOwn(p, "seat") ? { seat: seatOf(p.seat, `${where}.seat`) } : {}),
     };
   });
   const textureIds = unique(textures, "textures"), materialIds = unique(materials, "materials"), pieceIds = unique(pieces, "pieces");
@@ -359,6 +417,7 @@ export function parseGeneration(value: unknown): Generation {
     if (piece.parent !== null && !pieceIds.has(piece.parent)) fail(`pieces.${index}.parent`, "This piece does not exist");
   });
   pieces.forEach((piece, index) => {
+    if (piece.seat && (piece.seat.on === piece.id || pieces.find((other) => other.id === piece.seat!.on)?.shape?.type !== "sculpt")) fail(`pieces.${index}.seat`, "A piece can only lie on a sculpted body");
     let depth = 0;
     for (let at = piece.parent; at !== null; at = parents.get(at) ?? null) {
       depth++;
@@ -367,7 +426,13 @@ export function parseGeneration(value: unknown): Generation {
   });
   if (pieces.reduce((sum, piece) => sum + shapePoints(piece.shape), 0) > L.totalPoints) fail("pieces", "The shapes have too many points together");
   if (pieces.filter((piece) => piece.shape?.type === "part").length > L.parts) fail("pieces", `At most ${L.parts} pieces can be parts`);
-  return { format: GENERATION_FORMAT, version, name: name(top.name, "root.name"), materials, textures, pieces };
+  if (pieces.filter((piece) => piece.shape?.type === "sculpt").length > L.sculpts) fail("pieces", `At most ${L.sculpts} pieces can be sculpted bodies`);
+  const sides = or(top, "sides", (items, where) => list(items, where, 0, L.sides), [], "root").map((item, index): GeneratedSide => {
+    const where = `sides.${index}`, s = object(item, where, ["side", "picture", "crop"], ["mirrored"]);
+    return { side: choice(s.side, `${where}.side`, ["front", "right", "back", "left", "top"] as const), picture: choice(s.picture, `${where}.picture`, ["selection", "views"] as const), crop: cropBox(s.crop, `${where}.crop`), mirrored: or(s, "mirrored", flag, false, where) };
+  });
+  if (version < 3 && sides.length) fail("root.sides", "Sides are part of version 3 of the format");
+  return { format: GENERATION_FORMAT, version, name: name(top.name, "root.name"), materials, textures, pieces, sides };
 }
 
 // ---- Building ---------------------------------------------------------------------------------
@@ -383,7 +448,7 @@ export function textureCrops(generation: Generation, width: number, height: numb
 const TEXTURE_SOURCE = /^data:image\/(png|jpeg|webp);base64,[a-z0-9+/=]+$/i;
 /** The mesh the solid kernel built for a part, and the features it could not build, which stay in the list switched off. */
 export interface BuiltPart { mesh: Omit<Mesh3D, "id">; failed: readonly string[] }
-function sceneShape(shape: Exclude<GeneratedShape, { type: "part" }>, mesh: () => string): Shape3D {
+function sceneShape(shape: Exclude<GeneratedShape, { type: "part" | "sculpt" }>, mesh: () => string): Shape3D {
   switch (shape.type) {
     case "box": return { type: "box", size: shape.size, segments: [1, 1, 1] };
     case "sphere": return { type: "sphere", radius: shape.radius, segments: 48, rings: 24 };
@@ -403,7 +468,7 @@ function sceneShape(shape: Exclude<GeneratedShape, { type: "part" }>, mesh: () =
  * free names, ready to be one step of History. A texture is used only when its picture, cut by the
  * editor from the pixels it sent, is given; otherwise its material keeps its plain colour.
  */
-export function mergeGeneration(scene: Scene3D, generation: Generation, options: GenerationOptions): { scene: Scene3D; root: string } {
+export function mergeGeneration(scene: Scene3D, generation: Generation, options: GenerationOptions): { scene: Scene3D; root: string; pieces: Map<string, string> } {
   const { makeId } = options, cut = options.textures ?? {}, built = options.parts ?? {};
   const textures: Texture3D[] = [], textureIds = new Map<string, string>();
   for (const texture of generation.textures) {
@@ -417,18 +482,41 @@ export function mergeGeneration(scene: Scene3D, generation: Generation, options:
   for (const item of generation.materials) {
     const id = makeId(), map = item.texture !== undefined ? textureIds.get(item.texture) : undefined;
     materialIds.set(item.id, id);
+    const ready = item.ready !== undefined && !map ? READY_MATERIALS.find((known) => known.id === item.ready) : undefined;
+    if (ready) {
+      const size = options.sizes?.[item.id];
+      materials.push(newMaterial(id, freeName([...scene.materials, ...materials], item.name), { ...ready.look, ...(ready.graph ? { graph: size ? fitGraph(ready.graph, size) : ready.graph } : {}) }));
+      continue;
+    }
     materials.push(newMaterial(id, freeName([...scene.materials, ...materials], item.name), {
-      color: item.color.toLowerCase(), metalness: item.metalness, roughness: item.roughness, opacity: item.opacity, emissive: item.emissive.toLowerCase(),
+      color: generation.version < 3 || map ? item.color.toLowerCase() : asSeen(item.color), metalness: item.metalness, roughness: item.roughness, opacity: item.opacity, emissive: item.emissive.toLowerCase(),
       emissiveIntensity: item.emissiveIntensity, transmission: item.transmission, doubleSided: item.doubleSided, maps: map ? { color: map } : {},
     }));
   }
-  const used = new Set(materials.flatMap((material) => Object.values(material.maps)));
   const pieceIds = new Map(generation.pieces.map((piece) => [piece.id, makeId()]));
   const root = newNode(makeId(), freeName(scene.nodes, plainText(options.name).slice(0, 150) || generation.name));
   const nodes: Node3D[] = [root], meshes: Mesh3D[] = [];
+  /** The material of a piece with its own pictures: its colours already hold the tone. */
+  const dressed = (piece: GeneratedPiece, skin: GeneratedSkin): string => {
+    const base = materials.find((material) => piece.material !== undefined && material.id === materialIds.get(piece.material)), id = makeId(), maps: Material3D["maps"] = {};
+    for (const [slot, source] of [["color", skin.color], ["normal", skin.bumps]] as const) if (source && TEXTURE_SOURCE.test(source)) {
+      const texture = makeId();
+      textures.push({ id: texture, name: freeName([...scene.textures, ...textures], `${piece.name} ${slot}`), source });
+      maps[slot] = texture;
+    }
+    const { graph: _graph, ...plain } = base ?? newMaterial(id, piece.name, { roughness: 0.8 });
+    materials.push({ ...plain, id, name: freeName([...scene.materials, ...materials], piece.name), color: maps.color ? asSeen("#ffffff") : plain.color, maps });
+    return id;
+  };
   for (const piece of generation.pieces) {
-    let shape: Shape3D | undefined;
-    if (piece.shape?.type === "part") {
+    let shape: Shape3D | undefined, own: string | undefined;
+    const skin = options.skins?.[piece.id], body = options.bodies?.[piece.id];
+    if (body) {
+      const id = makeId();
+      meshes.push({ id, ...body });
+      shape = { type: "mesh", mesh: id };
+      if (skin) own = dressed(piece, skin);
+    } else if (piece.shape?.type === "part") {
       // A part the kernel could not build at all stays as an empty piece, with its place and links.
       const part = built[piece.id];
       if (part) {
@@ -437,7 +525,7 @@ export function mergeGeneration(scene: Scene3D, generation: Generation, options:
         const features = piece.shape.features.map((feature) => (off.has(feature.id) ? { ...feature, suppressed: true } : feature));
         shape = { type: "part", features, rollback: features.length, mesh: id };
       }
-    } else if (piece.shape) {
+    } else if (piece.shape && piece.shape.type !== "sculpt") {
       const source = piece.shape;
       shape = sceneShape(source, () => {
         const mesh = source as Extract<GeneratedShape, { type: "mesh" }>, id = makeId();
@@ -447,22 +535,32 @@ export function mergeGeneration(scene: Scene3D, generation: Generation, options:
     }
     nodes.push(newNode(pieceIds.get(piece.id)!, freeName([...scene.nodes, ...nodes], piece.name), {
       parent: piece.parent === null ? root.id : pieceIds.get(piece.parent)!, position: piece.position, rotation: quatFromDegrees(piece.rotation), scale: piece.scale, pivot: piece.pivot,
-      ...(shape ? { shape } : {}), ...(piece.material !== undefined ? { material: materialIds.get(piece.material)! } : {}), ...(piece.smooth !== undefined ? { smooth: piece.smooth } : {}),
+      ...(shape ? { shape } : {}), ...(own !== undefined || piece.material !== undefined ? { material: own ?? materialIds.get(piece.material!)! } : {}), ...(piece.smooth !== undefined ? { smooth: piece.smooth } : {}),
     }));
   }
+  // A material whose every piece has a skin of its own is not left behind.
+  const worn = new Set(nodes.map((node) => node.material)), kept = materials.filter((material) => worn.has(material.id) || !generation.materials.some((item) => item.projected && materialIds.get(item.id) === material.id));
+  const used = new Set(kept.flatMap((material) => Object.values(material.maps)));
   const next: Scene3D = {
-    ...scene, nodes: [...scene.nodes, ...sortNodes(nodes)], materials: [...scene.materials, ...materials], meshes: [...scene.meshes, ...meshes],
+    ...scene, nodes: [...scene.nodes, ...sortNodes(nodes)], materials: [...scene.materials, ...kept], meshes: [...scene.meshes, ...meshes],
     textures: [...scene.textures, ...textures.filter((texture) => used.has(texture.id))],
   };
   if (!validScene(next)) throw new GenerationError("The 3D object does not fit in the scene");
-  return { scene: next, root: root.id };
+  return { scene: next, root: root.id, pieces: pieceIds };
 }
 
+export interface GeneratedSkin { color?: string; bumps?: string }
 export interface GenerationOptions {
   name: string;
   makeId: () => string;
   /** Pictures cut from the pixels sent, by texture id of the answer. */
   textures?: Readonly<Record<string, string>>;
+  /** Meshes made for sculpted and projected pieces, by piece id of the answer. */
+  bodies?: Readonly<Record<string, Omit<Mesh3D, "id">>>;
+  /** Their own pictures of colour and of small bumps. */
+  skins?: Readonly<Record<string, GeneratedSkin>>;
+  /** How long the largest piece of each material is, by material id, to fit patterns of the collection. */
+  sizes?: Readonly<Record<string, number>>;
   /** What the solid kernel built, by piece id of the answer. */
   parts?: Readonly<Record<string, BuiltPart>>;
 }

@@ -480,7 +480,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   agentGenerate() {
     if (!this.agent3d() || !this.generate3d.available()) { void this.agent.generate(); return; }
     this.editor.status.set(this.t("Building the 3D object…"));
-    void this.generate3d.generate({ prompt: this.agent.prompt().trim() }).then((id) => { const note = this.generate3d.message(); if (note) this.editor.status.set(this.t(note.text)); if (id) this.editor.selectLayer(id); });
+    void this.generate3d.generate({ prompt: this.agent.prompt().trim(), quality: this.agent.quality() }).then((id) => { const note = this.generate3d.message(); if (note) this.editor.status.set(this.t(note.text)); if (id) this.editor.selectLayer(id); });
   }
   /** File > Import a 3D file: into the chosen 3D object, or a new one, shown in the 3D workspace. */
   async modelInput(event: Event) {
@@ -1576,7 +1576,16 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   }
   /** What a 3D request is doing (SC-0174), in the same footer as the other requests. */
   readonly generate3dPhases: Record<string, string> = {
-    idle: "", capturing: "Capturing the context…", sending: "Waiting for the model…", building: "Building the 3D object…",
+    idle: "", capturing: "Capturing the context…", views: "Drawing the object from its sides…", sending: "Modelling the object…", building: "Building the 3D object…", reviewing: "Comparing the result with the reference and correcting it…",
+  };
+  /** What each quality asks the provider for, since every request is paid by the user. */
+  readonly generate3dNotes: Record<string, string> = {
+    fast: "One request to your provider: the object is built at once from the picture.",
+    balanced: "About 3 requests to your provider: it draws the object from its sides, builds it and corrects it once.",
+    best: "About 4 requests to your provider: it draws the object from its sides, builds it and corrects it twice. It can take many minutes.",
+    "plain-fast": "One request to your provider: the object is built at once from the picture.",
+    "plain-balanced": "About 2 requests to your provider: it builds the object and corrects it once. It draws no pictures, so the sides that are not seen have plain tones.",
+    "plain-best": "About 3 requests to your provider: it builds the object and corrects it twice. It draws no pictures, so the sides that are not seen have plain tones.",
   };
   generate3dModelNote(): string {
     const tried = this.generate3d.tried();
@@ -1597,7 +1606,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     return this.agent.actions.find((item) => item.action === action)?.title ?? "Free prompt";
   }
   async saveAgentPrompt() {
-    if (await this.agent.savePrompt(this.promptTitle())) this.promptTitle.set("");
+    if (await this.agent.savePrompt(this.promptTitle(), this.agent3d() ? "scene3d" : undefined)) this.promptTitle.set("");
   }
   /** Which model the request is trying, and which it left because the project cannot use it. */
   agentModelNote(): string {
@@ -1614,6 +1623,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   }
   useLibraryPrompt(prompt: LibraryPrompt) {
     this.agent.usePrompt(prompt);
+    this.agent3d.set(prompt.output === "scene3d");
     this.libraryOpen.set(false);
   }
   agentKey(event: KeyboardEvent) {

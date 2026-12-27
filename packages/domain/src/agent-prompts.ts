@@ -9,6 +9,8 @@ export type AgentAction = "free" | "style" | "reinterpret" | "upscale" | "enhanc
 export type AgentScope = "selection" | "document";
 /** Pixels from the image model, or an editable drawing of paths and groups (SC-0157). */
 export type AgentOutput = "bitmap" | "vector";
+/** The result a saved prompt chooses: one of those, or a 3D object built from the selected picture (SC-0174). */
+export type PromptOutput = AgentOutput | "scene3d";
 
 /** Whether the objects of a request share one picture, keep one each, or the model decides (SC-0163). */
 export type AgentSeparation = "auto" | "one" | "each";
@@ -54,7 +56,7 @@ export type AgentResult = ({ kind: "image"; png: string } | { kind: "svg"; svg: 
 /** What a streamed request reports while it runs: each model tried, and heartbeats while it works. */
 export type AgentEvent = { type: "trying"; model: string } | { type: "waiting" };
 
-export interface SavedPrompt { id: string; title: string; prompt: string; action: AgentAction; creativity: number; favorite: boolean; output?: AgentOutput; hidden?: boolean }
+export interface SavedPrompt { id: string; title: string; prompt: string; action: AgentAction; creativity: number; favorite: boolean; output?: PromptOutput; hidden?: boolean }
 export interface LibraryPrompt extends SavedPrompt { builtIn: boolean }
 
 /** The quick actions in panel order, and whether each needs the user to say what to do. */
@@ -93,6 +95,7 @@ export const DEFAULT_PROMPTS: readonly SavedPrompt[] = [
   { id: "default-sprites", title: "Split into sprites", prompt: "", action: "split", creativity: 0.1, favorite: false },
   { id: "default-logo", title: "Logo to paths", prompt: "Keep the shapes of the logo and its colours exactly.", action: "vectorize", creativity: 0.2, favorite: false, output: "vector" },
   { id: "default-recolour", title: "Recolour the drawing", prompt: "Recolour the drawing with a harmonious palette of four colours, keeping every shape.", action: "style", creativity: 0.5, favorite: false, output: "vector" },
+  { id: "default-image-to-3d", title: "Image to 3D generation", prompt: "Reproduce the subject of the picture faithfully as one complete 3D object, finished on every side, including those the picture does not show. If it appears in several poses or views, treat them all as the same subject and build it once, in a neutral pose. Make the parts that have their own material separate pieces. Keep its proportions, colours, markings, textures and lettering.", action: "free", creativity: 0.2, favorite: false, output: "scene3d" },
 ];
 
 export function isBuiltIn(id: string): boolean { return DEFAULT_PROMPTS.some((prompt) => prompt.id === id); }

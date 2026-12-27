@@ -1503,6 +1503,7 @@ const ES: Record<string, string> = {
   "Vector results are not available when the context holds pictures.": "Los resultados vectoriales no están disponibles cuando el contexto contiene imágenes.",
   "Vector results are not available when the context holds pictures": "Los resultados vectoriales no están disponibles cuando el contexto contiene imágenes",
   "Recolour the drawing": "Recolorear el dibujo",
+  "Image to 3D generation": "Generación de imagen a 3D",
   "Search prompts": "Buscar prompts",
   "No prompt matches these words.": "Ningún prompt coincide con estas palabras.",
   "No saved prompts.": "No hay prompts guardados.",

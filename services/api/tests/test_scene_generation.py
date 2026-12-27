@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from src import scene_generation
 from src.identity import IdentityError, TokenVerifier
 from src.main import FileDocumentRepository, create_app
-from src.scene_generation import MAX_DEPTH, MAX_PIECES, generation_from, generation_instruction, skill_text
+from src.scene_generation import MAX_DEPTH, MAX_PIECES, SKILL_PATH, generation_from, generation_instruction, skill_text, views_instruction
 from tests.support import CONFIG, NOW, FakeKeycloak, jwks, licensed, token
 from tests.test_providers import ADAPTERS, TOKENS, HostCase
 
@@ -28,7 +28,13 @@ SECRET = 'sk-test-' + 'a' * 40
 
 
 def example() -> dict:
-    """The complete example the skill gives the model."""
+    """The complete example of the skill before this one, in version 2 of the format, which is still read."""
+    text = SKILL_PATH.with_name('scene3d-from-drawing.v3.md').read_text(encoding='utf-8').split('## Example', 1)[1].split('## What to take from the user', 1)[0]
+    return json.loads(text[text.index('{'):text.rindex('}') + 1])
+
+
+def sculpted() -> dict:
+    """The complete example the skill gives the model now."""
     text = skill_text().split('## Example', 1)[1].split('## What to take from the user', 1)[0]
     return json.loads(text[text.index('{'):text.rindex('}') + 1])
 
@@ -59,11 +65,35 @@ class FormatTests(unittest.TestCase):
     def test_the_skill_names_its_version_and_limits(self):
         text = skill_text()
         self.assertIn('xds-scene3d-generation', text)
-        self.assertIn('version 2', text)
-        self.assertIn('skill version 3', text)
+        self.assertIn('version 3', text)
+        self.assertIn('skill version 4', text)
         self.assertIn('one flat list of plain numbers', text)
-        for limit in ('At most 200 pieces, 64 materials and 16 textures', 'at most 16 levels of links', 'at most 50000'):
+        for limit in ('At most 200 pieces, 40 of them sculpts and 24 parts, 64 materials and 16 textures', 'at most 16 levels of links', 'at most 50000', '1 to 160 forms and at most 60 tones'):
             self.assertIn(limit, text)
+
+    def test_the_example_of_a_sculpted_body_is_valid_with_its_defaults(self):
+        generation = generation_from(json.dumps(sculpted()))
+        body = next(piece for piece in generation['pieces'] if piece['id'] == 'body')['shape']
+        self.assertEqual(('sculpt', 6, 1), (body['type'], len(body['forms']), len(body['paint'])))
+        self.assertEqual({'op': 'add', 'blend': 0.015, 'mirror': False, 'kind': 'ball', 'at': [0, 0.06, 0.05], 'radii': [0.026, 0.025, 0.028], 'rotation': [0, 0, 0]}, body['forms'][1])
+        self.assertEqual({'side': 'front', 'picture': 'views', 'crop': [80, 60, 170, 400], 'mirrored': False}, generation['sides'][0])
+        self.assertEqual((True, 0.2), (generation['materials'][0]['projected'], generation['materials'][0]['relief']))
+
+    def test_sculpted_bodies_and_sides_are_bounded_and_of_version_3_only(self):
+        limb = {'kind': 'limb', 'path': [0, 0, 0, 0, 1, 0], 'radii': [0.1, 0.1]}
+        body = {'type': 'sculpt', 'color': '#ffffff', 'forms': [limb]}
+        side = {'side': 'front', 'picture': 'views', 'crop': [0, 0, 100, 100]}
+        self.assertEqual('sculpt', generation_from(json.dumps({**minimal(shape=body), 'version': 3, 'sides': [side]}))['pieces'][0]['shape']['type'])
+        refused(self, minimal(shape=body))
+        refused(self, {**minimal(), 'sides': [side]})
+        refused(self, {**minimal(), 'materials': [{'id': 'm', 'name': 'M', 'color': '#ffffff', 'projected': True}]})
+        for shape in ({**body, 'forms': []}, {**body, 'forms': [{**limb, 'op': 'carve'}]}, {**body, 'forms': [{**limb, 'radii': [0.1]}]}, {**body, 'forms': [{**limb, 'facing': [0, 0, 0]}]},
+                      {**body, 'forms': [limb] * 161}, {**body, 'detail': 500}, {**body, 'forms': [{**limb, 'script': 'x'}]}, {**body, 'forms': [{'kind': 'blob', 'at': [0, 0, 0]}]}, {**body, 'paint': [{'at': [0, 0, 0]}]}):
+            refused(self, {**minimal(shape=shape), 'version': 3})
+        for seat in ({'on': 'a'}, {'on': 'ghost'}):
+            refused(self, {**minimal(shape=body, seat=seat), 'version': 3})
+        for wrong in ({**side, 'side': 'bottom'}, {**side, 'picture': 'https://example.test/a.png'}, {**side, 'crop': [950, 0, 100, 100]}):
+            refused(self, {**minimal(), 'version': 3, 'sides': [wrong]})
 
     def test_every_shape_of_the_skill_is_read(self):
         shapes = [
@@ -144,7 +174,7 @@ class FormatTests(unittest.TestCase):
         refused(self, '{"format": "xds-scene3d-generation", "version": 1, "name": "A", "pieces": [{"id": "a", "name": "A", "position": [0, NaN, 0]}]}')
         refused(self, '{"format": "xds-scene3d-generation", "version": 1, "name": "A", "pieces": [{"id": "a", "name": "A", "position": [0, Infinity, 0]}]}')
         refused(self, {**minimal(), 'version': True})
-        refused(self, {**minimal(), 'version': 3})
+        refused(self, {**minimal(), 'version': 4})
         refused(self, {**minimal(), 'format': 'other'})
 
     def test_references_lead_somewhere_and_links_never_go_round(self):
@@ -190,6 +220,13 @@ class FormatTests(unittest.TestCase):
         self.assertTrue(text.startswith(skill_text()))
         self.assertTrue(text.endswith('Instruction of the user: a wooden chair'))
         self.assertNotIn('Instruction of the user', generation_instruction(' '))
+        self.assertIn('There is no picture of the sides', text)
+        review = generation_instruction('a chair', True, '{"name": "before"}')
+        self.assertIn('Image 2 ("views")', review)
+        self.assertIn('Image 3 shows what the editor built', review)
+        self.assertTrue(review.endswith('Your previous answer:\n{"name": "before"}'))
+        self.assertIn('Image 2 shows what the editor built', generation_instruction('', False, '{}'))
+        self.assertTrue(views_instruction('in blue').endswith('Instruction of the user: in blue'))
 
 
 class FakeBuilder:
@@ -197,10 +234,15 @@ class FakeBuilder:
         self.calls = []
         self.answer = lambda: generation_from(json.dumps(example()))
 
-    def build3d(self, token, images, prompt, on_model=None):
+    def build3d(self, token, images, prompt, on_model=None, thorough=False):
         on_model and on_model('text-model')
         self.calls.append((token, images, prompt))
+        self.thorough = thorough
         return self.answer()
+
+    def edit_image(self, token, images, prompt, transparent, on_model=None, size=None, quality='balanced'):
+        self.drawn = (images, prompt, transparent, size, quality)
+        return PNG + b'sheet'
 
 
 class RouteTests(unittest.TestCase):
@@ -236,7 +278,7 @@ class RouteTests(unittest.TestCase):
         answer = self.call({'provider': 'openai', 'prompt': 'make it oak', 'selectionPng': DATA_URL})
         self.assertEqual(200, answer.status_code, answer.text)
         result = answer.json()
-        self.assertEqual(('scene3d', 3, 'openai', 'text-model', 'Round table'), (result['kind'], result['skill'], result['provider'], result['model'], result['generation']['name']))
+        self.assertEqual(('scene3d', 4, 'openai', 'text-model', 'Round table'), (result['kind'], result['skill'], result['provider'], result['model'], result['generation']['name']))
         [(used, images, prompt)] = self.provider.calls
         self.assertEqual((SECRET, [PNG]), (used, images))
         self.assertIn('xds-scene3d-generation', prompt)
@@ -247,6 +289,29 @@ class RouteTests(unittest.TestCase):
         self.assertIn(f'"bytes": {len(PNG)}', audit)
         self.assertNotIn('oak', audit)
         self.assertNotIn(SECRET, audit)
+
+    def test_the_sides_are_drawn_and_the_result_is_reviewed_with_every_picture(self):
+        self.connect()
+        views = self.call({'selectionPng': DATA_URL, 'stage': 'views', 'quality': 'best', 'prompt': 'sitting'})
+        self.assertEqual(('views', 'data:image/png;base64,' + base64.b64encode(PNG + b'sheet').decode()), (views.json()['kind'], views.json()['image']))
+        self.assertEqual(([PNG], views_instruction('sitting'), True, '1536x1024', 'best'), self.provider.drawn)
+        sheet, render = ('data:image/png;base64,' + base64.b64encode(PNG + end).decode() for end in (b'v', b'r'))
+        self.assertEqual(200, self.call({'selectionPng': DATA_URL, 'viewsPng': sheet, 'quality': 'fast'}).status_code)
+        self.assertFalse(self.provider.thorough)
+        self.assertEqual(200, self.call({'selectionPng': DATA_URL, 'stage': 'review', 'viewsPng': sheet, 'renderPng': render, 'previous': '{"a": 1}'}).status_code)
+        self.assertTrue(self.provider.thorough)
+        self.assertEqual([[PNG, PNG + b'v'], [PNG, PNG + b'v', PNG + b'r']], [images for _, images, _ in self.provider.calls])
+        self.assertTrue(self.provider.calls[1][2].endswith('{"a": 1}'))
+        audit = (self.data / 'audit' / 'admin.jsonl').read_text()
+        for words in ('"stage": "views"', '"stage": "review"', '"images": 3', '"output": "image"'):
+            self.assertIn(words, audit)
+
+    def test_a_stage_takes_only_its_own_pictures(self):
+        self.connect()
+        for extra in ({'stage': 'views', 'viewsPng': DATA_URL}, {'stage': 'build', 'renderPng': DATA_URL}, {'stage': 'review', 'renderPng': DATA_URL}, {'stage': 'review', 'previous': '{}'},
+                      {'stage': 'other'}, {'viewsPng': 'https://example.test/a.png'}):
+            self.assertEqual(422, self.call({'selectionPng': DATA_URL, **extra}).status_code, extra)
+        self.assertEqual([], self.provider.calls)
 
     def test_the_request_is_checked_before_anything_is_sent(self):
         self.connect()
@@ -286,6 +351,23 @@ class AdapterTests(HostCase):
                 self.assertNotIn(TOKENS[name], request['body'].decode())
                 shaped = {'openai': body.get('text'), 'openrouter': body.get('response_format'), 'anthropic': None}[name]
                 self.assertEqual({'openai': {'format': {'type': 'json_object'}}, 'openrouter': {'type': 'json_object'}, 'anthropic': None}[name], shaped)
+
+    def test_a_thorough_request_asks_each_provider_to_think_and_a_model_that_cannot_is_asked_again(self):
+        for name, (adapter, says, _) in ADAPTERS.items():
+            with self.subTest(provider=name):
+                self.host.requests.clear()
+                made = adapter(text_model='one', timeout=5)
+                provider = made.under('account') if name == 'openrouter' else made
+                self.host.then(200, says(json.dumps(example())))
+                provider.build3d(TOKENS[name], [PNG], 'Build it', thorough=True)
+                body = json.loads(self.host.requests[0]['body'])
+                self.assertEqual({'effort': 'high'}, body.get('output_config') if name == 'anthropic' else body.get('reasoning'))
+        self.host.requests.clear()
+        adapter, says, _ = ADAPTERS['openai']
+        self.host.then(400, {'error': {'message': "Unsupported parameter: 'reasoning.effort' is not supported with this model."}})
+        self.host.then(200, says(json.dumps(example())))
+        self.assertEqual('Round table', adapter(text_model='one', timeout=5).build3d(TOKENS['openai'], [PNG], 'Build it', thorough=True)['name'])
+        self.assertEqual([True, False], ['reasoning' in json.loads(request['body']) for request in self.host.requests])
 
     def test_an_answer_outside_the_format_is_refused_for_every_adapter(self):
         for name, (adapter, says, _) in ADAPTERS.items():
