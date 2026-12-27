@@ -189,13 +189,15 @@ export class Viewport {
     this.handles.addEventListener('mouseDown', () => {
       this.dragging = true;
       this.orbit.enabled = false;
+      // A view that looks through what is dragged moves with it: the pointer is measured from where the drag began.
+      if (this.scene?.view.camera) this.handles.camera = this.camera.clone();
       this.hold.updateMatrixWorld();
       this.start.copy(this.hold.matrixWorld).invert();
       this.startPosition.copy(this.hold.position);
       this.latticeStart = this.options?.lattice ? [...this.options.lattice.lattice.points] : undefined;
     });
     this.handles.addEventListener('objectChange', () => { if (this.dragging) { this.constrain(); this.dragged(false); } });
-    this.handles.addEventListener('mouseUp', () => { this.dragging = false; this.orbit.enabled = true; this.dragged(true); });
+    this.handles.addEventListener('mouseUp', () => { this.dragging = false; this.handles.camera = this.camera; this.freeOrbit(); this.dragged(true); });
     // The keys of the page while dragging: Shift constrains and Alt leaves a copy behind.
     const watch = (event: KeyboardEvent | PointerEvent) => {
       const keys = { shift: event.shiftKey, alt: event.altKey };
@@ -344,6 +346,8 @@ export class Viewport {
     this.hold.updateMatrixWorld();
     return this.hold.matrixWorld.clone().multiply(this.start).toArray();
   }
+  /** The view turns again after a drag, unless a camera of the scene holds it. */
+  private freeOrbit(): void { this.orbit.enabled = !this.scene?.view.camera; }
   private sketching = false;
   /** The button that is ending a pull. */
   private pulling: number | null = null;
@@ -388,9 +392,9 @@ export class Viewport {
     if (this.pulling !== null) { const button = this.pulling; this.pulling = null; if (this.options?.edit?.pull) this.pullTo(event, button === 0 ? 'keep' : 'leave'); return; }
     const press = this.press;
     this.press = undefined;
-    if (this.depthDrag) { this.depthDrag = false; this.orbit.enabled = true; const value = this.alongNormal(event.clientX, event.clientY); if (value !== null) this.events.depth?.(value, true); return; }
+    if (this.depthDrag) { this.depthDrag = false; this.freeOrbit(); const value = this.alongNormal(event.clientX, event.clientY); if (value !== null) this.events.depth?.(value, true); return; }
     // A drawing drag ends wherever it ends; everything else below is a press that did not move.
-    if (this.sketching) { this.sketching = false; this.orbit.enabled = true; const point = this.onSketch(event.clientX, event.clientY); if (point) this.events.sketch?.('up', point, event.shiftKey); return; }
+    if (this.sketching) { this.sketching = false; this.freeOrbit(); const point = this.onSketch(event.clientX, event.clientY); if (point) this.events.sketch?.('up', point, event.shiftKey); return; }
     const area = this.endArea();
     if (area?.moved) { this.chooseIn(area); return; }
     if (!press || this.dragging || this.handles.axis || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) return;
@@ -1405,7 +1409,9 @@ export class Viewport {
     if (working !== this.working) { this.working = working; const body = working && this.stage.object(working); this.stage.bare = body instanceof THREE.Mesh && (body.geometry.index?.count ?? 0) > 60_000 && nodeOf(scene, working!)?.modifiers ? working : null; }
     this.stage.final = options.shading === 'rendered';
     this.stage.update(scene);
-    if (!old || old.view !== scene.view) this.look(scene.view);
+    const eye = scene.view.camera;
+    if (!old || old.view !== scene.view || (eye && nodeOf(old, eye)?.camera !== nodeOf(scene, eye)?.camera)) this.look(scene.view);
+    else if (eye && old.nodes !== scene.nodes) this.rideCamera(eye);
     // Areas take the left button; the middle one turns the view then, and the right one moves it, as in Blender.
     this.orbit.mouseButtons = this.areaPicking() ? { LEFT: null as unknown as THREE.MOUSE, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN } : { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
     this.handles.setMode(options.gizmo === 'turn' ? 'rotate' : options.gizmo === 'size' ? 'scale' : 'translate');
@@ -1437,6 +1443,8 @@ export class Viewport {
     this.hold.quaternion.copy(options.local || options.gizmo === 'size' ? turn : new THREE.Quaternion());
     this.hold.scale.set(1, 1, 1);
     this.hold.updateMatrixWorld();
+    // At the eye of this view the handles cannot be seen, and a press anywhere would take them.
+    if (this.scene!.view.camera && this.hold.position.distanceTo(this.camera.position) < 1e-4) { this.handles.detach(); return; }
     if (this.handles.object !== this.hold) this.handles.attach(this.hold);
   }
   /** What is chosen without the pieces that already move with another chosen one. */
@@ -1497,15 +1505,27 @@ export class Viewport {
     this.orbit.object = this.camera;
     this.handles.camera = this.camera;
     if (view.camera) {
-      const ahead = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
-      this.orbit.target.copy(this.camera.position).addScaledVector(ahead, 3);
+      // The controls would level the view: a camera turned on its side is seen as it is.
+      this.aimAhead();
       this.orbit.enabled = false;
     } else {
       this.orbit.target.set(...view.target);
       this.orbit.enabled = true;
+      this.orbit.update();
     }
-    this.orbit.update();
     this.draw();
+  }
+  /** Follows the camera of the scene this view looks through, moved by itself or by what it hangs from. */
+  private rideCamera(id: string): void {
+    const through = this.stage.object(id);
+    if (!through) return;
+    through.updateWorldMatrix(true, false);
+    through.matrixWorld.decompose(this.camera.position, this.camera.quaternion, new THREE.Vector3());
+    this.camera.updateMatrixWorld();
+    this.aimAhead();
+  }
+  private aimAhead(): void {
+    this.orbit.target.copy(this.camera.position).addScaledVector(new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion), 3);
   }
   /** A view that takes in some pieces, or all of them, from the side it looks from now or another. */
   framing(ids: readonly string[], from?: Vec3): Pick<View3D, 'position' | 'target'> | null {

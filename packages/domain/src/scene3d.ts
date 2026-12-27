@@ -267,10 +267,35 @@ export function transformNodes(scene: Scene3D, ids: readonly string[], delta: Ma
     return inverse ? { ...node, ...decompose4(multiply4(inverse, multiply4(delta, worldMatrix(scene, node.id)))) } : node;
   }) };
 }
+/** The corner view: the name its pane takes and the side it looks from. */
+export const CORNER_VIEW: { name: string; from: Vec3 } = { name: "Perspective", from: [0.76, 0.56, 1] };
+/** Where a pane has to stand to take in some pieces from the corner, or null when it cannot tell. */
+export type CornerFraming = (pane: number, ids: readonly string[]) => Pick<View3D, "position" | "target"> | null;
+/** The views that looked through a camera that is no longer there become corner views, the one of the page included. */
+function leaveCameras(scene: Scene3D, framing?: CornerFraming): Scene3D {
+  const cameras = new Set(scene.nodes.filter((node) => node.camera).map((node) => node.id)), lost = (view: View3D) => !!view.camera && !cameras.has(view.camera);
+  const layout: Layout3D = scene.layout ?? { split: "single", panes: [{ name: CORNER_VIEW.name, view: scene.view }], main: 0 };
+  if (![scene.view, ...layout.panes.map((pane) => pane.view)].some(lost)) return scene;
+  const shapes = scene.nodes.filter((node) => node.shape && node.visible).map((node) => node.id);
+  const corner = (view: View3D, pane: number): View3D => {
+    // Without a frame of the pieces it turns to the corner about what it looked at before the camera.
+    const reach = (Math.hypot(...view.position.map((value, axis) => value - view.target[axis])) || 4) / Math.hypot(...CORNER_VIEW.from);
+    const place = (shapes.length ? framing?.(pane, shapes) : null) ?? { position: view.target.map((value, axis) => value + CORNER_VIEW.from[axis] * reach) as Vec3, target: view.target };
+    return { ...view, ...place, orthographic: false, camera: null };
+  };
+  const view = lost(scene.view) ? corner(scene.view, layout.main) : scene.view;
+  const panes = layout.panes.map((pane, index) => {
+    // The main pane shows the view of the scene, whatever its own says.
+    if (index === layout.main && view !== scene.view) return { ...pane, name: CORNER_VIEW.name, view };
+    if (!lost(pane.view)) return pane;
+    return { ...pane, name: index === layout.main ? pane.name : CORNER_VIEW.name, view: corner(pane.view, index) };
+  });
+  return { ...scene, view, layout: { ...layout, panes } };
+}
 /** Takes pieces away with everything that hangs from them, and what nothing uses any more. */
-export function removeNodes(scene: Scene3D, ids: Iterable<string>): Scene3D {
+export function removeNodes(scene: Scene3D, ids: Iterable<string>, framing?: CornerFraming): Scene3D {
   const gone = withDescendants(scene, ids);
-  return pruneScene({ ...scene, nodes: scene.nodes.filter((node) => !gone.has(node.id)), view: scene.view.camera && gone.has(scene.view.camera) ? { ...scene.view, camera: null } : scene.view });
+  return pruneScene(leaveCameras({ ...scene, nodes: scene.nodes.filter((node) => !gone.has(node.id)) }, framing));
 }
 /** Copies pieces with what hangs from them; the copies share materials and stored meshes. */
 export function copyNodes(scene: Scene3D, ids: readonly string[], makeId: () => string): { scene: Scene3D; ids: string[] } {

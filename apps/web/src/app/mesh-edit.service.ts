@@ -373,7 +373,7 @@ export class MeshEditService {
     }
     if (!found) return say("These parts cannot be deleted one by one: open Edit the mesh.");
     this.modeling.pickParts([], "set");
-    const done = this.modeling.commit(gone.length ? removeNodes(scene, gone) : pruneScene(scene), ids.filter((id) => !gone.includes(id)));
+    const done = this.modeling.commit(gone.length ? removeNodes(scene, gone, this.modeling.cornerFraming) : pruneScene(scene), ids.filter((id) => !gone.includes(id)));
     if (done && sized && gone.length < ids.length) this.modeling.message.set("The shape is a mesh now. Undo brings back its sizes and steps.");
     return done;
   }

@@ -1,6 +1,6 @@
 import { NgTemplateOutlet } from "@angular/common";
 import { AfterViewInit, Component, ElementRef, OnDestroy, QueryList, ViewChild, ViewChildren, computed, effect, input, signal, untracked } from "@angular/core";
-import { Effects3D, NO_EFFECTS, ENVIRONMENTS, MAP_SLOTS, type World3D, SPHERE_KINDS, SphereKind, asSphere, View3D, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Vec3, nodeOf, withDescendants } from "../../../../packages/domain/src/scene3d";
+import { CORNER_VIEW, Effects3D, NO_EFFECTS, ENVIRONMENTS, MAP_SLOTS, type World3D, SPHERE_KINDS, SphereKind, asSphere, View3D, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Vec3, nodeOf, withDescendants } from "../../../../packages/domain/src/scene3d";
 import { degreesFromQuat, quatFromDegrees } from "../../../../packages/domain/src/space3d";
 import { TurnAxis, drawingOutlines, drawingScale } from "../../../../packages/domain/src/drawing3d";
 import { gearFeature } from "../../../../packages/domain/src/gear3d";
@@ -52,10 +52,10 @@ const FEATURE_ERRORS: Readonly<Record<string, string>> = {
   "open-mesh": "This piece is not closed, so it has no inside.", "mesh-too-large": "This piece has too many triangles to be used as a solid.", "invalid-result": "The result would not be a valid solid: try a smaller size.",
   "empty-result": "Nothing would be left.", "unsupported-placement": "A piece placed with no size cannot be combined.", "invalid-input": "A size of this step is not possible.", kernel: "The solid kernel could not do this step: try a smaller size, or leave it out.",
 };
-const SIDE_NAMES: Readonly<Record<string, string>> = { front: "Front", back: "Back", right: "Right", left: "Left", top: "Top", bottom: "Bottom", corner: "Perspective" };
+const SIDE_NAMES: Readonly<Record<string, string>> = { front: "Front", back: "Back", right: "Right", left: "Left", top: "Top", bottom: "Bottom", corner: CORNER_VIEW.name };
 const SIDES: Readonly<Record<string, { label: string; from: Vec3 }>> = {
   front: { label: "Front view", from: [0, 0, 1] }, back: { label: "Back view", from: [0, 0, -1] }, right: { label: "Right view", from: [1, 0, 0] }, left: { label: "Left view", from: [-1, 0, 0] },
-  top: { label: "Top view", from: [0, 1, 0.0001] }, bottom: { label: "Bottom view", from: [0, -1, 0.0001] }, corner: { label: "Corner view", from: [0.76, 0.56, 1] },
+  top: { label: "Top view", from: [0, 1, 0.0001] }, bottom: { label: "Bottom view", from: [0, -1, 0.0001] }, corner: { label: "Corner view", from: CORNER_VIEW.from },
 };
 
 /** The 3D Modeling workspace: tools on the left, the scene in the middle and its pieces on the right. */
@@ -198,6 +198,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     });
   }
   ngAfterViewInit() {
+    this.modeling.cornerFraming = (pane, ids) => this.views[pane]?.framing(ids, CORNER_VIEW.from) ?? null;
     this.modeling.enter();
     if (this.modeling.request() === "export") { this.modeling.request.set(null); queueMicrotask(() => this.openDialog("export")); }
     this.build();
@@ -230,6 +231,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     } catch { this.modeling.message.set("This browser cannot draw 3D: WebGL is off or not available."); }
   }
   ngOnDestroy() {
+    this.modeling.cornerFraming = undefined;
     for (const view of this.views) view.dispose();
     void this.modeling.leave();
   }

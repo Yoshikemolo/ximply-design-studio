@@ -6,7 +6,7 @@ import { Injectable, computed, effect, signal, untracked } from "@angular/core";
 import type { Layer, StudioDocument } from "../../../../packages/domain/src/document";
 import { DrawingScale, TurnAxis, drawingOutlines, drawingPath, drawingProfile, drawingScale } from "../../../../packages/domain/src/drawing3d";
 import {
-  Camera3D, Layout3D, Light3D, MapSlot, Mesh3D, SphereKind, asSphere, Material3D, Node3D, PRIMITIVES, PrimitiveType, Scene3D, Shape3D, Vec3, View3D, World3D, copyNodes, emptyScene, freeName, linkNodes, moveInsertion, newCamera, newLight,
+  Camera3D, CornerFraming, Layout3D, Light3D, MapSlot, Mesh3D, SphereKind, asSphere, Material3D, Node3D, PRIMITIVES, PrimitiveType, Scene3D, Shape3D, Vec3, View3D, World3D, copyNodes, emptyScene, freeName, linkNodes, moveInsertion, newCamera, newLight,
   newMaterial, newNode, nodeOf, patchNode, pruneScene, removeNodes, sortNodes, transformNodes, withDescendants, validMesh, pageInk } from "../../../../packages/domain/src/scene3d";
 import { Matrix4, packedLength, quatFromDegrees } from "../../../../packages/domain/src/space3d";
 import { DEFAULT_RASTER_OPTIONS } from "../../../../packages/domain/src/rasterize";
@@ -256,10 +256,12 @@ export class ModelingService {
     this.commit(next);
   }
   linkTo(ids: readonly string[], parent: string | null): void { this.picked.set(ids); this.link(parent); }
+  /** How the open views frame pieces from the corner, for those left without their camera. */
+  cornerFraming?: CornerFraming;
   /** Deletes the chosen pieces with what hangs from them, in one step. Locked pieces stay, as on the page. */
   remove(): void {
     const chosen = this.selection(), ids = chosen.filter((id) => !nodeOf(this.scene(), id)?.locked);
-    if (ids.length) this.change((scene) => removeNodes(scene, ids), chosen.filter((id) => !ids.includes(id)));
+    if (ids.length) this.change((scene) => removeNodes(scene, ids, this.cornerFraming), chosen.filter((id) => !ids.includes(id)));
     else if (chosen.length) this.message.set("Unlock the piece to delete it.");
   }
   duplicate(): void {
