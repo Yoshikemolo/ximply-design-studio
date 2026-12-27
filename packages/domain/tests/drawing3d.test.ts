@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { Layer, newLayer } from "../src/document";
+import { type Anchor, flatten } from "../src/curves";
 import { drawingOutlines, drawingPath, drawingProfile, drawingScale } from "../src/drawing3d";
 import { pageInk, pruneScene, validScene } from "../src/scene3d";
 import { packNumbers } from "../src/space3d";
@@ -31,6 +32,20 @@ describe("drawings as 3D pieces", () => {
     // The page grows down and space grows up: the top of the page is the top of the piece.
     const ys = pairs(outer.points).map(([, y]) => y);
     expect(Math.max(...ys)).toBeCloseTo(0.5, 6);
+  });
+
+  it("puts points only at the anchors of straight stretches, and along the curves", () => {
+    const at = (x: number, y: number, into = { x, y }, out = { x, y }): Anchor => ({ point: { x, y }, incoming: into, outgoing: out, smooth: false });
+    const shape = (nodes: Anchor[], more: Partial<Layer> = {}): Layer => ({ ...path("shape", []), width: 100, height: 100, curves: [{ closed: true, nodes }], ...more });
+    const count = (layer: Layer) => { const [outline] = drawingOutlines([layer], drawingScale([layer])!); return outline.points.length / 2; };
+    expect(count(shape([at(0, 0), at(100, 0), at(100, 100), at(0, 100)]))).toBe(4);
+    // Handles along the line leave it straight; an anchor drawn in the middle of a side is kept.
+    expect(count(shape([at(0, 0, undefined, { x: 30, y: 0 }), at(100, 0, { x: 60, y: 0 }), at(100, 50), at(100, 100), at(0, 100)], { rotation: 25 }))).toBe(5);
+    // One curved side: its 24 stretches, and the other three sides as they are.
+    const arch = shape([at(0, 0, undefined, { x: 30, y: -40 }), at(100, 0, { x: 70, y: -40 }), at(100, 100), at(0, 100)]), [outline] = drawingOutlines([arch], drawingScale([arch])!);
+    expect(outline.points.length / 2).toBe(4 + 23);
+    const place = drawingScale([arch])!, dense = flatten(arch.curves![0]).slice(0, -1).flatMap((p) => [p.x, p.y]);
+    expect(Math.abs(signedArea(outline.points))).toBeCloseTo(Math.abs(signedArea(dense)) * place.scale ** 2, 9);
   });
 
   it("leaves open paths out of the outlines", () => {

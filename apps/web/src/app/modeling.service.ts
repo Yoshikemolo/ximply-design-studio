@@ -675,7 +675,7 @@ export class ModelingService {
     return this.commit({ ...scene, materials: [...scene.materials, material], nodes: [...scene.nodes, newNode(id, freeName(scene.nodes, layers[0].name.slice(0, 140)), { shape, material: material.id, position: [0, 0.5, 0] })] }, [id]);
   }
   private drawn(kind: "extrude" | "lathe" | "sweep", layers: readonly Layer[], place: DrawingScale, axis: TurnAxis): Shape3D | null {
-    if (kind === "extrude") { const outlines = drawingOutlines(layers, place); return outlines.length ? { type: "extrude", outlines, depth: 0.2, bevel: 0.01, bevelSegments: 3 } : null; }
+    if (kind === "extrude") { const outlines = drawingOutlines(layers, place); return outlines.length ? { type: "extrude", outlines, depth: 0.2, bevel: 0, bevelSegments: 0 } : null; }
     if (kind === "lathe") { const profile = drawingProfile(layers, place, axis); return profile ? { type: "lathe", profile, segments: 64, angle: 360 } : null; }
     const path = drawingPath(layers, place);
     return path ? { type: "sweep", path: path.path, radius: 0.04, section: [], segments: Math.min(1000, path.path.length), sides: 16, closed: path.closed } : null;
