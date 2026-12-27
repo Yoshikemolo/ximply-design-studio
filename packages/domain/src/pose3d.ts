@@ -23,7 +23,7 @@ function centred(form: SculptForm): boolean {
   return Math.abs(form.at[0]) <= wide * 0.05 && Math.abs(form.rotation[1]) < 1 && Math.abs(form.rotation[2]) < 1;
 }
 /** The forms and tones of a body in its own axes, with every joint turned. */
-export function posed(joints: readonly SculptJoint[], forms: readonly Held<SculptForm>[], paint: readonly Held<SculptPaint>[]): { forms: SculptForm[]; paint: SculptPaint[]; planes?: number[][] } {
+export function posed(joints: readonly SculptJoint[], forms: readonly Held<SculptForm>[], paint: readonly Held<SculptPaint>[]): { forms: SculptForm[]; paint: SculptPaint[]; planes?: number[][]; parts?: (number | null)[] } {
   const byId = new Map(joints.map((joint) => [joint.id, joint]));
   const matrixOf = (id: string): number[] => { const { at, rotation, on } = byId.get(id)!, own = localMatrix({ position: at, rotation: quatFromDegrees(rotation), scale: [1, 1, 1] }); return on === null ? own : multiply4(matrixOf(on), own); };
   const matrices = new Map(joints.map(({ id }) => [id, matrixOf(id)]));
@@ -41,5 +41,5 @@ export function posed(joints: readonly SculptJoint[], forms: readonly Held<Sculp
     });
   };
   const whole = localMatrix({ position: [0, 0, 0], rotation: quatFromDegrees([0, 0, 0]), scale: [1, 1, 1] });
-  return { ...(middles.length ? { planes: middles.map((joint) => (joint === undefined ? whole : matrices.get(joint)!)) } : {}), forms: forms.flatMap((form) => place({ ...form, ...twinOf(form), ...partOf(form) })), paint: paint.flatMap((spot) => place({ ...spot, ...partOf(spot) })) };
+  return { ...(middles.length ? { planes: middles.map((joint) => (joint === undefined ? whole : matrices.get(joint)!)), parts: middles.map((joint) => (joint === undefined ? null : joints.findIndex(({ id }) => id === joint))) } : {}), forms: forms.flatMap((form) => place({ ...form, ...twinOf(form), ...partOf(form) })), paint: paint.flatMap((spot) => place({ ...spot, ...partOf(spot) })) };
 }

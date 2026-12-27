@@ -446,7 +446,7 @@ export class Generate3dService {
       if (piece.shape?.type === "sculpt") {
         job.bodies.push({ id: piece.id, matrix, along: true, sculpt: piece.shape });
         if (piece.seat) job.loose.push({ id: piece.id, along: true, points: Float32Array.from(through(matrix, piece.pivot)) });
-      } else job.loose.push({ id: piece.id, along: goes, points: Float32Array.from(through(matrix, piece.pivot)) });
+      } else job.loose.push({ id: piece.id, along: goes, ...(piece.seat ? { sink: piece.seat.sink } : {}), points: Float32Array.from(through(matrix, piece.pivot)) });
       if (piece.seat && (piece.shape?.type === "sweep" || piece.shape?.type === "band")) { const { path } = piece.shape; job.loose.push({ id: `${piece.id} path`, along: true, points: Float32Array.from(Array.from({ length: path.length / 3 }, (_, i) => through(matrix, path.slice(i * 3, i * 3 + 3))).flat()) }); }
       const { seen } = piece, box = seen && boxes.get(`${seen.side} ${seen.picture}`), whole = seen && read.get(seen.picture);
       if (seen && box && whole && piece.shape?.type === "band") {

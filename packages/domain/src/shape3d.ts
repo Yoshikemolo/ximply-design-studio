@@ -1,11 +1,12 @@
+import { held, mated, matesOn } from "./mates3d";
 import { calm, settleForms } from "./forms3d";
 import { followNormals } from "./normals3d";
 import { findPart, joinPart, type Place } from "./detail3d";
 import { type FitBody, fitToSides, meet, spotsOn, trueView } from "./fit3d";
 import { type Pixels4, type SideName, type Sight, type Sighted, type SidePicture, axesOf, isView, sightOf } from "./project3d";
-import { densify, evenOut, finerThan, traceRelief } from "./relief3d";
+import { densify, evenOut, finerThan, seenFrom, traceRelief } from "./relief3d";
 import type { Vec3 } from "./scene3d";
-import { shade, type Sculpt, sculptMesh } from "./sculpt3d";
+import { shade, type Sculpt, SculptField, sculptMesh } from "./sculpt3d";
 import { cleanSide, spanOf, type SideSource } from "./skin3d";
 import { invert4 } from "./space3d";
 import { across, balance, halvesOf, type Mirror, type Plane } from "./symmetry3d";
@@ -24,7 +25,7 @@ export interface Seen { id: string; side: SideName; close: boolean; at: [number,
 export interface SeenLine { id: string; side: SideName; close: boolean; path: [number, number][]; sink: number; closed: boolean }
 /** A point of the object that can be told in one or more pictures, with where it was thought to be. */
 export interface Mark { at: Vec3; seen: { side: SideName; close: boolean; at: [number, number] }[] }
-export interface ShapeJob { /** The normals drawn over the picture given, in the box of its view. */ normals?: Pixels4; /** How much of them is laid on, from 0 to 1. */ relief?: number; marks?: Mark[]; /** The lights told of the picture given; with them its light is taken away from the skin. */ lights?: SeenLight[]; bodies: ShapeBody[]; sources: ShapeSource[]; /** Points in the axes of the object that go along. */ loose: { id: string; points: Float32Array; /** Whether it goes along with a body for sure, or only if it is beside one. */ along: boolean }[]; seen: Seen[]; lines?: SeenLine[]; /** Small forms traced on the pictures, in their pixels; sizes in metres. */ strokes?: { side: SideName; close: boolean; path: [number, number][]; width: number; depth: number }[] }
+export interface ShapeJob { /** The normals drawn over the picture given, in the box of its view. */ normals?: Pixels4; /** How much of them is laid on, from 0 to 1. */ relief?: number; marks?: Mark[]; /** The lights told of the picture given; with them its light is taken away from the skin. */ lights?: SeenLight[]; bodies: ShapeBody[]; sources: ShapeSource[]; /** Points in the axes of the object that go along. */ loose: { id: string; points: Float32Array; /** Whether it goes along with a body for sure, or only if it is beside one. */ along: boolean; /** How deep it lies in the skin it sits on, if it sits on any. */ sink?: number }[]; seen: Seen[]; lines?: SeenLine[]; /** Small forms traced on the pictures, in their pixels; sizes in metres. */ strokes?: { side: SideName; close: boolean; path: [number, number][]; width: number; depth: number }[] }
 export interface Shaped {
   bodies: { id: string; positions: Float32Array; normals: Float32Array; indices: Uint32Array; /** Its parts alike on both sides, in the axes of the object. */ mirrors?: Mirror[] }[];
   loose: { id: string; points: Float32Array }[];
@@ -48,7 +49,7 @@ const SKIN = 0.05;
 
 type ViewSide = Sighted;
 export function shapeBodies(given: ShapeJob): Shaped {
-  const job = { ...given, bodies: given.bodies.map((body) => ({ ...body })), loose: given.loose.map((item) => ({ ...item, points: item.points.slice() })), marks: given.marks?.map((mark) => ({ ...mark, at: [...mark.at] as Vec3 })) };
+  const job = { ...given, bodies: given.bodies.map((body) => ({ ...body, ...(body.sculpt ? { sculpt: mated(body.sculpt) } : {}) })), loose: given.loose.map((item) => ({ ...item, points: item.points.slice() })), marks: given.marks?.map((mark) => ({ ...mark, at: [...mark.at] as Vec3 })) };
   const wholes: { side: SidePicture; place: Place | null; close: SidePicture | null; source: ShapeSource; closer: ShapeSource | null }[] = [];
   for (const source of job.sources) if (!source.close) {
     const side = cleanSide(source);
@@ -60,6 +61,7 @@ export function shapeBodies(given: ShapeJob): Shaped {
   const sides = wholes.map(({ side, close, place }) => (close && place ? joinPart(side, close, place) : side));
   const axes = (side: SideName): ViewSide => sides.find((item) => item.side === side) ?? { side };
   const said = new Map(sides.map((side) => [side, { turn: side.turn, lens: side.lens }]));
+  const anchors = anchored();
   formsFirst();
   const made = job.bodies.map((body) => {
     const mesh = body.sculpt ? sculptMesh(body.sculpt) : { ...body.mesh!, normals: new Float32Array(body.mesh!.positions.length) };
@@ -81,11 +83,20 @@ export function shapeBodies(given: ShapeJob): Shaped {
   // The pictures from other angles are turned to where the body as made looks most like them.
   for (const [index, side] of sides.entries()) if (isView(side.side) && soft.length) { const found = trueView({ ...side, ...said.get(side) }, made.map(({ fit }) => fit)); Object.assign(side, found); Object.assign(wholes[index].side, found); }
   const first = soft.map(({ positions }) => positions.slice());
-  const told = (job.marks ?? []).map((mark) => ({ mark, point: Float32Array.from(mark.at) }));
+  const spots = spotsUnder(), told = (job.marks ?? []).map((mark) => ({ mark, point: Float32Array.from(mark.at) }));
   // What two pictures show of the same point says how deep it lies: the skin goes there before its outline is made, and again after.
   for (let turn = 0; turn < 3; turn++) settle(spotsOn(made.map(({ fit }) => fit)));
-  const { before, after, at } = fitToSides(made.map(({ fit }) => fit), sides, [...loose, ...told.map(({ point }) => ({ points: point }))].map(({ points }) => points), SKIN);
-  settle(at);
+  const { before, after, at: live } = fitToSides(made.map(({ fit }) => fit), sides, [...loose, ...told.map(({ point }) => ({ points: point }))].map(({ points }) => points), SKIN);
+  // A picture seen a little from above would lift some feet and sink others: all stand on the floor they were made on.
+  for (const [k, { positions: p }] of soft.entries()) {
+    const was = first[k];
+    let floor = Infinity;
+    for (let i = 1; i < was.length; i += 3) floor = Math.min(floor, was[i]);
+    for (let i = 1; i < was.length; i += 3) { const t = Math.max(0, Math.min(1, 2 - (was[i] - floor) / (size * 0.02))); p[i] += (was[i] - p[i]) * t * t * (3 - 2 * t); }
+  }
+  settle(live);
+  // From here on a picture lies where it lies: the body still changes, and its colours have to stay with its eyes.
+  const laid = new Map(sides.map((side) => [side, [live(side, 0, 0), live(side, 1, 1)]] as const)), at = (side: SidePicture, across: number, down: number): [number, number] | null => { const [a, b] = laid.get(side) ?? [null, null]; return a && b ? [a[0] + (b[0] - a[0]) * across, a[1] + (b[1] - a[1]) * down] : null; };
   const marks: { piece: { id: string; points: Float32Array }; seen: Seen; flat: [number, number]; by: Vec3; from: Vec3 }[] = [];
   for (const seen of job.seen) {
     const item = wholes.find(({ side }) => side.side === seen.side), index = item ? wholes.indexOf(item) : -1, spot = item && partOf(item, seen.at, seen.close), flat = spot && at(sides[index], ...spot), piece = loose.find(({ id }) => id === seen.id);
@@ -103,7 +114,9 @@ export function shapeBodies(given: ShapeJob): Shaped {
   for (const body of soft) evenOut(body, 24);
   const own = sides.find(({ side }) => side === "view"), camera = own ? sightOf(own) : null;
   for (const { positions, normals, indices } of soft) shade(positions, indices, normals);
-  for (const [body, parts] of halves) if (parts.length) balance(body, parts, made.map(({ fit }) => fit), camera);
+  // Two eyes seen say better than any outline where the middle of a head is.
+  const eyes = marks.filter(({ seen }) => seen.around).map(({ piece }) => [...piece.points] as Vec3), between = eyes.length === 2 ? { at: [0, 1, 2].map((axis) => (eyes[0][axis] + eyes[1][axis]) / 2) as Vec3, wide: Math.hypot(...eyes[0].map((value, axis) => value - eyes[1][axis])) } : null;
+  for (const [body, parts] of halves) if (parts.length) balance(body, parts, made.map(({ fit }) => fit), camera, between);
   for (const { positions, normals, indices } of soft) shade(positions, indices, normals);
   const looks: Shaped["looks"] = [], round: { piece: { id: string; points: Float32Array }; radius: number; local: Pick<Sight, "right" | "up" | "from">; opening?: [number, number][] }[] = [];
   for (const { piece, seen, flat } of marks) {
@@ -145,7 +158,9 @@ export function shapeBodies(given: ShapeJob): Shaped {
   if (marks.some(({ seen }) => seen.around)) for (const { positions, normals, indices } of soft) shade(positions, indices, normals);
   if (job.strokes?.length) {
     for (const [index, item] of wholes.entries()) {
-      const strokes = job.strokes.filter(({ side }) => side === item.side.side).flatMap(({ close, path, width, depth }) => {
+      const strokes = job.strokes.filter(({ side }) => side === item.side.side).flatMap(({ close, path, width, depth: said }) => {
+      // The layer of normals shows the same folds, and better.
+      const depth = said * (job.normals && item.side.side === "view" ? 0.3 : 1);
       const placed = path.flatMap((pixel) => { const spot = partOf(item, pixel, close), flat = spot && at(sides[index], ...spot); return flat ? [flat] : []; });
       return placed.length === path.length ? [{ path: placed, width, depth }] : [];
       });
@@ -178,7 +193,46 @@ export function shapeBodies(given: ShapeJob): Shaped {
       return hit ? [hit.at.map((value, axis) => value - hit.normal[axis] * line.sink) as Vec3] : [];
     });
     if (laid.length > 1) piece.points = joinLine(piece.points, laid, axesOf(view).from, line.closed);
-    if (line.closed) wrap(soft, piece.points, line.sink);
+    // Points enough that the strap lies on the skin between them too.
+    if (line.closed) {
+      piece.points = refined(piece.points, 72);
+      wrap(soft, piece.points, line.sink);
+      // Where it was said to go is kept, unless a strap would never lie there: it slips to where it is much shorter.
+      const short = laid.length > 2 ? tight(soft, laid, line.sink) : null, whole = short && refined(short, 72);
+      if (whole) { wrap(soft, whole, line.sink); if (roundOf(whole) < roundOf(piece.points) * 0.9) piece.points = whole; }
+    }
+  }
+  // What lies on the skin waits for the skin to be as it is in the end.
+  rest();
+  /** What sits on a form that goes along with another, as the pad of a toe, by the place it has on it. */
+  function anchored(): Map<string, () => Vec3> {
+    const out = new Map<string, () => Vec3>(), hosts = job.bodies.flatMap((body) => { const back = body.sculpt && invert4(body.matrix), holders = back && held(body.sculpt!.forms); return back && holders?.size ? [{ body, back, holders, field: new SculptField(body.sculpt!) }] : []; });
+    for (const { id, points, sink } of job.loose) if (sink !== undefined && points.length === 3) for (const { body, back, holders, field } of hosts) {
+      const p = [...through(back, points)] as Vec3, form = field.owner(...p, 0.02 / (Math.hypot(body.matrix[0], body.matrix[1], body.matrix[2]) || 1)), index = form ? body.sculpt!.forms.indexOf(form) : -1;
+      if (!form || form.kind === "limb" || !holders.has(form)) continue;
+      const off = p.map((value, axis) => value - form.at[axis]);
+      out.set(id, () => { const now = body.sculpt!.forms[index]; return [...through(body.matrix, now.kind === "limb" ? p : now.at.map((value, axis) => value + off[axis]))] as Vec3; });
+      break;
+    }
+    return out;
+  }
+  function rest(): void {
+    const seen = new Set(job.seen.map(({ id }) => id));
+    for (const item of loose) {
+      const { sink } = job.loose.find(({ id }) => id === item.id)!;
+      if (sink === undefined || seen.has(item.id) || item.points.length !== 3 || job.bodies.some(({ id, sculpt }) => sculpt && id === item.id)) continue;
+      const spot = spots.get(item.id), body = spot && soft[spot.body];
+      if (body) for (let axis = 0; axis < 3; axis++) item.points[axis] = body.positions[spot.point * 3 + axis] - body.normals[spot.point * 3 + axis] * sink;
+    }
+  }
+  /** The point of the skin under each thing that sits on it: it goes wherever that one goes. */
+  function spotsUnder(): Map<string, { body: number; point: number }> {
+    return new Map(job.loose.filter(({ sink, points }) => sink !== undefined && points.length === 3).map(({ id, points }) => {
+      const [x, y, z] = anchors.get(id)?.() ?? points;
+      let best = { body: 0, point: 0 }, least = Infinity;
+      for (const [body, p] of first.entries()) for (let i = 0; i < p.length; i += 3) { const far = (p[i] - x) ** 2 + (p[i + 1] - y) ** 2 + (p[i + 2] - z) ** 2; if (far < least) { least = far; best = { body, point: i / 3 }; } }
+      return [id, best];
+    }));
   }
   /** A drawing asked for as the front that repeats the angle of the picture would bend the body to it. */
   function sameAsView(side: SidePicture): boolean {
@@ -249,7 +303,10 @@ export function shapeBodies(given: ShapeJob): Shaped {
   const bodies = made.filter(({ body }) => body.sculpt).map(({ body, fit }) => {
     const home = invert4(body.matrix), own = job.loose.find(({ id }) => id === body.id), now = own && loose.find(({ id }) => id === body.id)?.points, placed = now ? fit.positions.map((value, i) => value - now[i % 3] + own.points[i % 3]) : fit.positions, positions = home ? through(home, placed) : placed, normals = new Float32Array(positions.length);
     shade(positions, fit.indices, normals);
-    const mirrors = halves.get(fit)?.map(({ plane, alike }): Mirror => ({ plane, alike }));
+    // What the picture hides of a body takes the colours of its mate on the other side, however the pose bends the two.
+    const view = camera && seenFrom(made.map(({ fit }) => fit), camera), p = fit.positions, n = fit.normals, plain = halves.get(fit)?.map(({ plane, alike }): Mirror => ({ plane, alike }));
+    const mates = camera && view && matesOn(body.sculpt!, body.matrix, fit, (i) => { const way = camera.toward(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]); return way[0] * n[i * 3] + way[1] * n[i * 3 + 1] + way[2] * n[i * 3 + 2] < 0.5 || !view(p[i * 3], p[i * 3 + 1], p[i * 3 + 2], n[i * 3], n[i * 3 + 1], n[i * 3 + 2]); }, new Map((halves.get(fit) ?? []).map(({ group, plane }) => [group, plane])));
+    const mirrors = mates ? [...(plain ?? []), { plane: { way: [1, 0, 0] as Vec3, at: 0 }, ...mates }] : plain;
     return { id: body.id, positions, normals, indices: fit.indices, ...(mirrors?.length ? { mirrors } : {}) };
   });
   // The colours lie on the skin by the same measure as its outline does.
@@ -297,7 +354,7 @@ function lidsAlong(bodies: readonly { positions: Float32Array }[], { from, right
   }
 }
 /** Two eyes alike on both sides of a middle lie equally deep where they are seen. Each looks where its own pupil is: two eyes may meet on something near. */
-function pairUp(eyes: readonly { piece: { id: string; points: Float32Array }; radius: number; local: Pick<Sight, "right" | "up" | "from"> }[], planes: readonly Plane[]): void {
+function pairUp(eyes: readonly { piece: { id: string; points: Float32Array }; radius: number; local: Pick<Sight, "right" | "up" | "from">; opening?: [number, number][] }[], planes: readonly Plane[]): void {
   const done = new Set<string>();
   for (const [index, one] of eyes.entries()) for (const other of eyes.slice(index + 1)) {
     if (done.has(one.piece.id) || done.has(other.piece.id) || Math.abs(one.radius - other.radius) > one.radius * 0.15) continue;
@@ -308,6 +365,12 @@ function pairUp(eyes: readonly { piece: { id: string; points: Float32Array }; ra
       const { from } = eye.local, p = eye.piece.points, deep = from.reduce((sum, value, axis) => sum + value * (to[axis] - p[axis]), 0) / 2;
       for (let axis = 0; axis < 3; axis++) p[axis] += from[axis] * deep;
     }
+    // The one that looks at the picture says how the lids of both are: the other is seen from its edge, and would be torn.
+    const middle = a.map((value, axis) => value - b[axis]), side = one.local.from.reduce((sum, value, axis) => sum + value * middle[axis], 0), [sure, far] = side > 0 ? [one, other] : [other, one], way = (v: Vec3) => across(plane, v, true);
+    far.piece.points.set(across(plane, [...sure.piece.points] as Vec3));
+    far.radius = sure.radius;
+    far.local = { right: way(sure.local.right), up: way(sure.local.up), from: way(sure.local.from) };
+    if (sure.opening) far.opening = sure.opening.map(([u, v]) => [u, v] as [number, number]); else delete far.opening;
   }
 }
 /** A closed path keeps what lies behind its visible run, which takes the place of the rest; an open one is all seen. */
@@ -329,24 +392,57 @@ function joinLine(path: Float32Array, seen: Vec3[], from: Vec3, closed: boolean)
   return Float32Array.from(whole.flat());
 }
 /** A closed strap lies on the skin all the way round, also where no picture shows it. */
-function wrap(bodies: readonly { positions: Float32Array; indices: Uint32Array }[], path: Float32Array, sink: number): void {
-  const count = path.length / 3, middle: Vec3 = [0, 0, 0];
-  for (let i = 0; i < path.length; i++) middle[i % 3] += path[i] / count;
-  const far = Array.from({ length: count }, (_, i) => Math.hypot(path[i * 3] - middle[0], path[i * 3 + 1] - middle[1], path[i * 3 + 2] - middle[2])), found = far.slice();
-  for (let i = 0; i < count; i++) {
-    const way = [0, 1, 2].map((axis) => (path[i * 3 + axis] - middle[axis]) / (far[i] || 1)) as Vec3;
-    let best = Infinity;
-    for (const { positions: p, indices } of bodies) for (let k = 0; k < indices.length; k += 3) {
-      const at = pierced(middle, way, p, indices[k] * 3, indices[k + 1] * 3, indices[k + 2] * 3);
-      // Out of the skin, and near where the strap was thought to be.
-      if (at > far[i] * 0.55 && at < far[i] * 1.7 && Math.abs(at - far[i]) < Math.abs(best - far[i])) best = at;
+/** A strap lies nearly in one plane, and pulled tight it goes the shortest way round: the hidden run goes on in the plane of what is seen, or in one close to it where it is shorter. */
+function tight(bodies: readonly { positions: Float32Array; indices: Uint32Array }[], seen: readonly Vec3[], sink: number): Float32Array | null {
+  const a = seen[0], b = seen[seen.length - 1], less = (p: readonly number[], q: readonly number[]) => p.map((value, axis) => value - q[axis]) as Vec3, long = (p: readonly number[]) => Math.hypot(p[0], p[1], p[2]), along = less(b, a), wide = long(along);
+  if (wide < 1e-6) return null;
+  const x = along.map((value) => value / wide) as Vec3, hub = a.map((value, axis) => (value + b[axis]) / 2) as Vec3, mean = [0, 1, 2].map((axis) => seen.reduce((sum, p) => sum + p[axis], 0) / seen.length), front = less(mean, hub), lean = front.reduce((sum, value, axis) => sum + value * x[axis], 0), ahead = front.map((value, axis) => value - lean * x[axis]), size = long(ahead);
+  if (size < wide * 0.03) return null;
+  // Away from what is seen, and turned from there around the line between both ends.
+  const back = ahead.map((value) => -value / size) as Vec3, up: Vec3 = [x[1] * back[2] - x[2] * back[1], x[2] * back[0] - x[0] * back[2], x[0] * back[1] - x[1] * back[0]], near = bodies.map(({ positions: p, indices }) => ({ p, faces: Array.from({ length: indices.length / 3 }, (_, i) => i * 3).filter((i) => long(less([p[indices[i] * 3], p[indices[i] * 3 + 1], p[indices[i] * 3 + 2]], hub)) < wide * 2.5), indices }));
+  let best: Vec3[] | null = null, least = Infinity;
+  for (let turn = -10; turn <= 10; turn += 5) {
+    const t = (turn * Math.PI) / 180, out = back.map((value, axis) => value * Math.cos(t) + up[axis] * Math.sin(t)), run: Vec3[] = [];
+    for (let k = 1; k < 16; k++) {
+      const s = (k * Math.PI) / 16, way = x.map((value, axis) => value * Math.cos(s) + out[axis] * Math.sin(s)) as Vec3;
+      let far = Infinity;
+      for (const { p, faces, indices } of near) for (const i of faces) { const at = pierced(hub, way, p, indices[i] * 3, indices[i + 1] * 3, indices[i + 2] * 3); if (at > wide * 0.15 && at < far) far = at; }
+      if (far < Infinity) run.push(hub.map((value, axis) => value + way[axis] * (far - sink)) as Vec3);
     }
+    if (run.length < 13) continue;
+    const whole = [b, ...run, a], length = whole.reduce((sum, p, i) => (i ? sum + long(less(p, whole[i - 1])) : 0), 0);
+    if (length < least) { least = length; best = run; }
+  }
+  return best ? Float32Array.from([...seen, ...best].flat()) : null;
+}
+const roundOf = (p: Float32Array): number => { let sum = 0; for (let i = 0; i < p.length; i += 3) { const k = (i + 3) % p.length; sum += Math.hypot(p[i] - p[k], p[i + 1] - p[k + 1], p[i + 2] - p[k + 2]); } return sum; };
+function refined(path: Float32Array, wanted: number): Float32Array {
+  const count = path.length / 3, times = Math.max(1, Math.ceil(wanted / count)), out = new Float32Array(path.length * times);
+  for (let i = 0; i < count; i++) for (let k = 0; k < times; k++) for (let axis = 0; axis < 3; axis++) {
+    const [a, b, c, d] = [-1, 0, 1, 2].map((n) => path[((i + n + count) % count) * 3 + axis]), t = k / times;
+    // It bends between two points, but goes past neither.
+    out[(i * times + k) * 3 + axis] = Math.max(Math.min(b, c), Math.min(Math.max(b, c), b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)))));
+  }
+  return out;
+}
+function wrap(bodies: readonly { positions: Float32Array; indices: Uint32Array }[], path: Float32Array, sink: number): void {
+  const count = path.length / 3, middle: Vec3 = [0, 0, 0], axis: Vec3 = [0, 0, 0];
+  for (let i = 0; i < path.length; i++) middle[i % 3] += path[i] / count;
+  for (let i = 0; i < count; i++) for (let k = 0; k < 3; k++) { const p = (n: number) => path[i * 3 + n] - middle[n], q = (n: number) => path[((i + 1) % count) * 3 + n] - middle[n], [u, v] = [(k + 1) % 3, (k + 2) % 3]; axis[k] += p(u) * q(v) - p(v) * q(u); }
+  const size = Math.hypot(...axis) || 1;
+  // Each point goes straight away from the line through the middle of the loop, and so stays at the height where it was.
+  const ways = Array.from({ length: count }, (_, i) => { const by = [0, 1, 2].map((k) => path[i * 3 + k] - middle[k]), high = by.reduce((sum, value, k) => sum + (value * axis[k]) / size, 0), from = middle.map((value, k) => value + (axis[k] / size) * high) as Vec3, flat = [0, 1, 2].map((k) => path[i * 3 + k] - from[k]), far = Math.hypot(...flat); return { from, far, way: flat.map((value) => value / (far || 1)) as Vec3 }; });
+  const found = ways.map(({ far }) => far), least = Math.max(...found) * 0.2;
+  for (const [i, { from, way }] of ways.entries()) {
+    let best = Infinity;
+    // The first way out is the neck itself; further out there may be an ear or a shoulder.
+    for (const { positions: p, indices } of bodies) for (let k = 0; k < indices.length; k += 3) { const at = pierced(from, way, p, indices[k] * 3, indices[k + 1] * 3, indices[k + 2] * 3); if (at > least && at < best) best = at; }
     if (best < Infinity) found[i] = best - sink;
   }
-  for (let i = 0; i < count; i++) {
+  for (const [i, { from, way }] of ways.entries()) {
     // One point that found an ear or a fold does not pull the strap there.
-    const around = [-2, -1, 0, 1, 2].map((k) => found[(i + k + count) % count]).sort((a, b) => a - b), to = Math.max(Math.min(found[i], around[3]), around[1]);
-    for (let axis = 0; axis < 3; axis++) path[i * 3 + axis] = middle[axis] + ((path[i * 3 + axis] - middle[axis]) / (far[i] || 1)) * to;
+    const reach = Math.max(2, Math.round(count / 18)), around = Array.from({ length: reach * 2 + 1 }, (_, k) => found[(i + k - reach + count) % count]).sort((a, b) => a - b), to = Math.max(Math.min(found[i], around[Math.floor(reach * 1.5)]), around[Math.ceil(reach * 0.5)]);
+    for (let k = 0; k < 3; k++) path[i * 3 + k] = from[k] + way[k] * to;
   }
 }
 /** How far along a way out of a point it leaves a skin through one of its faces, or -1. */

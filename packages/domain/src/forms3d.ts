@@ -4,6 +4,7 @@ import { flip } from "./pose3d";
 import type { Vec3 } from "./scene3d";
 import { type Sculpt, SculptField, type SculptForm, type SculptPaint, sculptMesh, shade } from "./sculpt3d";
 import { decompose4, degreesFromQuat, invert4, multiply4, quatFromDegrees } from "./space3d";
+import { type Evenness, evenness, held, levelled, mated } from "./mates3d";
 import { across, type Plane } from "./symmetry3d";
 
 /**
@@ -16,7 +17,7 @@ export interface FormBody { sculpt?: Sculpt; mesh?: { positions: Float32Array; i
 /** A point of the object and where the pictures show it: from 0 to 1 across and down the whole of a side. */
 export interface Sighting { point: Float32Array; seen: { side: SidePicture; at: [number, number] }[] }
 type Step = (p: Vec3, reach: number) => Vec3;
-const COARSE = 48, LOCAL = 0.09, FAR = 0.12;
+const COARSE = 48, LOCAL = 0.09, FAR = 0.12, FLOOR = 0.03;
 /** A body this small beside the largest goes along whole: a nose is not fitted by itself. */
 const SMALL = 0.35;
 /** Less than this, as a part of the size, is not worth another turn. */
@@ -26,13 +27,15 @@ const STILL = 0.004;
 export function settleForms(bodies: FormBody[], sides: SidePicture[], points: Float32Array[], sightings: Sighting[]): void {
   const soft = bodies.filter((body) => body.way === "soft" && body.sculpt);
   if (!soft.length || !sides.length) return;
+  const evens = new Map<FormBody, Evenness>();
+  for (const body of soft) { const { sculpt, even } = evenness(body.sculpt!.forms.some(({ mate }) => mate !== undefined) ? body.sculpt! : mated(body.sculpt!)); body.sculpt = sculpt; evens.set(body, even); }
   const make = (): FitBody[] => bodies.map((body) => {
     const mesh = body.sculpt ? sculptMesh({ ...body.sculpt, detail: Math.min(COARSE, body.sculpt.detail) }) : { ...body.mesh!, normals: new Float32Array(body.mesh!.positions.length) }, positions = through(body.matrix, mesh.positions), normals = mesh.normals.slice();
     shade(positions, mesh.indices, normals);
     return { positions, normals, indices: mesh.indices, way: body.way };
   });
   // Always from the camera that was said, or a little each time would take it anywhere.
-  const said = sides.map(({ turn, lens }) => ({ turn, lens })), look = (made: FitBody[]) => { for (const [k, side] of sides.entries()) if (isView(side.side)) Object.assign(side, trueView({ ...side, ...said[k] }, made)); };
+  const said = sides.map(({ turn, lens }) => ({ turn, lens })), look = (made: FitBody[]) => { for (const [k, side] of sides.entries()) if (isView(side.side)) Object.assign(side, trueView({ ...side, ...said[k] }, made, (from) => astray(from, sightings.flatMap(({ point, seen }) => seen.filter((one) => one.side === side).map(({ at }) => ({ point, at })))))); };
   const sizeOf = (made: FitBody[]) => { const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity]; for (const { positions: p, way } of made) if (way === "soft") for (let i = 0; i < p.length; i++) { low[i % 3] = Math.min(low[i % 3], p[i]); high[i % 3] = Math.max(high[i % 3], p[i]); } return Math.max(...high.map((value, axis) => value - low[axis]), 1e-9); };
   const seen = (made: FitBody[]) => {
     const spots = spotsOn(made.filter(({ indices }) => indices.length)), sights = new Map(sides.map((side) => [side, sightOf(side)])), frames = new Map(sides.map((side) => {
@@ -41,13 +44,15 @@ export function settleForms(bodies: FormBody[], sides: SidePicture[], points: Fl
     }));
     return sightings.map(({ point, seen }) => ({ from: [point[0], point[1], point[2]] as Vec3, seen: seen.flatMap(({ side, at }) => { const spot = spots(side, ...at), frame = frames.get(side)!; return spot ? [{ sight: sights.get(side)!, spot: [spot[0] * frame[0] + frame[1], spot[1] * frame[0] + frame[2]] as [number, number] }] : []; }) })).filter(({ seen }) => seen.length);
   };
-  let made = make(), farthest = 0;
+  let made = make(), farthest = 0, floor = -Infinity;
   for (let turn = 0; turn < 5; turn++) {
     const size = sizeOf(made), found = seen(made);
     if (found.length >= 4) { const { step, grow } = together(found, size); moveAll(step, () => grow, false); along(step); }
     if (turn === 1 || turn === 4) look(made);
   }
   if (sightings.length < 4) look(made); else made = make();
+  // What stands on the floor stays on it: that says, better than any outline, how high and how near the camera is.
+  floor = Math.min(...sightings.map(({ point }) => point[1]));
   // Once a turn moves nothing worth a new skin, all is where it belongs.
   for (let turn = 0; turn < 4; turn++) {
     farthest = 0;
@@ -58,7 +63,7 @@ export function settleForms(bodies: FormBody[], sides: SidePicture[], points: Fl
     // The body as a whole stays: a picture is laid on the body, so together they would wander away.
     stay(made, start);
     const cells = new Cells(made.flatMap(({ way }, k) => (way === "soft" ? [{ from: start[k], to: made[k].positions, normals: normals[k] }] : [])), size * 0.05);
-    moveAll((p, reach) => cells.step(p, Math.max(reach * 1.7, size * 0.05)), (p, reach) => (reach < size * 0.03 ? 1 : cells.grow(p, reach)), true, seen(made).map(({ from }) => ({ from, by: [0, 0, 0] as Vec3 })));
+    moveAll((p, reach) => grounded(p, reach, size, cells.step(p, Math.max(reach * 1.7, size * 0.08))), (p, reach) => (reach < size * 0.03 ? 1 : cells.grow(p, reach)), true, seen(made).map(({ from }) => ({ from, by: [0, 0, 0] as Vec3 })));
     made = make();
     if (turn === 1) look(made);
     if (farthest < size * STILL) break;
@@ -68,10 +73,12 @@ export function settleForms(bodies: FormBody[], sides: SidePicture[], points: Fl
 
   /** Moves the forms to where the pictures show the points near them. */
   function toMarks(): number {
-    const size = sizeOf(made), found = seen(made).map(({ from, seen }) => { const to = meet(from, seen), by = to.map((value, axis) => value - from[axis]) as Vec3, cut = Math.min(1, (size * FAR) / Math.max(1e-12, Math.hypot(...by))); return { from, by: by.map((value) => value * cut) as Vec3 }; });
+    const size = sizeOf(made), found = seen(made).map(({ from, seen }) => { const to = meet(from, seen), by = to.map((value, axis) => value - from[axis]) as Vec3, cut = Math.min(1, (size * FAR) / Math.max(1e-12, Math.hypot(...by))); return { from, by: by.map((value, axis) => value * cut * (axis === 1 && from[1] < floor + size * FLOOR ? 0.1 : 1)) as Vec3 }; });
     if (found.length) { const step: Step = (p) => blended(found, p, size * LOCAL); along(moveAll(step, () => 1, true, found)); for (const { positions, indices, normals, way } of made) if (way === "soft") shade(positions, indices, normals); }
     return size;
   }
+  /** What stands on the floor goes no deeper and no higher than it. */
+  function grounded(p: Vec3, reach: number, size: number, by: Vec3): Vec3 { return p[1] - reach < floor + size * FLOOR ? [by[0], by[1] * 0.1, by[2]] : by; }
   /** The skin as it is follows a step without being made again, which is near enough between two that are. */
   function along(step: Step): void {
     for (const { positions: p, way } of made) if (way !== "still") for (let i = 0; i < p.length; i += 3) { const by = step([p[i], p[i + 1], p[i + 2]], 0); for (let axis = 0; axis < 3; axis++) p[i + axis] += by[axis]; }
@@ -80,15 +87,21 @@ export function settleForms(bodies: FormBody[], sides: SidePicture[], points: Fl
     // The parts of a head keep together, with the eyes and the nose on it: only the way of all of them is taken.
     const largest = Math.max(...made.map(({ positions }) => spanOf(positions))), large = bodies.map((body, k) => (body.sculpt && spanOf(made[k].positions) > SMALL * largest ? body : null));
     const fields = large.map((body) => (body && whole && body.sculpt!.forms.some(({ part }) => part !== undefined) ? { field: new SculptField(body.sculpt!), back: invert4(body.matrix)! } : null));
+    const rests = large.map((body) => { if (!body || !whole) return null; const map = held(body.sculpt!.forms); return map.size ? { held: map, field: new SculptField(body.sculpt!), back: invert4(body.matrix)! } : null; });
     const partAt = (k: number, p: Vec3) => fields[k]?.field.owner(...([...through(fields[k].back, p)] as Vec3), 0.06 * largest)?.part;
     const groups = large.map((body, k) => (body && fields[k] ? jointsOf(body.sculpt!, body.matrix, all, found.map((item) => ({ ...item, part: partAt(k, item.from) }))) : []));
     const step: Step = (p, reach) => {
+      for (const [k, one] of rests.entries()) if (one) { const p0 = [...through(one.back, p)] as Vec3, form = one.field.owner(...p0, 0.04 * largest), holder = form && one.held.get(form); if (holder && form.op === "add") return all([...through(bodies[k].matrix, holder.at)] as Vec3, holder.reach); }
       for (const k of fields.keys()) { const part = partAt(k, p), group = part === undefined ? undefined : groups[k][part]; if (group) return group.step(p, reach); }
       return all(p, reach);
     };
     for (const [k, body] of bodies.entries()) if (body.way !== "still") {
       if (body.sculpt && large[k]) body.sculpt = moved(body.sculpt, body.matrix, (p, reach) => { const by = all(p, reach); farthest = Math.max(farthest, Math.hypot(...by)); return by; }, grow, groups[k]);
-      else if (body.sculpt) shift(body, step([body.matrix[12], body.matrix[13], body.matrix[14]], 0));
+      const even = large[k] && evens.get(body);
+      // The end of a neck stays in its head, wherever that looks.
+      if (even) body.sculpt = levelled(body.sculpt!, even, (p, form) => form.part === undefined && groups[k].some((joint) => joint?.holds(p)));
+      if (body.sculpt && large[k]) continue;
+      if (body.sculpt) shift(body, step([body.matrix[12], body.matrix[13], body.matrix[14]], 0));
       else { const p = through(body.matrix, body.mesh!.positions), middle: Vec3 = [0, 0, 0]; for (let i = 0; i < p.length; i++) middle[i % 3] += (p[i] * 3) / p.length; shift(body, step(middle, 0)); }
     }
     for (const p of new Set([...points, ...sightings.map(({ point }) => point)])) for (let i = 0; i < p.length; i += 3) { const by = step([p[i], p[i + 1], p[i + 2]], 0); for (let axis = 0; axis < 3; axis++) p[i + axis] += by[axis]; }
@@ -146,6 +159,15 @@ function frameOf(list: { spot: readonly [number, number]; view: [number, number]
   }
   return out;
 }
+/** How far the points are from where a picture shows them, as a part of its size, whatever its size and its place. */
+function astray(side: SidePicture, list: { point: Float32Array; at: [number, number] }[]): number {
+  if (list.length < 5) return 0;
+  const sight = sightOf(side), view = [0, 0, 0, 1], count = list.length, both = list.map(({ point, at }) => { sight.see(point[0], point[1], point[2], view); return [at[0] * side.box.width, -at[1] * side.box.height, view[0], view[1]]; }), mean = [0, 1, 2, 3].map((k) => both.reduce((sum, one) => sum + one[k], 0) / count);
+  let shared = 0, square = 1e-12, wide = 1e-12;
+  for (const one of both) for (const k of [0, 1]) { const a = one[k] - mean[k], b = one[k + 2] - mean[k + 2]; shared += a * b; square += a * a; wide += b * b; }
+  const size = shared / square;
+  return both.reduce((sum, one) => sum + Math.hypot(...[0, 1].map((k) => (one[k] - mean[k]) * size - (one[k + 2] - mean[k + 2]))), 0) / count / (2 * Math.sqrt(wide / count));
+}
 /** Takes away from what a fit did to the bodies the shift and the change of size of all of them. */
 function stay(made: readonly FitBody[], start: readonly Float32Array[]): void {
   const soft = made.flatMap(({ way, positions }, k) => (way === "soft" ? [{ from: start[k], to: positions }] : [])), count = soft.reduce((sum, { from }) => sum + from.length / 3, 0) || 1, was = [0, 0, 0], is = [0, 0, 0];
@@ -167,7 +189,7 @@ function together(found: { from: Vec3; seen: { sight: Sight; spot: readonly [num
     }
   }
   // A body is more often too wide than askew.
-  for (let i = 0; i < 12; i++) m[i][i] += found.length * (i % 4 === 3 ? 0.002 : i % 5 === 0 ? 0.004 : 0.04);
+  for (let i = 0; i < 12; i++) m[i][i] += found.length * (i % 4 === 3 ? 0.002 : i % 5 === 0 ? 0.004 : i === 4 || i === 6 ? 1 : 0.04);
   const s = solve(m, r).map((value, i) => (i % 4 === 3 ? value : Math.max(-0.25, Math.min(0.25, value))));
   return { step: (p) => [0, 1, 2].map((axis) => s[axis * 4] * (p[0] - middle[0]) + s[axis * 4 + 1] * (p[1] - middle[1]) + s[axis * 4 + 2] * (p[2] - middle[2]) + s[axis * 4 + 3] * size) as Vec3, grow: [1 + s[0], 1 + s[5], 1 + s[10]] };
 }
@@ -229,6 +251,7 @@ export function moved(sculpt: Sculpt, matrix: number[], step: Step, grow: (p: Ve
     const m = multiply4(matrix, sculpt.planes![group]), long = Math.hypot(m[0], m[1], m[2]) || 1, way: Vec3 = [m[0] / long, m[1] / long, m[2] / long];
     return { way, at: way[0] * m[12] + way[1] * m[13] + way[2] * m[14] };
   });
+  const holders = held(sculpt.forms);
   const place = (p: readonly number[], reach: number, group?: number, own?: Step): Vec3 => {
     const at = [...out(p)] as Vec3, plane = group === undefined || own ? null : planes[group];
     let by = (own ?? joints.find((joint) => joint?.holds(p))?.step ?? step)(at, reach * scale);
@@ -246,12 +269,16 @@ export function moved(sculpt: Sculpt, matrix: number[], step: Step, grow: (p: Ve
       for (let i = 0; i < form.radii.length; i++) { const p = form.path.slice(i * 3, i * 3 + 3); path.push(...place(p, form.radii[i], form.twin, own?.step)); radii.push(form.radii[i] * mean(change(p, form.radii[i]))); }
       return { ...form, path, radii, ...(own ? { facing: rotated(turnOf(own), form.facing) } : {}) };
     }
-    const half = form.kind === "ball" ? form.radii : (form.size.map((value) => value / 2) as Vec3), reach = Math.max(...half), by = change(form.at, reach), turned = form.rotation.some((value) => Math.abs(value) > 20), at = place(form.at, reach, form.twin, own?.step), wide = by.map((value) => (turned ? mean(by) : value));
+    const half = form.kind === "ball" ? form.radii : (form.size.map((value) => value / 2) as Vec3), reach = Math.max(...half), holder = own ? undefined : holders.get(form), by: Vec3 = holder ? [1, 1, 1] : change(form.at, reach), turned = form.rotation.some((value) => Math.abs(value) > 20), at = holder ? (() => { const to = place(holder.at, holder.reach, undefined); return form.at.map((value, axis) => value + to[axis] - holder.at[axis]) as Vec3; })() : place(form.at, reach, form.twin, own?.step), wide = by.map((value) => (turned ? mean(by) : value));
     const rotation = own ? turnedBy(own, form.rotation) : form.rotation;
     return form.kind === "ball" ? { ...form, at, rotation, radii: form.radii.map((value, k) => value * wide[k]) as Vec3 } : { ...form, at, rotation, size: form.size.map((value, k) => value * wide[k]) as Vec3 };
   });
   const paint = sculpt.paint.flatMap((spot): SculptPaint[] => (spot.mirror ? [{ ...spot, mirror: false }, flip(spot)] : [spot])).map((spot) => { const own = spot.part === undefined ? undefined : joints[spot.part]; return { ...spot, at: place(spot.at, Math.max(...spot.radii), undefined, own?.step), ...(own ? { rotation: turnedBy(own, spot.rotation) } : {}) }; });
-  return { ...sculpt, forms, paint, ...(sculpt.planes ? { planes: sculpt.planes.map((m) => { const at = place(m.slice(12, 15), 0.05 / scale); return m.map((value, k) => (k > 11 && k < 15 ? at[k - 12] : value)); }) } : {}) };
+  return { ...sculpt, forms, paint, ...(sculpt.planes ? { planes: sculpt.planes.map((m, group) => {
+    const part = sculpt.parts?.[group] ?? null, own = part === null ? undefined : joints[part], at = place(m.slice(12, 15), 0.05 / scale, undefined, own?.step), q = own ? turnOf(own) : null;
+    // The middle of a head turns with it.
+    return m.map((value, k) => (k > 11 ? (k < 15 ? at[k - 12] : value) : k % 4 === 3 || !q ? value : rotated(q, m.slice(k - (k % 4), k - (k % 4) + 3) as Vec3)[k % 4]));
+  }) } : {}) };
 }
 /** Where the pictures asked the skin for more than it can give, neighbours share the way: nothing is crushed or drawn out into a thread. */
 export function calm(before: Float32Array, after: Float32Array, indices: Uint32Array): void {

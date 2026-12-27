@@ -5,6 +5,7 @@ Application data and bundled Markdown are generated; do not edit them.
 
 [Unreleased](doc/changelog/Unreleased.md)
 
+- [0.43.1 — 3D objects from a picture have the same trunk, head and coat on both sides, feet on the floor and straps that go round the neck](doc/changelog/0.43.1.md)
 - [0.43.0 — 3D objects from a picture keep their volume when the answer of the model is a few centimetres off, and the data of a generation can be saved](doc/changelog/0.43.0.md)
 - [0.42.0 — 3D objects from a picture keep their form from every side, with references drawn for them, depth in the eyes and the mouth, and real lights](doc/changelog/0.42.0.md)
 - [0.41.0 — 3D objects from a picture take its outline, colours and small forms from the angle it was made, with fine surfaces such as hair and cloth](doc/changelog/0.41.0.md)

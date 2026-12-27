@@ -11,8 +11,10 @@ import { multiply4 } from "./space3d";
  * better, so each says of the other how deep it lies and what colour it has.
  */
 export interface Plane { /** Across it, of length 1. */ way: Vec3; /** How far it is from the origin along that. */ at: number }
-export interface Mirror { plane: Plane; /** For each point of the skin, how surely it has a pair, from 0 to 1. */ alike: Float32Array }
-interface Half extends Mirror { /** The face where the pair of each point lies, and its share of each corner. */ corners: Uint32Array; shares: Float32Array }
+export interface Mirror { plane: Plane; /** For each point of the skin, how surely it has a pair, from 0 to 1. */ alike: Float32Array; /** Where the mate of each point lies and how it faces, when the pose bends the two sides differently. */ over?: Float32Array }
+/** How much of what a picture shows unlike on both sides is left so: little, for a body is alike. */
+const ASKEW = 0.35;
+export interface Half extends Mirror { /** Which of the middles of its body it is. */ group: number; /** The face where the pair of each point lies, and its share of each corner. */ corners: Uint32Array; shares: Float32Array }
 
 export function across({ way, at }: Plane, [x, y, z]: Vec3, direction = false): Vec3 {
   const far = 2 * (way[0] * x + way[1] * y + way[2] * z - (direction ? 0 : at));
@@ -43,14 +45,14 @@ export function halvesOf(sculpt: Sculpt, matrix: number[], mesh: { positions: Fl
       for (let i = 0; i < mesh.indices.length; i++) { const a = mesh.indices[i], b = mesh.indices[i - (i % 3) + ((i + 1) % 3)]; sum[a] += alike[b]; sum[b] += alike[a]; near[a]++; near[b]++; }
       alike = alike.map((value, i) => (has[i] && near[i] ? Math.min(value, sum[i] / near[i]) : 0));
     }
-    return [{ plane, alike, corners, shares }];
+    return [{ plane, alike, corners, shares, group }];
   });
 }
 /**
  * Makes the two halves of a body alike again after the pictures changed it. What a picture shows
  * stays where it is seen and only its depth is taken from the pair; what is hidden follows it whole.
  */
-export function balance(body: FitBody, halves: Half[], bodies: readonly FitBody[], sight: Sight | null): void {
+export function balance(body: FitBody, halves: Half[], bodies: readonly FitBody[], sight: Sight | null, between: { at: Vec3; wide: number } | null = null): void {
   const p = body.positions, n = body.normals, count = p.length / 3, visible = sight && seenFrom(bodies, sight);
   const shown = Float32Array.from({ length: count }, (_, i) => (visible?.(p[i * 3], p[i * 3 + 1], p[i * 3 + 2], n[i * 3], n[i * 3 + 1], n[i * 3 + 2]) ? 1 : 0));
   spreadOut(shown, 1, body.indices, 6);
@@ -67,14 +69,17 @@ export function balance(body: FitBody, halves: Half[], bodies: readonly FitBody[
     const size = Math.hypot(...way);
     if (!all || size < 1e-12) continue;
     for (let axis = 0; axis < 3; axis++) way[axis] /= size;
-    half.plane = { way, at: (way[0] * middle[0] + way[1] * middle[1] + way[2] * middle[2]) / all };
+    const at = (way[0] * middle[0] + way[1] * middle[1] + way[2] * middle[2]) / all, mid = between && way[0] * between.at[0] + way[1] * between.at[1] + way[2] * between.at[2];
+    // Only the middle of what has the eyes on it goes between them.
+    half.plane = { way, at: mid !== null && between && Math.abs(mid - at) < between.wide * 0.35 && holds(between.at) ? mid : at };
+    function holds(p: Vec3): boolean { for (let i = 0; i < count; i++) if (alike[i] > 0.5 && Math.hypot(body.positions[i * 3] - p[0], body.positions[i * 3 + 1] - p[1], body.positions[i * 3 + 2] - p[2]) < between!.wide * 0.5) return true; return false; }
     const moved = new Float32Array(p.length);
     for (let i = 0; i < count; i++) if (alike[i] > 0) {
       const here: Vec3 = [p[i * 3], p[i * 3 + 1], p[i * 3 + 2]], other = across(half.plane, [pair(i, p, 0), pair(i, p, 1), pair(i, p, 2)]);
       let seen = 0;
       for (let k = 0; k < 3; k++) seen += shown[corners[i * 3 + k]] * shares[i * 3 + k];
       const share = (0.1 + seen) / (0.2 + seen + shown[i]), by = [0, 1, 2].map((axis) => (other[axis] - here[axis]) * share), front = sight?.toward(...here) ?? [0, 0, 0], deep = by[0] * front[0] + by[1] * front[1] + by[2] * front[2];
-      for (let axis = 0; axis < 3; axis++) moved[i * 3 + axis] = alike[i] * (front[axis] * deep + (by[axis] - front[axis] * deep) * (1 - shown[i]));
+      for (let axis = 0; axis < 3; axis++) moved[i * 3 + axis] = alike[i] * (front[axis] * deep + (by[axis] - front[axis] * deep) * (1 - ASKEW * shown[i]));
     }
     // Where what is seen meets what is hidden the change goes little by little, without a step.
     spreadOut(moved, 3, body.indices, 20);
@@ -99,7 +104,7 @@ function edgeOf(p: Float32Array, indices: Uint32Array): number {
   return count ? sum / count : 1;
 }
 /** Answers which face of a mesh is nearest to a point, looking around it in cells of the size given. */
-function nearestOn(p: Float32Array, indices: Uint32Array, cell: number): (at: Vec3) => { corners: number[]; shares: number[]; far: number } | null {
+export function nearestOn(p: Float32Array, indices: Uint32Array, cell: number): (at: Vec3) => { corners: number[]; shares: number[]; far: number } | null {
   const count = p.length / 3, cells = new Map<string, number[]>(), first = new Uint32Array(count + 1), key = (x: number, y: number, z: number) => `${x},${y},${z}`, of = (value: number) => Math.floor(value / cell);
   for (let i = 0; i < count; i++) { const name = key(of(p[i * 3]), of(p[i * 3 + 1]), of(p[i * 3 + 2])), list = cells.get(name); if (list) list.push(i); else cells.set(name, [i]); }
   for (const at of indices) first[at + 1]++;

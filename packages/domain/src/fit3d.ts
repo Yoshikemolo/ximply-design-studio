@@ -148,11 +148,11 @@ export function stationOf(side: SidePicture, bodies: readonly Body[], lens: numb
  * The camera near the one said from which the bodies look most like the picture: its angle, and
  * how near it was, which are hard to tell by eye. A view said to be flat stays flat.
  */
-export function trueView(side: SidePicture, bodies: readonly Body[]): { turn: Turn; lens: number; station?: Station } {
+export function trueView(side: SidePicture, bodies: readonly Body[], off: (side: SidePicture) => number = () => 0): { turn: Turn; lens: number; station?: Station } {
   const said = side.turn ?? [0, 0], near = side.lens ?? 0, outline = outlineOf(side), first = stationOf(side, bodies, near);
   const station = (lens: number): Station | undefined => first && { ...first, far: first.reach / 2 / Math.tan((lens * Math.PI) / 360) };
   if (!outline) return { turn: said, lens: near, station: first };
-  const alike = (a: number, b: number, lens: number) => likeness({ ...outline, side: { ...side, turn: [a, b], station: station(lens) } }, bodies) - 0.003 * Math.hypot(a - said[0], 2 * (b - said[1])) - 0.003 * Math.abs(lens - near);
+  const alike = (a: number, b: number, lens: number) => { const from = { ...side, turn: [a, b] as Turn, station: station(lens) }; return likeness({ ...outline, side: from }, bodies) - 3 * off(from) - 0.003 * Math.hypot(a - said[0], 2 * (b - said[1])) - 0.003 * Math.abs(lens - near); };
   let best = [said[0], said[1], near], most = alike(said[0], said[1], near);
   for (const step of [8, 4, 2, 1]) for (let moved = true; moved;) {
     moved = false;

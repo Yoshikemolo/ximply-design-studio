@@ -71,7 +71,10 @@ describe('small forms traced on a picture', () => {
     traceRelief([near, far], { side: 'front' }, [stroke]);
     const z = (body: { positions: Float32Array }, x: number, y: number) => { for (let i = 0; i < body.positions.length; i += 3) if (Math.abs(body.positions[i] - x) < 1e-6 && Math.abs(body.positions[i + 1] - y) < 1e-6) return body.positions[i + 2]; throw new Error('None'); };
     expect(z(near, 0, 0)).toBeCloseTo(0.17, 5);
-    expect(z(near, 0.2, 0)).toBeCloseTo(0.17, 5);
+    // A fold ends in nothing: half way to its end it is as deep as in the middle, and at the end there is none.
+    expect(z(near, 0.05, 0)).toBeCloseTo(0.17, 5);
+    expect(z(near, 0.2, 0)).toBeCloseTo(0.2, 6);
+    expect(z(near, 0.15, 0)).toBeGreaterThan(z(near, 0.1, 0));
     // Half way to its edge: (1 - 1/4) squared of the depth.
     expect(z(near, 0, 0.05)).toBeCloseTo(0.2 - 0.03 * 0.5625, 5);
     expect(z(near, 0, 0.1)).toBeCloseTo(0.2, 6);
@@ -120,8 +123,9 @@ describe('what is seen on the picture', () => {
     const ring = Float32Array.from(Array.from({ length: 16 }, (_, i) => [Math.sin((i * Math.PI) / 8), 0, Math.cos((i * Math.PI) / 8)]).flat());
     // Drawn at a quarter of the radius above the middle: 20 of 80 pixels.
     const job: ShapeJob = { bodies: [body([ball([1, 1, 1])])], sources: [{ side: 'front', pixels: disc, mirrored: false, close: false }], loose: [{ id: 'c path', points: ring, along: true }], seen: [], lines: [{ id: 'c', side: 'front', close: false, sink: 0, closed: true, path: [[40, 80], [70, 80], [100, 80], [130, 80], [160, 80]] }] };
-    const points = shapeBodies(job).loose[0].points, list = Array.from({ length: points.length / 3 }, (_, i) => [...points.subarray(i * 3, i * 3 + 3)]), front = list.filter(([, , z]) => z > 0.4), back = list.filter(([, , z]) => z < 0);
-    expect(front).toHaveLength(5);
+    const points = shapeBodies(job).loose[0].points, list = Array.from({ length: points.length / 3 }, (_, i) => [...points.subarray(i * 3, i * 3 + 3)]), front = list.filter(([, , z]) => z > 0.6), back = list.filter(([, , z]) => z < 0);
+    // All of what was traced, with points enough to lie on the skin between them.
+    expect(front.length).toBeGreaterThan(12);
     for (const [x, y, z] of front) { expect(y).toBeCloseTo(0.25, 1); expect(Math.hypot(x, y, z)).toBeCloseTo(1, 1); }
     expect(back.length).toBeGreaterThan(5);
     for (const [, y] of back) expect(Math.abs(y)).toBeLessThan(0.1);

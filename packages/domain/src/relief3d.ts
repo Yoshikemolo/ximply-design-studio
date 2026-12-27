@@ -41,20 +41,32 @@ export function traceRelief(bodies: readonly { positions: Float32Array; normals:
     for (const [k, { path, width, depth }] of strokes.entries()) {
       const box = boxes[k];
       if (u < box.low[0] || v < box.low[1] || u > box.high[0] || v > box.high[1]) continue;
-      const far = distanceTo(path, u, v) / ((width * scale) / 2);
-      if (far < 1) step += depth * (1 - far * far) ** 2;
+      // A fold starts and ends in nothing, thinner and lower to both ends.
+      const { away, along } = distanceTo(path, u, v), end = tapered(path, along), far = away / ((width * scale * (0.4 + 0.6 * end)) / 2);
+      if (far < 1) step += depth * end * (1 - far * far) ** 2;
     }
     if (step) { const share = Math.min(1, front * 2); for (let axis = 0; axis < 3; axis++) p[i + axis] += n[i + axis] * step * share; }
   }
 }
-function distanceTo(path: readonly [number, number][], u: number, v: number): number {
-  if (path.length === 1) return Math.hypot(u - path[0][0], v - path[0][1]);
-  let least = Infinity;
+/** How much of a stroke there is at a part of its way: all of it but near its ends, unless it comes back to where it starts. */
+function tapered(path: readonly [number, number][], along: number): number {
+  if (path.length < 2) return 1;
+  const [a, b] = [path[0], path[path.length - 1]], long = path.reduce((sum, p, i) => (i ? sum + Math.hypot(p[0] - path[i - 1][0], p[1] - path[i - 1][1]) : 0), 0);
+  if (path.length > 2 && Math.hypot(a[0] - b[0], a[1] - b[1]) < long * 0.05) return 1;
+  const t = Math.min(1, Math.min(along, 1 - along) / 0.35);
+  return t * t * (3 - 2 * t);
+}
+/** How far a point is from a path and which part of its way is the nearest. */
+function distanceTo(path: readonly [number, number][], u: number, v: number): { away: number; along: number } {
+  if (path.length === 1) return { away: Math.hypot(u - path[0][0], v - path[0][1]), along: 0.5 };
+  let least = Infinity, at = 0, gone = 0;
   for (let i = 1; i < path.length; i++) {
     const [ax, ay] = path[i - 1], dx = path[i][0] - ax, dy = path[i][1] - ay, t = Math.max(0, Math.min(1, ((u - ax) * dx + (v - ay) * dy) / (dx * dx + dy * dy || 1)));
-    least = Math.min(least, Math.hypot(u - ax - dx * t, v - ay - dy * t));
+    const away = Math.hypot(u - ax - dx * t, v - ay - dy * t), long = Math.hypot(dx, dy);
+    if (away < least) { least = away; at = gone + long * t; }
+    gone += long;
   }
-  return least;
+  return { away: least, along: gone ? at / gone : 0.5 };
 }
 /** Splits the faces of a mesh where a form is finer than they are, so that it has points enough; the mesh stays closed. */
 export function densify(body: { positions: Float32Array; normals: Float32Array; indices: Uint32Array; /** Other values of each point. */ values?: Float32Array[] }, wanted: (x: number, y: number, z: number, long: number) => boolean, turns = 2, most = 400_000): void {
@@ -105,6 +117,6 @@ export function finerThan(side: Sighted, strokes: readonly Stroke[]): (x: number
   const sight = sightOf(side), at = [0, 0, 0, 1];
   return (x, y, z, long) => {
     sight.see(x, y, z, at);
-    return strokes.some(({ path, width }) => width < long * 5 && distanceTo(path, at[0], at[1]) < width * at[3] * 0.7);
+    return strokes.some(({ path, width }) => width < long * 5 && distanceTo(path, at[0], at[1]).away < width * at[3] * 0.7);
   };
 }

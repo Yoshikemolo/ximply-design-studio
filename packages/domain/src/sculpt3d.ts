@@ -19,6 +19,8 @@ export type SculptForm = {
   twin?: number;
   /** The joint it was made in, counted from 0: what hangs from one joint keeps together. */
   part?: number;
+  /** Which form of its body, counted from 0, is the same part on the other side; its own number if it lies on the middle. */
+  mate?: number;
 } & (
   | { kind: "ball"; at: Vec3; radii: Vec3; rotation: Vec3 }
   | { kind: "box"; at: Vec3; size: Vec3; round: number; rotation: Vec3 }
@@ -27,7 +29,7 @@ export type SculptForm = {
 );
 /** A tone laid on the skin inside an ellipsoid, fading at its edge. */
 export interface SculptPaint { at: Vec3; radii: Vec3; rotation: Vec3; color: string; soft: number; mirror: boolean; /** The joint it was made in. */ part?: number }
-export interface Sculpt { forms: SculptForm[]; paint: SculptPaint[]; color: string; detail: number; /** Places whose X = 0 is the middle of parts alike on both sides. */ planes?: number[][] }
+export interface Sculpt { forms: SculptForm[]; paint: SculptPaint[]; color: string; detail: number; /** Places whose X = 0 is the middle of parts alike on both sides. */ planes?: number[][]; /** The joint each of those places belongs to, if any. */ parts?: (number | null)[] }
 export interface SculptMesh { positions: Float32Array; normals: Float32Array; indices: Uint32Array }
 
 type Rgb = [number, number, number];
@@ -95,11 +97,15 @@ function solidOf(form: SculptForm): Pick<Solid, "distance" | "low" | "high"> {
 }
 const mirrored = <T extends Pick<Solid, "distance" | "low" | "high">>(solid: T): T => ({ ...solid, distance: (x: number, y: number, z: number) => solid.distance(-x, y, z), low: [-solid.high[0], solid.low[1], solid.low[2]], high: [-solid.low[0], solid.high[1], solid.high[2]] });
 
+/** A head grows out of its neck: what turns on a joint melts into the rest over this part of its own thickness. */
+const SEAM = 0.6;
 /** The body as something that answers how far a point is from its skin, and which tone it has there. */
 export class SculptField {
   private readonly solids: Solid[];
   private readonly spots: { distance: Solid["distance"]; low: Vec3; high: Vec3; color: Rgb; soft: number }[];
   private readonly base: Rgb;
+  /** The forms in their order, those of one joint together. */
+  private readonly runs: { solids: Solid[]; soft: boolean }[] = [];
   readonly low: Vec3 = [Infinity, Infinity, Infinity];
   readonly high: Vec3 = [-Infinity, -Infinity, -Infinity];
   constructor(sculpt: Sculpt) {
@@ -109,6 +115,8 @@ export class SculptField {
       const solid: Solid = { ...solidOf(form), thick, op: form.op, blend: form.blend, color: form.color ? rgbOf(form.color) : null, form };
       return form.mirror ? [solid, mirrored(solid)] : [solid];
     });
+    let last: number | undefined | null = null;
+    for (const solid of this.solids) { const part = solid.form?.part; if (part !== last || !this.runs.length) this.runs.push({ solids: [], soft: false }); last = part; const run = this.runs.at(-1)!; run.solids.push(solid); run.soft ||= part !== undefined && solid.op === "add" && solid.blend > 0; }
     this.spots = sculpt.paint.flatMap((spot) => {
       const one = { ...ellipsoid(spot.at, spot.radii, spot.rotation), color: rgbOf(spot.color), soft: spot.soft };
       return spot.mirror ? [one, mirrored(one)] : [one];
@@ -119,23 +127,38 @@ export class SculptField {
   }
   /** Lays the forms one after another on a grid, each only where it reaches. */
   fill(values: Float32Array, size: readonly number[], from: Vec3, step: number): void {
-    const [nx, ny] = size;
     values.fill(1e3);
-    for (const { distance, low, high, op, blend } of this.solids) {
-      const reach = blend + step * 2.5, first = low.map((value, axis) => Math.max(0, Math.ceil((value - reach - from[axis]) / step))), last = high.map((value, axis) => Math.min(size[axis] - 1, Math.floor((value + reach - from[axis]) / step)));
+    const own = this.runs.some(({ soft }) => soft) ? { values: new Float32Array(values.length), thick: new Float32Array(values.length) } : null;
+    for (const run of this.runs) if (run.soft && own) {
+      own.values.fill(1e3); own.thick.fill(0);
+      this.lay(run.solids, own.values, size, from, step, own.thick);
+      for (let at = 0; at < values.length; at++) if (own.values[at] < 1e3) values[at] = melt(values[at], own.values[at], own.thick[at] * SEAM);
+    } else this.lay(run.solids, values, size, from, step);
+  }
+  private lay(solids: readonly Solid[], values: Float32Array, size: readonly number[], from: Vec3, step: number, thick?: Float32Array): void {
+    const [nx, ny] = size;
+    for (const solid of solids) {
+      const { distance, low, high, op, blend } = solid, wide = thick ? solid.thick * SEAM : 0;
+      const reach = Math.max(blend, wide) + step * 2.5, first = low.map((value, axis) => Math.max(0, Math.ceil((value - reach - from[axis]) / step))), last = high.map((value, axis) => Math.min(size[axis] - 1, Math.floor((value + reach - from[axis]) / step)));
       for (let k = first[2]; k <= last[2]; k++) for (let j = first[1]; j <= last[1]; j++) for (let i = first[0]; i <= last[0]; i++) {
         const at = i + nx * (j + ny * k), d = distance(from[0] + i * step, from[1] + j * step, from[2] + k * step);
+        if (thick && op === "add" && d < values[at]) thick[at] = solid.thick;
         values[at] = op === "add" ? melt(values[at], d, blend) : -melt(-values[at], d, blend);
       }
     }
   }
   distance(x: number, y: number, z: number, near = 0): number {
-    let value = 1e3;
-    for (const solid of this.solids) if (reaches(solid, x, y, z, solid.blend + near)) {
-      const d = solid.distance(x, y, z);
-      value = solid.op === "add" ? melt(value, d, solid.blend) : -melt(-value, d, solid.blend);
+    let all = 1e3;
+    for (const { solids, soft } of this.runs) {
+      let value = soft ? 1e3 : all, thick = 0;
+      for (const solid of solids) if (reaches(solid, x, y, z, Math.max(solid.blend, soft ? solid.thick * SEAM : 0) + near)) {
+        const d = solid.distance(x, y, z);
+        if (solid.op === "add" && d < value) thick = solid.thick;
+        value = solid.op === "add" ? melt(value, d, solid.blend) : -melt(-value, d, solid.blend);
+      }
+      all = soft ? melt(all, value, thick * SEAM) : value;
     }
-    return value;
+    return all;
   }
   /** How thick the thinnest form beside a point is, if any is thinner than `most`. */
   thinnest(x: number, y: number, z: number, most: number): number | null {

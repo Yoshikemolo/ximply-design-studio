@@ -1,11 +1,62 @@
 {
-  "currentVersion": "0.43.0",
+  "currentVersion": "0.43.1",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.43.1",
+      "date": "2026-12-27",
+      "summary": "3D objects from a picture have the same trunk, head and coat on both sides, feet on the floor and straps that go round the neck",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Improvement",
+          "description": "A trunk and a head are alike on both sides, whatever angle the picture was taken from. Only what the pose moves may differ: a leg that steps, a tail to one side."
+        },
+        {
+          "type": "Improvement",
+          "description": "What the picture hides takes the coat of the same part on the other side, even of a leg that is bent another way."
+        },
+        {
+          "type": "Improvement",
+          "description": "A head grows out of its neck without a crease behind the jaw or at the nape."
+        },
+        {
+          "type": "Improvement",
+          "description": "Folds traced on a picture start and end in nothing instead of ending as a blunt strip."
+        },
+        {
+          "type": "Fix",
+          "description": "The lids of the eye further from the camera were torn, and its iris was seen twice: both eyes now have the same lids, and a picture stays with the eyes when the body is made even."
+        },
+        {
+          "type": "Fix",
+          "description": "Feet tilted or left the floor, and a toe could come off its foot: feet stand, and toes, pads and claws go with their foot."
+        },
+        {
+          "type": "Fix",
+          "description": "The hidden half of a collar sank into the skin or lay on the back: it goes round the neck, on the skin."
+        },
+        {
+          "type": "Fix",
+          "description": "Pads and other small pieces that no picture shows stay on the skin they were put on."
+        },
+        {
+          "type": "Engineering",
+          "description": "The answer format, the skills and the API do not change."
+        },
+        {
+          "type": "Engineering",
+          "description": "Fitting takes longer: 39 seconds instead of 33 for the repaired object of the trial, in a worker."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.43.1.md",
+      "source": "doc/changelog/0.43.1.md"
+    },
     {
       "version": "0.43.0",
       "date": "2026-12-27",

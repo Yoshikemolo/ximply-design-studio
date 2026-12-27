@@ -145,7 +145,7 @@ function sceneLight(x: number, y: number, z: number): number { return (1.246 + 0
 /** The picture of the person counts far more than drawings made from it. */
 const TRUE_VIEW = 40, AT = [0, 0, 0, 0];
 /** The colour, as light, and the weight a point of the skin takes from the sides that see it. */
-function seen(eyes: readonly Eye[], x: number, y: number, z: number, nx: number, ny: number, nz: number, out: Float32Array, under = false, twin?: { plane: Plane; alike: number }): void {
+function seen(eyes: readonly Eye[], x: number, y: number, z: number, nx: number, ny: number, nz: number, out: Float32Array, under = false, twin?: Twin): void {
   out.fill(0);
   // How surely the picture of the person sees it: that is the truth, and what was drawn from it only fills in the rest.
   let sure = 0, shown = 0, paired = !twin || twin.alike < 0.05;
@@ -182,12 +182,26 @@ function seen(eyes: readonly Eye[], x: number, y: number, z: number, nx: number,
     }
   }
   if (!paired && eyes.length) fromPair(eyes, x, y, z, nx, ny, nz, out, under, twin!, shown);
+  // What nothing shows well is as its mate is, with all that is known of that one: both flanks have one coat.
+  if (twin && twin.alike > 0.05 && out[4] < 0.45) {
+    const { plane, over } = twin;
+    if (over) seen(eyes, over[0], over[1], over[2], over[3], over[4], over[5], WHOLE, under); else seen(eyes, ...mirrored(plane, [x, y, z]), ...mirrored(plane, [nx, ny, nz], true), WHOLE, under);
+    const t = Math.max(0, Math.min(1, (0.45 - out[4]) / 0.25)), share = t * t * (3 - 2 * t) * twin.alike * (1 - shown);
+    if (WHOLE[3] > 0.02 && WHOLE[4] > out[4]) {
+      const own = out[3] || 1;
+      for (let k = 0; k < 3; k++) out[k] = (out[k] / own) * (out[3] ? 1 - share : 0) + (WHOLE[k] / WHOLE[3]) * (out[3] ? share : 1);
+      out[3] = 1; out[4] += (WHOLE[4] - out[4]) * share;
+    }
+  }
 }
-const PAIR = new Float32Array(5);
+const PAIR = new Float32Array(5), WHOLE = new Float32Array(5);
+/** The same part on the other side: across a plane, or right where it is. */
+interface Twin { plane: Plane; alike: number; over?: number[] }
 /** Adds what the picture of the person shows of the other half of the body, and says how sure all is then. */
-function fromPair(eyes: readonly Eye[], x: number, y: number, z: number, nx: number, ny: number, nz: number, out: Float32Array, under: boolean, { plane, alike }: { plane: Plane; alike: number }, sure: number): number {
+function fromPair(eyes: readonly Eye[], x: number, y: number, z: number, nx: number, ny: number, nz: number, out: Float32Array, under: boolean, { plane, alike, over }: Twin, sure: number): number {
   if (sure >= 1 || eyes[0].picture.side !== "view") return sure;
-  seen([eyes[0]], ...mirrored(plane, [x, y, z]), ...mirrored(plane, [nx, ny, nz], true), PAIR, under);
+  if (over) seen([eyes[0]], over[0], over[1], over[2], over[3], over[4], over[5], PAIR, under);
+  else seen([eyes[0]], ...mirrored(plane, [x, y, z]), ...mirrored(plane, [nx, ny, nz], true), PAIR, under);
   const front = PAIR[4], t = Math.max(0, Math.min(1, (front - 0.3) / 0.3)), much = t * t * (3 - 2 * t) * alike * (1 - sure);
   if (!PAIR[3] || !much) return sure;
   // As much as a point seen from the front, whatever its own angle.
@@ -219,14 +233,14 @@ export interface Socket { at: Vec3; radius: number; tone: Vec3 }
 export function projectSides(sides: readonly SidePicture[], bodies: readonly Body[], targets: readonly Unwrapped[], size: number, plain: (target: number, x: number, y: number, z: number) => Vec3, under = false, mirrors: readonly Mirror[] = [], sockets: readonly Socket[] = []): Uint8ClampedArray[] {
   const eyes = [...sides].sort((a, b) => Number(b.side === "view") - Number(a.side === "view")).map((side) => eyeOf(side, bodies)), sample = new Float32Array(5);
   matchTones(eyes, targets, under);
-  const twinAt = (alike: (values: Float32Array) => number) => { let best: { plane: Plane; alike: number } | undefined; for (const mirror of mirrors) { const value = alike(mirror.alike); if (value > (best?.alike ?? 0)) best = { plane: mirror.plane, alike: value }; } return best; };
+  const known = mirrors.some(({ over }) => over) ? mirrors.filter(({ over }) => over) : mirrors, twinAt = (alike: (values: Float32Array, wide?: number, k?: number) => number) => { let best: Twin | undefined; for (const { plane, alike: values, over } of known) { const value = alike(values); if (value > (best?.alike ?? 0)) best = { plane, alike: value, ...(over ? { over: [0, 1, 2, 3, 4, 5].map((k) => alike(over, 6, k)) } : {}) }; } return best; };
   return targets.map((mesh, target) => {
     // First at the corners, spreading over the skin what is seen to what is not.
     const count = mesh.from.length, shared = mesh.from.reduce((most, at) => Math.max(most, at + 1), 0), tone = new Float32Array(shared * 3), known = new Float32Array(shared);
     for (let i = 0; i < count; i++) {
       const at = mesh.from[i], [x, y, z] = mesh.positions.subarray(i * 3, i * 3 + 3), [nx, ny, nz] = mesh.normals.subarray(i * 3, i * 3 + 3);
       if (known[at]) continue;
-      seen(eyes, x, y, z, nx, ny, nz, sample, under, twinAt((values) => values[at]));
+      seen(eyes, x, y, z, nx, ny, nz, sample, under, twinAt((values, wide = 1, k = 0) => values[at * wide + k]));
       // What is seen from the edge holds the shadow of the edge: it does not colour what is behind.
       if (sample[3] > 0.02 && sample[4] > 0.4) { for (let c = 0; c < 3; c++) tone[at * 3 + c] = sample[c] / sample[3]; known[at] = 1; }
     }
@@ -239,7 +253,7 @@ export function projectSides(sides: readonly SidePicture[], bodies: readonly Bod
         const mix = (list: ArrayLike<number>, axis: number) => list[a * 3 + axis] * wa + list[b * 3 + axis] * wb + list[c * 3 + axis] * wc, x = mix(p, 0), y = mix(p, 1), z = mix(p, 2);
         let nx = mix(n, 0), ny = mix(n, 1), nz = mix(n, 2);
         const long = Math.hypot(nx, ny, nz) || 1; nx /= long; ny /= long; nz /= long;
-        seen(eyes, x, y, z, nx, ny, nz, sample, under, mirrors.length ? twinAt((values) => values[from[a]] * wa + values[from[b]] * wb + values[from[c]] * wc) : undefined);
+        seen(eyes, x, y, z, nx, ny, nz, sample, under, mirrors.length ? twinAt((values, wide = 1, k = 0) => values[from[a] * wide + k] * wa + values[from[b] * wide + k] * wb + values[from[c] * wide + k] * wc) : undefined);
         const sure = Math.min(1, sample[3] / 0.05, Math.max(0, (sample[4] - 0.15) / 0.2)), around: number[] = known[from[a]] && known[from[b]] && known[from[c]] ? [0, 1, 2].map((axis) => tone[from[a] * 3 + axis] * wa + tone[from[b] * 3 + axis] * wb + tone[from[c] * 3 + axis] * wc) : plain(target, x, y, z);
         const mixed: number[] = [0, 1, 2].map((k) => sure * (sample[3] ? sample[k] / sample[3] : 0) + (1 - sure) * around[k]);
         for (const socket of sockets) {
