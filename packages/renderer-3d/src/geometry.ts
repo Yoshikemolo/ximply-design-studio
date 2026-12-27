@@ -1,6 +1,7 @@
 import { Lattice3D, deformPoints, subdivide } from '../../domain/src/ffd3d';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as THREE from 'three';
+import { mendCaps } from '../../domain/src/cap-repair3d';
 import { Mesh3D, Node3D, Outline3D, Shape3D } from '../../domain/src/scene3d';
 import { packNumbers, unpackFloats, unpackIndices } from '../../domain/src/space3d';
 
@@ -25,6 +26,24 @@ function drawnUvs(outlines: readonly Outline3D[], depth: number): THREE.UVGenera
       return [new THREE.Vector2(start, up(a)), new THREE.Vector2(start + along, up(b)), new THREE.Vector2(start + along, up(c)), new THREE.Vector2(start, up(d))];
     },
   };
+}
+/**
+ * A drawing given depth. A bevel larger than a corner or a tip allows makes the outline run back over
+ * itself and leaves gaps in the flat caps: such an outline is untangled and closed again (SC-0175).
+ */
+function extruded(outline: Outline3D, options: THREE.ExtrudeGeometryOptions): THREE.BufferGeometry {
+  const geometry = new THREE.ExtrudeGeometry(outlineShape(outline), options), position = geometry.getAttribute('position'), uv = geometry.getAttribute('uv');
+  const mended = options.bevelEnabled ? mendCaps(position.array, Uint32Array.from({ length: position.count }, (_, i) => i)) : null;
+  if (!mended) return geometry;
+  const { indices, from } = mended, points = Float32Array.from({ length: indices.length * 3 }, (_, i) => mended.positions[indices[Math.floor(i / 3)] * 3 + (i % 3)]), uvs = new Float32Array(indices.length * 2);
+  from.forEach((was, triangle) => {
+    const at = triangle * 3, top = was < 0 ? options.UVGenerator!.generateTopUV(geometry, Array.from(points.subarray(at * 3, at * 3 + 9)), 0, 1, 2) : null;
+    for (let k = 0; k < 3; k++) { uvs[(at + k) * 2] = top ? top[k].x : uv.getX(was * 3 + k); uvs[(at + k) * 2 + 1] = top ? top[k].y : uv.getY(was * 3 + k); }
+  });
+  geometry.dispose();
+  const closed = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(points, 3)).setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  closed.computeVertexNormals();
+  return closed;
 }
 /** A box whose corners are pushed onto a sphere: even faces all over, the best start for sculpting. */
 function quadSphere(radius: number, segments: number): THREE.BufferGeometry {
@@ -94,10 +113,13 @@ export function buildShape(shape: Shape3D, meshes: readonly Mesh3D[]): THREE.Buf
     case 'plane': return new THREE.PlaneGeometry(shape.width, shape.height, shape.segments, shape.segments);
     case 'extrude': {
       const bevel = Math.min(shape.bevel, shape.depth / 2), depth = shape.depth - bevel * 2;
-      const geometry = new THREE.ExtrudeGeometry(shape.outlines.map(outlineShape), {
+      const options: THREE.ExtrudeGeometryOptions = {
         depth, steps: 1, curveSegments: 1, bevelEnabled: bevel > 0 && shape.bevelSegments > 0, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: shape.bevelSegments,
         UVGenerator: drawnUvs(shape.outlines, shape.depth),
-      });
+      };
+      // Each outline on its own, so that one beyond repair does not keep the others from it.
+      const pieces = shape.outlines.map((outline) => extruded(outline, options)), geometry = pieces.length === 1 ? pieces[0] : pieces.length ? mergeGeometries(pieces) : new THREE.ExtrudeGeometry([], options);
+      if (pieces.length > 1) for (const piece of pieces) piece.dispose();
       // The middle of the thickness is where the drawing was.
       return geometry.translate(0, 0, -depth / 2);
     }

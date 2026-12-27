@@ -4,7 +4,10 @@
  * Such a mesh is a pile of rings along x, y or z: every ring that crosses itself is untangled by
  * drawing the points of the loose loop together where it crosses, and the caps are made again.
  */
-export interface MendedMesh { positions: Float64Array; indices: Uint32Array }
+/** `from` names the triangle each one was, corner for corner, or -1 for those of the new caps. */
+export interface MendedMesh { positions: Float64Array; indices: Uint32Array; from: Int32Array }
+/** A triangle, and which one of the mesh it is. */
+type Tri = [number, number, number, number];
 type P2 = readonly [number, number];
 
 /** Rings of more points than this are left alone: the search compares every side with every other. */
@@ -36,9 +39,9 @@ export function mendCaps(positions: ArrayLike<number>, indices: ArrayLike<number
     if (name === undefined) { name = points.length; points.push(p); cells.set(cell.join(), name); }
     names.push(name);
   }
-  const triangles: [number, number, number][] = [];
+  const triangles: Tri[] = [];
   for (let i = 0; i + 2 < indices.length; i += 3) {
-    const t: [number, number, number] = [names[indices[i]], names[indices[i + 1]], names[indices[i + 2]]];
+    const t: Tri = [names[indices[i]], names[indices[i + 1]], names[indices[i + 2]], i / 3];
     if (t[0] !== t[1] && t[1] !== t[2] && t[2] !== t[0]) triangles.push(t);
   }
   for (const axis of [2, 1, 0]) { const mended = mendAlong(axis, points, triangles, near); if (mended !== undefined) return mended; }
@@ -46,7 +49,7 @@ export function mendCaps(positions: ArrayLike<number>, indices: ArrayLike<number
 }
 
 /** Undefined when the mesh is not a pile of rings along the axis; null when it is one with nothing to repair, or beyond repair. */
-function mendAlong(axis: number, points: readonly number[][], triangles: readonly [number, number, number][], near: number): MendedMesh | null | undefined {
+function mendAlong(axis: number, points: readonly number[][], triangles: readonly Tri[], near: number): MendedMesh | null | undefined {
   // The heights at which points lie; a pile has few, each shared by a whole ring.
   const sorted = points.map((p, id) => ({ id, h: p[axis] })).sort((a, b) => a.h - b.h), level = new Int32Array(points.length);
   let top = 0;
@@ -54,9 +57,9 @@ function mendAlong(axis: number, points: readonly number[][], triangles: readonl
   if (top < 1 || (top + 1) * 3 > points.length) return undefined;
   // Turned so that the drawing is seen from above, its outline counter-clockwise.
   const flat = points.map((p): P2 => [p[(axis + 1) % 3], p[(axis + 2) % 3]]);
-  const walls: [number, number, number][] = [], runs = Array.from({ length: top + 1 }, () => new Map<number, number>());
+  const walls: Tri[] = [], runs = Array.from({ length: top + 1 }, () => new Map<number, number>());
   for (const t of triangles) {
-    const levels = t.map((p) => level[p]), low = Math.min(...levels), high = Math.max(...levels);
+    const levels = [level[t[0]], level[t[1]], level[t[2]]], low = Math.min(...levels), high = Math.max(...levels);
     if (low === high) { if (low !== 0 && low !== top) return undefined; continue; }
     if (high - low !== 1) return undefined;
     walls.push(t);
@@ -85,17 +88,17 @@ function mendAlong(axis: number, points: readonly number[][], triangles: readonl
     rings.push(found);
   }
   if (!changed) return null;
-  const out = walls.map((t) => [...t]), all = points.map((p) => [...p]);
+  const out: Tri[] = [...walls], all = points.map((p) => [...p]);
   moved.forEach((p, id) => { all[id][(axis + 1) % 3] = p[0]; all[id][(axis + 2) % 3] = p[1]; });
   for (const [at, up] of [[0, false], [top, true]] as const) {
     const cap = capOf(rings[at], moved, near);
     if (!cap) return null;
-    for (const [a, b, c] of cap) out.push(up ? [a, b, c] : [a, c, b]);
+    for (const [a, b, c] of cap) out.push(up ? [a, b, c, -1] : [a, c, b, -1]);
   }
   // Points drawn together leave triangles with no size behind.
   const place = new Map<string, number>(), same = all.map((p, id) => { const key = p.join(); if (!place.has(key)) place.set(key, id); return place.get(key)!; });
-  const kept = out.map((t) => t.map((p) => same[p])).filter(([a, b, c]) => a !== b && b !== c && c !== a);
-  return { positions: Float64Array.from(all.flat()), indices: Uint32Array.from(kept.flat()) };
+  const kept = out.map(([a, b, c, from]): Tri => [same[a], same[b], same[c], from]).filter(([a, b, c]) => a !== b && b !== c && c !== a);
+  return { positions: Float64Array.from(all.flat()), indices: Uint32Array.from(kept.flatMap(([a, b, c]) => [a, b, c])), from: Int32Array.from(kept, (t) => t[3]) };
 }
 
 /** An outline as x, y pairs without the small loops where it crosses itself, or null when it has none or they are too large to go. */
@@ -142,8 +145,14 @@ function firstMeeting(p: readonly P2[], near: number): { i: number; j: number; p
     return b > 0 ? { i: b - 1, j: b, place } : { i: 0, j: n - 1, place };
   }
   const low = p.map((a, i) => [Math.min(a[0], p[(i + 1) % n][0]), Math.min(a[1], p[(i + 1) % n][1])]), high = p.map((a, i) => [Math.max(a[0], p[(i + 1) % n][0]), Math.max(a[1], p[(i + 1) % n][1])]);
-  for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) {
-    if ((i === 0 && j === n - 1) || low[i][0] > high[j][0] + near || low[j][0] > high[i][0] + near || low[i][1] > high[j][1] + near || low[j][1] > high[i][1] + near) continue;
+  // Sides are filed by the squares their boxes touch, so that each is compared only with those near it.
+  const least = [0, 1].map((axis) => low.reduce((v, q) => Math.min(v, q[axis]), Infinity)), most = [0, 1].map((axis) => high.reduce((v, q) => Math.max(v, q[axis]), -Infinity));
+  const across = Math.max(1, Math.ceil(Math.sqrt(n))), step = Math.max(near, (Math.max(most[0] - least[0], most[1] - least[1]) + near * 4) / across), cells: number[][] = Array.from({ length: across * across }, () => []);
+  const square = (value: number, axis: number) => Math.max(0, Math.min(across - 1, Math.floor((value - least[axis] + near * 2) / step)));
+  const squares = low.map((from, i) => { const out: number[] = []; for (let x = square(from[0] - near, 0); x <= square(high[i][0] + near, 0); x++) for (let y = square(from[1] - near, 1); y <= square(high[i][1] + near, 1); y++) out.push(x * across + y); return out; });
+  squares.forEach((list, i) => { for (const cell of list) cells[cell].push(i); });
+  for (let i = 0; i < n; i++) for (const j of [...new Set(squares[i].flatMap((cell) => cells[cell]))].sort((a, b) => a - b)) {
+    if (j < i + 2 || (i === 0 && j === n - 1) || low[i][0] > high[j][0] + near || low[j][0] > high[i][0] + near || low[i][1] > high[j][1] + near || low[j][1] > high[i][1] + near) continue;
     const place = meet(p[i], p[i + 1], p[j], p[(j + 1) % n], near);
     if (place) return { i, j, place };
   }
@@ -210,9 +219,10 @@ function clip(loop: number[], at: readonly P2[], near: number): number[][] | nul
   const fair = (i: number): number => {
     const n = loop.length, [a, b, c] = [at[loop[(i + n - 1) % n]], at[loop[i]], at[loop[(i + 1) % n]]], own = cross(a, b, c), long = Math.max(apart(a, b), apart(b, c), apart(c, a));
     if (own <= long * near * 0.1) return -1;
+    const left = Math.min(a[0], b[0], c[0]) - near, right = Math.max(a[0], b[0], c[0]) + near, under = Math.min(a[1], b[1], c[1]) - near, over = Math.max(a[1], b[1], c[1]) + near;
     for (const id of loop) {
       const q = at[id];
-      if (equal(q, a) || equal(q, b) || equal(q, c)) continue;
+      if (q[0] < left || q[0] > right || q[1] < under || q[1] > over || equal(q, a) || equal(q, b) || equal(q, c)) continue;
       if (cross(a, b, q) >= 0 && cross(b, c, q) >= 0 && cross(c, a, q) >= -long * near * 0.1) return -1;
     }
     return own / (long * long);

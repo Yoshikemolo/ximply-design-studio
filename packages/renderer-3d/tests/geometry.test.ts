@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
+import { HOLE, RIB, RING } from '../../domain/tests/fixtures/drawn-outlines';
+import { fromTriangles, isClosed } from '../../domain/src/polymesh3d';
 import { closedSurfaces } from '../../domain/src/solid-mesh3d';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
@@ -36,6 +38,20 @@ describe('the shapes of a scene', () => {
     const geometry = buildShape({ type: 'extrude', outlines: [{ points: square, holes: [] }], depth: 0.5, bevel: 0.1, bevelSegments: 4 }, []);
     expect(size(geometry).map((value) => +value.toFixed(5))).toEqual([2, 2, 0.5]);
     expect(geometry.boundingBox!.min.z).toBeCloseTo(-0.25, 6);
+  });
+  it('closes the caps of a drawing whose bevel is larger than its corners, with its picture in place', () => {
+    const area = (p: number[]) => Math.abs(p.reduce((sum, v, i) => sum + (i % 2 ? 0 : v * p[(i + 3) % p.length] - p[i + 1] * p[(i + 2) % p.length]), 0) / 2);
+    for (const [name, outlines] of [['ring', [{ points: RING, holes: [HOLE] }]], ['rib', [{ points: RIB, holes: [] }]], ['both', [{ points: RING, holes: [HOLE] }, { points: RIB.map((v, i) => (i % 2 ? v : v + 9)), holes: [] }]]] as const) {
+      const shape = { type: 'extrude' as const, outlines: outlines.map((o) => ({ points: [...o.points], holes: o.holes.map((hole) => [...hole]) })), depth: 0.2, bevel: 0.01, bevelSegments: 3 };
+      const geometry = buildShape(shape, []), at = geometry.getAttribute('position'), normal = geometry.getAttribute('normal'), uv = geometry.getAttribute('uv'), plain = outlines.reduce((sum, o) => sum + area([...o.points]) - o.holes.reduce((s, h) => s + area([...h]), 0), 0) * 0.2;
+      expect(isClosed(fromTriangles(at.array, Array.from({ length: at.count }, (_, i) => i))), name).toBe(true);
+      expect(volume(geometry) / plain, name).toBeGreaterThan(0.99);
+      expect(volume(geometry) / plain, name).toBeLessThan(1);
+      expect([...normal.array, ...uv.array].every(Number.isFinite), name).toBe(true);
+      // The picture lies on the front as it was drawn: its place follows from the place of each corner.
+      const xs = outlines.flatMap((o) => o.points.filter((_, i) => i % 2 === 0)), ys = outlines.flatMap((o) => o.points.filter((_, i) => i % 2)), left = Math.min(...xs), low = Math.min(...ys), wide = Math.max(...xs) - left, high = Math.max(...ys) - low;
+      for (let i = 0; i < at.count; i++) if (normal.getZ(i) > 0.999) { expect(uv.getX(i)).toBeCloseTo((at.getX(i) - left) / wide, 4); expect(uv.getY(i)).toBeCloseTo((at.getY(i) - low) / high, 4); }
+    }
   });
   it('lays a picture once over the front of a drawing', () => {
     const geometry = buildShape({ type: 'extrude', outlines: [{ points: square.map((v) => v * 3), holes: [] }], depth: 1, bevel: 0, bevelSegments: 0 }, []), uv = geometry.getAttribute('uv'), normal = geometry.getAttribute('normal');

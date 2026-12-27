@@ -128,6 +128,7 @@ Generated titles and paths only; authoritative content remains in each linked do
 - [REL-0077 — Edit mode for 3D meshes](changelog/0.32.0.md)
 - [REL-0078 — See what a selection tool will take](changelog/0.33.0.md)
 - [REL-0079 — Delete removes what is chosen everywhere](changelog/0.33.1.md)
+- [REL-0080 — Bevelled drawings without gaps](changelog/0.33.2.md)
 - [REL-0023 — Multi-document workbench, construction tools and drafting dimensions](changelog/0.4.0.md)
 - [REL-0024 — Interchange, transformation and type](changelog/0.5.0.md)
 - [REL-0025 — Bezier drawing as Illustrator does it](changelog/0.6.0.md)

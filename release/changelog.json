@@ -1,11 +1,34 @@
 {
-  "currentVersion": "0.33.1",
+  "currentVersion": "0.33.2",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.33.2",
+      "date": "2026-12-27",
+      "summary": "Drawings with a bevel larger than their corners have closed caps wherever they are used",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Improvement",
+          "description": "Drawings given a large bevel are repaired faster before a boolean."
+        },
+        {
+          "type": "Fix",
+          "description": "A drawing whose bevel is larger than some of its corners or tips no longer has gaps in its flat faces, in the view, after Convert to mesh, in Edit mode or in exported files (SC-0175). Until now they were only closed for booleans. Pieces converted before keep their gaps; convert the original again to close them."
+        },
+        {
+          "type": "Engineering",
+          "description": "The caps are repaired where the shape is built, and keep their texture coordinates."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.33.2.md",
+      "source": "doc/changelog/0.33.2.md"
+    },
     {
       "version": "0.33.1",
       "date": "2026-12-27",
