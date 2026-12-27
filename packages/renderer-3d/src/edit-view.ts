@@ -20,6 +20,8 @@ export interface MeshEdit3D {
   xray: boolean;
   /** Something is being pulled: along a direction, freely with the pointer, or by a distance. */
   pull: { how: 'extrude' | 'inset'; along: Vec3 | null } | null;
+  /** The mesh is only shown: presses, areas and handles leave it alone. */
+  still?: boolean;
 }
 /** What the picture of numbers tells about a pixel: the triangle in front there. */
 export interface SeenPicture { width: number; height: number; triangleAt(x: number, y: number): number }

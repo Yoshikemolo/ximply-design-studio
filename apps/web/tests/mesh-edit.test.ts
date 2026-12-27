@@ -94,6 +94,23 @@ describe('lines drawn in space', () => {
     edit.toggleDrawing(false);
     expect(edit.pen()).toBeNull();
   });
+  it('make quads side by side when drawn on a surface', () => {
+    const { editor, edit } = workspace();
+    edit.toggleDrawing(true, true);
+    for (const p of [press(0, 0, 0), press(0, 0, 1), press(1, 0, 1), press(1, 0, 0)]) edit.draw(p);
+    expect([edit.mesh()!.faces.length, edit.mesh()!.edges.length, edit.lining()]).toEqual([1, 0, false]);
+    // The next face takes two corners of the first and its shared edge.
+    edit.draw({ ...press(1, 0, 0), point: 3 });
+    for (const p of [press(2, 0, 0), press(2, 0, 1)]) edit.draw(p);
+    editor.undo();
+    edit.draw(press(2, 0, 1));
+    edit.draw({ ...press(1, 0, 1), point: 2 });
+    expect([edit.mesh()!.points.length, edit.mesh()!.faces.map((face) => face.length), edit.mesh()!.edges.length]).toEqual([6, [4, 4], 0]);
+    // A press on the first corner closes a triangle.
+    for (const p of [press(5, 0, 0), press(5, 0, 1), press(6, 0, 1)]) edit.draw(p);
+    edit.draw({ ...press(5, 0, 0), point: 6 });
+    expect(edit.mesh()!.faces.at(-1)).toHaveLength(3);
+  });
   it('part at a point into two lines', () => {
     const { edit } = drawing(false);
     for (const p of [press(0, 0, 0), press(1, 0, 0), press(2, 0, 0)]) edit.draw(p);

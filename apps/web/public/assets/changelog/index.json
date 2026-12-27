@@ -1,11 +1,50 @@
 {
-  "currentVersion": "0.34.0",
+  "currentVersion": "0.35.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.35.0",
+      "date": "2026-12-27",
+      "summary": "A Remesh menu: even quads, retopology by itself or by hand, subdivision surface and Decimate, seen before they are applied",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "A Remesh button beside Edit the mesh, and Remesh in the menu of a piece, open five tools (SC-0192). The view shows the new faces and the panel their number while the options change; Apply keeps them as one step of History and Cancel leaves the piece as it was."
+        },
+        {
+          "type": "Feature",
+          "description": "Even remesh makes quads of one size around a closed piece, joins parts that overlap and keeps sharp edges."
+        },
+        {
+          "type": "Feature",
+          "description": "Automatic retopology makes only quads, near a number asked for, that follow borders and sharp edges. It works on open surfaces too."
+        },
+        {
+          "type": "Feature",
+          "description": "Draw a retopology on the surface puts corners on the pieces below: the fourth one makes a quad, and the next quad may use corners already drawn."
+        },
+        {
+          "type": "Feature",
+          "description": "Subdivision surface has the options of Blender that apply here: Catmull-Clark or Simple, 1 to 6 levels, limit surface, creases by angle, and borders smoothed whole or with their corners kept."
+        },
+        {
+          "type": "Feature",
+          "description": "Simplify has the three ways of the Decimate modifier: Collapse with ratio, symmetry and triangulate; Un-subdivide with iterations; and Planar with angle limit and all boundaries."
+        },
+        {
+          "type": "Engineering",
+          "description": "The calculations are apart from the view, with tests of their own, and run in a worker of the application that is stopped when the options change. No new dependency was added."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.35.0.md",
+      "source": "doc/changelog/0.35.0.md"
+    },
     {
       "version": "0.34.0",
       "date": "2026-12-27",

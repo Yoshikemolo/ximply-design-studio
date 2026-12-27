@@ -21,6 +21,7 @@ import type { Combine } from "../../../../packages/domain/src/combine3d";
 import type { EdgeQuery, Feature3D, Operation, SketchPlane } from "../../../../packages/domain/src/part3d";
 import { RingSize, resizeRing, ringSize, sizeLabels, Ring, SNAP_KINDS, Segment, SnapKind, circle, facePlane, fromPlane, moveRing, polygon, rectangle, ringAt, ringSides, sketchOutlines, snapTargets, snapTo, tangentRadius, toPlane, usable, addPathPoint, closePath, constrain45 } from "../../../../packages/domain/src/sketch3d";
 import { EDIT_TOOLS, EditTool, MeshEditService } from "./mesh-edit.service";
+import { REMESH_TOOLS, RemeshService } from "./remesh.service";
 import type { EditKind } from "../../../../packages/domain/src/mesh-edit3d";
 import { LIGHT_NAMES, MATERIAL_PRESETS, ModelingService, PRIMITIVE_NAMES } from "./modeling.service";
 
@@ -171,14 +172,14 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   readonly shapeFields = computed(() => SHAPE_FIELDS[this.modeling.active()?.shape?.type ?? ""] ?? []);
   readonly counts = computed(() => { const { nodes } = this.modeling.scene(); return { pieces: nodes.length, chosen: this.modeling.selection().length }; });
 
-  constructor(readonly modeling: ModelingService, readonly editor: EditorService, readonly preferences: PreferencesService, readonly edit: MeshEditService) {
+  constructor(readonly modeling: ModelingService, readonly editor: EditorService, readonly preferences: PreferencesService, readonly remesh: RemeshService, readonly edit: MeshEditService) {
     effect(() => {
-      const mesh = this.edit.view(), pen = this.edit.pen(), tool = this.edgeTool(), other = this.featureTool(), sketch = this.sketch(), lines = this.sketchLines(), mark = this.snapMark(), extrude = this.extrudePreview(), alive = this.alive(), scene = modeling.scene(), layout = modeling.layout(), chosen = modeling.selection(), settings = modeling.settings(), gizmo = modeling.gizmo(), local = modeling.local(), dark = this.theme() !== "light", areaMode = this.preferences.areaSelectionMode(), parts = modeling.parts(), bend = modeling.latticeNode(), bendChosen = modeling.latticeChosen();
+      const again = this.remesh.view(), mesh = this.edit.view() ?? again, pen = this.edit.pen(), tool = this.edgeTool(), other = this.featureTool(), sketch = this.sketch(), lines = this.sketchLines(), mark = this.snapMark(), extrude = this.extrudePreview(), alive = this.alive(), scene = modeling.scene(), layout = modeling.layout(), chosen = modeling.selection(), settings = modeling.settings(), gizmo = modeling.gizmo(), local = modeling.local(), dark = this.theme() !== "light", areaMode = this.preferences.areaSelectionMode(), parts = modeling.parts(), bend = modeling.latticeNode(), bendChosen = modeling.latticeChosen();
       modeling.layer();
       if (!alive) return;
       untracked(() => {
         const options = {
-          shading: settings.shading, pen: pen && !tool && !sketch && !other ? pen : null, gizmo: pen || tool || sketch || other || (settings.pickWhat === "part" && !bend && !mesh) ? "select" as Gizmo : (bend || mesh) && gizmo === "select" ? "move" as Gizmo : gizmo, local, edgePick: tool ? { id: tool.id, points: tool.points } : other?.kind === "thread" ? { id: other.id, points: other.points } : null,
+          shading: settings.shading, pen: pen && !tool && !sketch && !other ? pen : null, gizmo: pen || again || tool || sketch || other || (settings.pickWhat === "part" && !bend && !mesh) ? "select" as Gizmo : (bend || mesh) && gizmo === "select" ? "move" as Gizmo : gizmo, local, edgePick: tool ? { id: tool.id, points: tool.points } : other?.kind === "thread" ? { id: other.id, points: other.points } : null,
           facePick: sketch?.stage === "face" ? sketch.id : other?.kind === "shell" || (other?.kind === "mirror" && other.plane === "face") ? other.id : null, sketch: sketch?.plane ? { id: sketch.id, origin: sketch.plane.origin, normal: sketch.plane.normal, lines, drawing: sketch.stage === "draw", snap: mark, labels: this.sketchLabels() } : null, extrude, grid: settings.grid, helpers: settings.helpers, plainWires: settings.plainWires, accent: dark ? "#5b92ff" : "#0d59f2", background: dark ? "#1b1f28" : "#dfe4ec", gridColor: dark ? "#8fa3c4" : "#4b5a73",
           // Areas belong to the tools of choosing; with the handles a press chooses.
           pickWhat: settings.pickWhat, pickArea: gizmo === "select" || bend || mesh ? settings.pickArea : "click" as const, partKind: settings.partKind, areaMode, parts, lattice: bend?.deform && !tool && !sketch && !other ? { id: bend.id, lattice: bend.deform, chosen: bendChosen } : null,
@@ -249,6 +250,21 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     return [...EDIT_TOOLS.map(({ id, label, section, key, destructive }) => ({ id, label: this.t(label), section, disabled: !this.edit.can(id), ...(key ? { shortcut: key } : {}), ...(destructive ? { destructive } : {}) })),
       { id: "edit-mesh", label: this.t("Leave Edit mode"), section: "mode", shortcut: "Tab" }];
   }
+  // ---- Remesh (SC-0192) ---------------------------------------------------------------------------
+  readonly remeshTools = REMESH_TOOLS;
+  openRemesh(id: string) {
+    this.closeTools();
+    if (id === "draw") { this.edit.endLine(); this.remesh.cancel(); if (this.edit.editing()) this.edit.toggle(); if (this.modeling.latticeId()) this.modeling.editLattice(null); this.edit.toggleDrawing(true, true); return; }
+    void this.remesh.open(REMESH_TOOLS.find((tool) => tool.id === id)!.id as Exclude<(typeof REMESH_TOOLS)[number]["id"], "draw">);
+  }
+  /** Any other tool leaves what is being tried out. */
+  leaveRemesh(event: Event) { if (!(event.target as HTMLElement).closest(".remesh-tool")) this.remesh.cancel(); }
+  readonly remeshCounts = computed(() => {
+    const tool = this.remesh.tool(), of = (mesh: { faces: number[][] } | null | undefined) => mesh && { faces: mesh.faces.length, triangles: mesh.faces.reduce((sum, face) => sum + face.length - 2, 0) };
+    return { before: of(tool?.before) ?? { faces: 0, triangles: 0 }, after: of(tool?.result) ?? null };
+  });
+  /** A number of the panel, taken only when it is one. */
+  remeshNumber(name: string, event: Event, scale = 1) { const text = this.text(event), value = Number(text); if (text !== "" && Number.isFinite(value)) this.remesh.patch({ [name]: value / scale }); }
   // ---- Edit mode (SC-0188) ------------------------------------------------------------------------
   readonly editTools = EDIT_TOOLS;
   /** The last thing used was the pointer, not Tab to go from one control to the next. */
@@ -263,6 +279,8 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   }
   /** The tool that draws lines point by point, in a new piece or in the mesh being edited (SC-0191). */
   togglePen() {
+    this.remesh.cancel();
+    if (this.edit.drawing() && this.edit.onSurface()) this.edit.toggleDrawing(false);
     this.edgeTool.set(null); this.featureTool.set(null); this.sketch.set(null); this.menu.set(null);
     if (this.modeling.latticeId()) this.modeling.editLattice(null);
     this.edit.toggleDrawing();
@@ -360,6 +378,8 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   /** Runs an entry of the menu, or of Object in the menu bar, if it can be used now. */
   runMenu(id: string) {
     this.context.set(null);
+    this.remesh.cancel();
+    if (id.startsWith("remesh:")) { this.openRemesh(id.slice(7)); return; }
     if (id === "edit-mesh") { this.toggleEdit(); return; }
     if (this.edit.editing() && EDIT_TOOLS.some((tool) => tool.id === id)) { this.editTool(id as EditTool); return; }
     // The other commands act on whole pieces.
@@ -406,6 +426,14 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     // Delete with the menu of a piece open deletes the piece, as the entry of the menu does.
     if (this.context()) { if (event.key === "Escape" || erases(event)) this.context.set(null); if (!erases(event)) return true; }
     if (this.dialog()) { if (event.key === "Escape") { this.dialog.set(null); return true; } return false; }
+    if (this.remesh.tool() && !(event.key === "Tab")) {
+      const pressed = (event.target as HTMLElement | null)?.closest?.("button, select");
+      if (event.key === "Escape") { this.remesh.cancel(); return true; }
+      if (event.key === "Enter" && !pressed) { this.remesh.apply(); return true; }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") { this.remesh.cancel(); return true; }
+      // The keys that look at the scene go on working; the others would act on what is only being tried.
+      if (!/^(Shift|Control|Alt|Meta|f|F|Home|[0-9.])$/.test(event.key)) return !(event.target as HTMLElement | null)?.closest?.("input, select, textarea");
+    }
     if (this.edgeTool() && event.key === "Escape") { this.edgeTool.set(null); return true; }
     if (this.featureTool() && event.key === "Escape") { this.featureTool.set(null); return true; }
     // A line being drawn: Enter closes it into a shape, Escape leaves it out and keeps the sketch.
@@ -510,7 +538,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     features[editing] = { ...feature, id: old.id, name: old.name, suppressed: old.suppressed } as Feature3D;
     await this.modeling.editPart(id, features);
   }
-  private closeTools() { this.edgeTool.set(null); this.sketch.set(null); this.featureTool.set(null); this.menu.set(null); this.modeling.message.set(""); this.sceneChosen.set(false); }
+  private closeTools() { this.remesh.cancel(); this.edgeTool.set(null); this.sketch.set(null); this.featureTool.set(null); this.menu.set(null); this.modeling.message.set(""); this.sceneChosen.set(false); }
   openTool(kind: "shell" | "mirror" | "pattern" | "gear" | "thread") {
     const node = this.modeling.active(), scale = this.unitScale();
     if (kind === "gear") { this.closeTools(); this.featureTool.set({ kind, id: "", teeth: 24, module: +(0.02 * scale).toFixed(4), pressureAngle: 20, width: +(0.1 * scale).toFixed(4), bore: +(0.1 * scale).toFixed(4) }); return; }

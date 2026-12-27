@@ -31,6 +31,12 @@ function withFace(mesh: PolyMesh, given: readonly number[], eye: Vec3): PolyMesh
   next.edges = next.edges.filter(([a, b]) => !around.has(edgeKey(a, b)));
   return next;
 }
+/** The face around points drawn one after another on a surface, without the loose lines between them (SC-0192). */
+export function faceAround(mesh: PolyMesh, loop: readonly number[], eye: Vec3): PolyMesh {
+  const next = withFace(mesh, loop, eye);
+  if (!next) throw new PolyError("These points cannot hold a face: they lie in one line, or one of their edges already has two faces.");
+  return next;
+}
 function neighbours(edges: readonly (readonly [number, number])[]): Map<number, number[]> {
   const near = new Map<number, number[]>(), put = (a: number, b: number) => { const list = near.get(a); if (list) list.push(b); else near.set(a, [b]); };
   for (const [a, b] of edges) { put(a, b); put(b, a); }

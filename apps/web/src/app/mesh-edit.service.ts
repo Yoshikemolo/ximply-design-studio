@@ -1,11 +1,11 @@
 import { Injectable, computed, effect, signal, untracked } from "@angular/core";
 import { EditAction, EditChoice, EditKind, EditPull, NO_CHOICE, choiceOn, choose, chooseAll, chosenCount, chosenPoints, convertChoice, editMesh, pulled, settled, startPull } from "../../../../packages/domain/src/mesh-edit3d";
 import { packPolyMesh, readPolygons } from "../../../../packages/domain/src/polymesh-store3d";
-import { PolyError, PolyMesh, fromTriangles, movePoints, separate } from "../../../../packages/domain/src/polymesh3d";
+import { PolyError, PolyMesh, allEdges, edgeKey, fromTriangles, movePoints, separate } from "../../../../packages/domain/src/polymesh3d";
 import { Mesh3D, Node3D, Scene3D, Shape3D, Vec3, freeName, nodeOf, pruneScene, removeNodes } from "../../../../packages/domain/src/scene3d";
 import { Matrix4, unpackFloats, unpackIndices } from "../../../../packages/domain/src/space3d";
 import type { PickMode } from "../../../../packages/domain/src/select3d";
-import { DrawTarget, drawTo } from "../../../../packages/domain/src/poly-draw3d";
+import { DrawTarget, drawTo, faceAround } from "../../../../packages/domain/src/poly-draw3d";
 import type { MeshEdit3D } from "../../../../packages/renderer-3d/src/edit-view";
 import type { PenTarget } from "../../../../packages/renderer-3d/src/viewport";
 import { ModelingService } from "./modeling.service";
@@ -59,13 +59,15 @@ export class MeshEditService {
   readonly count = computed(() => chosenCount(this.choice()));
   readonly view = computed<MeshEdit3D | null>(() => {
     const node = this.node(), mesh = this.mesh(), pull = this.pull();
-    return node && mesh ? { id: node.id, mesh, kind: this.kind(), choice: this.choice(), xray: this.xray(), pull: pull && { how: pull.how, along: pull.along } } : null;
+    return node && mesh ? { id: node.id, mesh, kind: this.kind(), choice: this.choice(), xray: this.xray() || this.onSurface(), pull: pull && { how: pull.how, along: pull.along } } : null;
   });
 
   /** Presses in the view draw lines point by point (SC-0191). */
   readonly drawing = signal(false);
   /** A line is a face from its third point on. */
   readonly drawFaces = signal(true);
+  /** Every point is put on the surface of the pieces under the pointer: a retopology by hand (SC-0192). */
+  readonly onSurface = signal(false);
   /** The points of the line being drawn, in order. Undo takes the last ones out of the mesh, and the line goes on from the one before. */
   private readonly trail = signal<readonly number[]>([]);
   private readonly penNormal = signal<Vec3 | null>(null);
@@ -78,7 +80,7 @@ export class MeshEditService {
   /** The point the next one is joined to: the last one drawn, or the only one chosen. */
   private readonly penFrom = computed<number | null>(() => { const drawn = this.drawn(), { points } = this.choice(); return drawn.at(-1) ?? (points.length === 1 ? points[0] : null); });
   readonly lining = computed(() => this.drawing() && this.penFrom() !== null);
-  readonly pen = computed(() => { if (!this.drawing()) return null; const from = this.penFrom(); return { from: from === null ? null : this.mesh()!.points[from], normal: this.penNormal() }; });
+  readonly pen = computed(() => { if (!this.drawing()) return null; const from = this.penFrom(); return { from: from === null ? null : this.mesh()!.points[from], normal: this.penNormal(), onSurface: this.onSurface() }; });
 
   constructor(private readonly modeling: ModelingService) {
     // Undoing past the first change brings back a shape with sizes, whose faces are worked out again.
@@ -91,6 +93,16 @@ export class MeshEditService {
   }
 
   // ---- Going in and out ---------------------------------------------------------------------------
+  /** The active piece as points and faces, or a message that says why its mesh cannot be changed. */
+  async meshToChange(): Promise<{ node: Node3D; mesh: PolyMesh; loses: boolean } | null> {
+    const node = this.modeling.active(), scene = this.modeling.layer()?.scene3d, stop = (why: string) => { this.modeling.message.set(why); return null; };
+    if (!node?.shape || !scene) return stop("Choose a piece with a shape to edit its mesh.");
+    if (node.locked) return stop("Unlock the piece to edit its mesh.");
+    if (node.deform) return stop("Apply or remove the free-form deformation to edit the mesh.");
+    await this.load(node.shape);
+    const now = this.modeling.layer()?.scene3d, mesh = this.modeling.active()?.id === node.id && now && this.meshOf(now, node.shape);
+    return mesh ? { node, mesh, loses: this.loses(scene, node) } : null;
+  }
   /** Starts to edit the active piece, or asks first when its colours or its texture would be lost. */
   async enter(sure = false): Promise<boolean> {
     const node = this.modeling.active(), scene = this.modeling.layer()?.scene3d;
@@ -155,9 +167,10 @@ export class MeshEditService {
 
   // ---- Changing -----------------------------------------------------------------------------------
   /** The scene with a mesh in the place of the shape being edited. */
-  private withMesh(mesh: PolyMesh): { scene: Scene3D; stored: Mesh3D } | null {
-    const scene = this.modeling.layer()?.scene3d, id = this.modeling.editId();
-    if (!scene || !id) return null;
+  private withMesh(mesh: PolyMesh): { scene: Scene3D; stored: Mesh3D } | null { const id = this.modeling.editId(); return id ? this.sceneWith(id, mesh) : null; }
+  sceneWith(id: string, mesh: PolyMesh): { scene: Scene3D; stored: Mesh3D } | null {
+    const scene = this.modeling.layer()?.scene3d;
+    if (!scene) return null;
     const stored = packPolyMesh(crypto.randomUUID(), mesh);
     this.remember(stored.id, mesh);
     return { stored, scene: { ...scene, meshes: [...scene.meshes, stored], nodes: scene.nodes.map((node) => (node.id === id ? { ...node, shape: { type: "mesh", mesh: stored.id } } : node)) } };
@@ -251,12 +264,13 @@ export class MeshEditService {
   }
   // ---- Drawing lines (SC-0191) --------------------------------------------------------------------
   /** Starts or stops the tool that draws lines. Outside Edit mode the first press makes a new piece. */
-  toggleDrawing(on = !this.drawing()): void {
+  toggleDrawing(on = !this.drawing(), onSurface = false): void {
     this.cancelPull();
     this.trail.set([]);
     this.penNormal.set(null);
     this.drawing.set(on);
-    if (on) { this.setKind("vertex"); if (!this.editing()) this.modeling.message.set("Press to place the first point: on the ground, or on a face to draw on it."); }
+    this.onSurface.set(on && onSurface);
+    if (on) { this.setKind("vertex"); if (!this.editing()) this.modeling.message.set(onSurface ? "Press on a piece to place the first point: every point stays on its surface." : "Press to place the first point: on the ground, or on a face to draw on it."); }
     else if (!this.editing()) this.modeling.message.set("");
   }
   /** Ends the line being drawn: the next press starts another one. */
@@ -272,6 +286,7 @@ export class MeshEditService {
     }
     if (this.kind() !== "vertex") this.setKind("vertex");
     const from = this.penFrom(), before = this.drawn(), to: DrawTarget = target.point !== undefined ? { point: target.point } : target.edge ? { edge: target.edge, at: target.at } : { at: target.at };
+    if (this.onSurface()) return this.drawOnSurface(mesh, from, before, to, target);
     const step = drawTo(mesh, from, before.at(-2) ?? null, to, this.drawFaces(), target.eye), choice = step.last === null ? NO_CHOICE : { ...NO_CHOICE, points: [step.last] };
     if (step.mesh !== mesh && !this.keep(step.mesh, choice)) return false;
     this.chosen.set(choice);
@@ -281,11 +296,43 @@ export class MeshEditService {
     if (step.last === null && !step.closed) this.penNormal.set(null);
     return true;
   }
+  /**
+   * On a surface each face is drawn by its corners, new or of the faces beside it: the fourth one
+   * makes it, or a press on the first one before or after, and the next press starts another face.
+   */
+  private drawOnSurface(mesh: PolyMesh, from: number | null, before: readonly number[], to: DrawTarget, target: PenTarget): boolean {
+    const line = before.length || from === null ? before : [from];
+    try {
+      let next = mesh, loop = [...line];
+      const closes = "point" in to && loop.length > 2 && to.point === loop[0];
+      if (!closes) {
+        if ("point" in to && loop.includes(to.point)) { if (to.point === loop.at(-1)) this.endLine(); return true; }
+        const step = drawTo(mesh, "point" in to ? null : from, null, to, false, target.eye);
+        next = step.mesh;
+        if (step.last === null) return false;
+        loop = [...loop, step.last];
+        // Only the points are kept until there is a face; the lines between them are loose.
+        if ("point" in to && from !== null && !allEdges(next).some(([a, b]) => edgeKey(a, b) === edgeKey(from, to.point))) next = { ...next, edges: [...next.edges, [from, to.point]] };
+      }
+      const made = closes || (this.drawFaces() && loop.length === 4);
+      if (made) next = faceAround(next, loop, target.eye);
+      const choice = made ? NO_CHOICE : { ...NO_CHOICE, points: [loop.at(-1)!] };
+      if (next !== mesh && !this.keep(next, choice)) return false;
+      this.chosen.set(choice);
+      this.closedAs.set(made ? next : null);
+      this.trail.set(made ? line : loop);
+      return true;
+    } catch (error) {
+      if (!(error instanceof PolyError)) throw error;
+      this.modeling.message.set(error.message);
+      return false;
+    }
+  }
   /** A piece that is one point, where the pen was pressed, open in Edit mode. */
   private newLine(target: PenTarget): boolean {
     const mesh: PolyMesh = { points: [[0, 0, 0]], faces: [], edges: [] }, stored = packPolyMesh(crypto.randomUUID(), mesh);
     this.remember(stored.id, mesh);
-    const id = this.modeling.add("Polyline", { shape: { type: "mesh", mesh: stored.id }, position: target.world }, null, [stored]);
+    const id = this.modeling.add(this.onSurface() ? "Retopology" : "Polyline", { shape: { type: "mesh", mesh: stored.id }, position: target.world }, null, [stored]);
     if (!nodeOf(this.modeling.scene(), id)) return false;
     this.modeling.editLattice(null);
     this.modeling.editId.set(id);

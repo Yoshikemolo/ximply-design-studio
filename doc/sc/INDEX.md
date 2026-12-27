@@ -194,3 +194,4 @@
 | [SC-0189 — What a selection tool would take is lit under the pointer](SC-0189.md) |
 | [SC-0190 — Delete removes what is chosen in every workspace](SC-0190.md) |
 | [SC-0191 — Polylines drawn point by point in space](SC-0191.md) |
+| [SC-0192 — Remesh, retopology, subdivision surface and Decimate](SC-0192.md) |

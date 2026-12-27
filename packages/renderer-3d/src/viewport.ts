@@ -66,7 +66,7 @@ export interface ViewportOptions {
    * Presses draw lines point by point (SC-0191): the point to go on from, in the coordinates of the
    * mesh being edited, and the way the plane they are drawn on looks in the world, when a face set it.
    */
-  pen?: { from: Vec3 | null; normal: Vec3 | null } | null;
+  pen?: { from: Vec3 | null; normal: Vec3 | null; onSurface?: boolean } | null;
 }
 /** Where a press of the pen falls: in the world and in the coordinates of the mesh being edited (or of the world), on a point or an edge of it or free; the way its plane looks, and the way to the eye. */
 export interface PenTarget { world: Vec3; at: Vec3; point?: number; edge?: [number, number]; normal: Vec3; eye: Vec3 }
@@ -395,6 +395,7 @@ export class Viewport {
     if (this.options?.facePick) { const face = this.faceAt(event.clientX, event.clientY); if (face) this.events.face?.(face.point, face.normal); return; }
     // Choosing edges takes the presses: one on an edge of the piece chooses it, others do nothing.
     if (this.options?.edgePick) { const point = this.edgeAt(event.clientX, event.clientY); if (point) this.events.edge?.(point); return; }
+    if (this.options?.edit?.still) return;
     if (this.options?.edit) { const at = this.local(event.clientX, event.clientY); this.events.editPick?.(this.viewOfEdit().at(this.options.edit, at.x, at.y), press.add ? 'toggle' : 'set'); return; }
     if (this.options?.lattice) { const point = this.latticeAt(event.clientX, event.clientY); this.events.latticePick?.(point < 0 ? [] : [point], press.add ? 'toggle' : 'set'); return; }
     if (this.choosingParts()) { const part = this.partAt(event.clientX, event.clientY); this.events.pickParts?.(part ? [part] : [], press.add ? 'toggle' : 'set'); return; }
@@ -407,7 +408,7 @@ export class Viewport {
   private readonly areaMark: SVGSVGElement;
   /** Whether the view is choosing pieces or parts: no tool of a part is taking the presses. */
   private choosing(): boolean { const o = this.options; return !!o && !o.edgePick && !o.facePick && !o.sketch && !o.extrude && !o.edit && !o.pen; }
-  private areaPicking(): boolean { return !this.options?.pen && (this.choosing() || !!this.options?.lattice || (!!this.options?.edit && !this.options.edit.pull)) && !!this.options?.pickArea && this.options.pickArea !== 'click'; }
+  private areaPicking(): boolean { return !this.options?.pen && (this.choosing() || !!this.options?.lattice || (!!this.options?.edit && !this.options.edit.pull && !this.options.edit.still)) && !!this.options?.pickArea && this.options.pickArea !== 'click'; }
   private choosingParts(): boolean { return this.choosing() && this.options?.pickWhat === 'part'; }
   /** A point of the screen in pixels of the view. */
   private local(clientX: number, clientY: number): Point {
@@ -455,7 +456,7 @@ export class Viewport {
   private light(): void {
     const o = this.options, area = this.area?.moved ? this.area : undefined, region = area && new Region(this.areaOutline(area));
     const rest = this.rest && !this.dragging && !this.handles.axis && !this.sketching && !this.depthDrag ? this.rest : null, live = !!o && !!this.scene && (region ? !region.empty : !!rest);
-    const at = rest ?? { x: -1e6, y: -1e6 }, away = !live || !!o?.sketch || !!o?.extrude || !!o?.edit?.pull || !!o?.pen;
+    const at = rest ?? { x: -1e6, y: -1e6 }, away = !live || !!o?.sketch || !!o?.extrude || !!o?.edit?.pull || !!o?.edit?.still || !!o?.pen;
     this.drawPen(live && !region && o?.pen ? this.penAt(at.x, at.y, this.keys.shift) : null);
     this.hover(o?.edgePick && !away && !region ? at.x : -1e6, at.y);
     const face = o?.facePick && !away && !region && !o.edgePick, own = !away && !o?.edgePick && !o?.facePick;
@@ -1131,7 +1132,7 @@ export class Viewport {
   private viewOfEdit(): EditView { this.editView.size = { width: this.host.clientWidth, height: this.host.clientHeight }; return this.editView; }
   /** The handles stand at the middle of what is chosen in the mesh, along the axes of the world or of the piece. */
   private graspEdit(options: ViewportOptions): void {
-    const edit = options.edit!, place = this.shapeMatrix(edit.id), middle = edit.pull ? null : this.editView.middle(edit);
+    const edit = options.edit!, place = this.shapeMatrix(edit.id), middle = edit.pull || edit.still ? null : this.editView.middle(edit);
     if (!place || !middle) { this.handles.detach(); return; }
     const turn = new THREE.Quaternion();
     place.decompose(new THREE.Vector3(), turn, new THREE.Vector3());
@@ -1260,10 +1261,13 @@ export class Viewport {
       if (key) { const edge = key.split(',').map(Number) as [number, number], on = new THREE.Vector3(); ray.distanceSqToSegment(world(edge[0]), world(edge[1]), undefined, on); return target(on, normal, { edge }); }
     }
     let world: THREE.Vector3 | null = null, base = origin;
-    if (!from && !facing) {
-      const hit = this.cast(clientX, clientY, this.candidates().map(({ object }) => object)).find((item) => item.face && item.object.userData['piece']);
+    const onSurface = !facing && !!o.pen?.onSurface;
+    if ((!from || onSurface) && !facing) {
+      // The mesh being drawn lies on the surface too, and is not what the points are put on.
+      const others = this.candidates().filter(({ node }) => !onSurface || node.id !== edit?.id), hit = this.cast(clientX, clientY, others.map(({ object }) => object)).find((item) => item.face && item.object.userData['piece']);
       if (hit) { world = hit.point.clone(); base = world.clone(); normal = hit.face!.normal.clone().transformDirection(hit.object.matrixWorld); if (normal.dot(ray.direction) > 0) normal.negate(); }
     }
+    if (onSurface) return world && target(world, normal);
     const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, base);
     world ??= ray.intersectPlane(plane, new THREE.Vector3());
     // Near the horizon a pixel is worth a street.

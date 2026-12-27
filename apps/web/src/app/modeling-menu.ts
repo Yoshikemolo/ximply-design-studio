@@ -65,6 +65,10 @@ export function modelingMenu(state: ModelingMenuState): ModelingEntry[] {
       { id: "union", label: "Union", section: "boolean" }, { id: "subtract", label: "Subtract", section: "boolean" }, { id: "intersect", label: "Intersect", section: "boolean" },
     ] },
     { id: "edit-mesh", label: state.editing ? "Leave Edit mode" : "Edit the mesh", section: "convert", shortcut: "Tab", disabled: busy || !shaped || !!active?.deform || !!active?.locked },
+    { id: "remesh", label: "Remesh", section: "convert", disabled: busy || !shaped || !!active?.deform || !!active?.locked, children: [
+      { id: "remesh:voxel", label: "Even remesh (voxels)", section: "remesh" }, { id: "remesh:retopology", label: "Automatic retopology", section: "remesh" }, { id: "remesh:draw", label: "Draw a retopology on the surface", section: "remesh" },
+      { id: "remesh:subdivide", label: "Subdivision surface", section: "refine" }, { id: "remesh:simplify", label: "Simplify (Decimate)", section: "refine" },
+    ] },
     { id: "mesh", label: "Convert to mesh", section: "convert", disabled: busy || !nodes.some(canBecomeMesh) },
     { id: "rename", label: "Rename", section: "arrange", shortcut: "F2", disabled: nodes.length !== 1 },
     { id: "duplicate", label: "Duplicate", section: "arrange", shortcut: "Shift+D", disabled: none },
