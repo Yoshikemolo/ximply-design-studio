@@ -2,7 +2,7 @@
 <button class="drawer-handle right" type="button" [attr.aria-expanded]="panelsOpen()" (click)="panelsOpen.set(!panelsOpen())" [attr.aria-label]="t('3D panels')" [title]="t('3D panels')"><span></span></button>
 @if (toolsOpen() || panelsOpen()) {<div class="modeling-backdrop" (click)="toolsOpen.set(false); panelsOpen.set(false)" aria-hidden="true"></div>}
 
-<aside class="toolrail" [class.drawer-open]="toolsOpen()" [attr.aria-label]="t('3D tools')">
+<aside class="toolrail" (pointerdown)="leaveRemesh($event)" [class.drawer-open]="toolsOpen()" [attr.aria-label]="t('3D tools')">
   <div class="tool-section" role="group" [attr.aria-label]="t('Select and transform')">
     <!-- The Select and Direct selection families of Drawing, with their tools in a menu (SC-0185). -->
     <div class="tool-family">
@@ -17,6 +17,17 @@
       @if (item.id !== "select") {<button class="family-primary" [class.active]="modeling.gizmo() === item.id" [attr.aria-pressed]="modeling.gizmo() === item.id" [title]="t(item.label) + ' (' + item.key + ')'" [attr.aria-label]="t(item.label)" (click)="setGizmo(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>}
     }
   </div>
+  <div class="tool-section" role="group" [attr.aria-label]="t('Edit the mesh')">
+    <button class="family-primary" [class.active]="edit.editing()" [disabled]="!modeling.active()?.shape || !!modeling.busy()" [attr.aria-pressed]="edit.editing()" [title]="t(edit.editing() ? 'Leave Edit mode' : 'Edit the mesh') + ' (Tab)'" [attr.aria-label]="t('Edit the mesh')" (click)="toggleEdit()"><span class="tool-mask" style="--icon-file: url(/assets/icons/mesh-edit.svg)"></span></button>
+    <button class="family-primary has-menu remesh-tool" [class.active]="!!remesh.tool() || edit.onSurface()" [disabled]="!modeling.active()?.shape || !!modeling.busy()" [title]="t('Remesh')" [attr.aria-label]="t('Remesh')" aria-haspopup="menu" [attr.aria-expanded]="menu() === 'remesh'" (click)="openMenu('remesh', $event)"><span class="tool-mask" style="--icon-file: url(/assets/icons/remesh.svg)"></span></button>
+    <button class="family-primary" [class.active]="edit.drawing() && !edit.onSurface()" [disabled]="!!modeling.busy()" [attr.aria-pressed]="edit.drawing() && !edit.onSurface()" [title]="t('Draw a polyline in space')" [attr.aria-label]="t('Draw a polyline in space')" (click)="togglePen()"><span class="tool-mask" style="--icon-file: url(/assets/icons/polyline-3d.svg)"></span></button>
+    @if (edit.editing()) {
+      @for (item of editTools; track item.id) {
+        <button class="family-primary" [class.destructive]="item.destructive" [class.active]="edit.pull()?.how === item.id" [disabled]="!edit.can(item.id) && edit.pull()?.how !== item.id" [title]="t(item.label) + (item.key ? ' (' + item.key + ')' : '')" [attr.aria-label]="t(item.label)" (click)="editTool(item.id)">@if (item.destructive) {<span class="destructive-icon alone" aria-hidden="true"></span>} @else {<span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span>}</button>
+      }
+    }
+  </div>
+  @if (!edit.editing()) {
   <div class="tool-section" role="group" [attr.aria-label]="t('Add')">
     <ng-container *ngTemplateOutlet="tool; context: { icon: 'cube', label: 'Add a shape', menu: 'shapes' }" />
     <ng-container *ngTemplateOutlet="tool; context: { icon: 'extrude', label: 'From a drawing of the page', menu: 'drawing' }" />
@@ -30,7 +41,7 @@
     <button class="family-primary" [disabled]="!counts().chosen" [title]="t('Group') + ' (Ctrl+G)'" [attr.aria-label]="t('Group')" (click)="modeling.group()"><span class="tool-mask" style="--icon-file: url(/assets/icons/group.svg)"></span></button>
     <ng-container *ngTemplateOutlet="tool; context: { icon: 'link-3d', label: 'Link to another piece', menu: 'link', needs: true }" />
     <button class="family-primary" [disabled]="!counts().chosen" [title]="t('Duplicate') + ' (Shift+D)'" [attr.aria-label]="t('Duplicate')" (click)="modeling.duplicate()"><span class="tool-mask" style="--icon-file: url(/assets/icons/duplicate.svg)"></span></button>
-    <button class="family-primary destructive" [disabled]="!counts().chosen" [title]="t('Delete') + ' (X)'" [attr.aria-label]="t('Delete')" (click)="modeling.remove()"><span class="destructive-icon alone" aria-hidden="true"></span></button>
+    <button class="family-primary destructive" [disabled]="!counts().chosen" [title]="t('Delete') + ' (Delete / X)'" [attr.aria-label]="t('Delete')" (click)="remove()"><span class="destructive-icon alone" aria-hidden="true"></span></button>
   </div>
   <div class="tool-section" role="group" [attr.aria-label]="t('Model')">
     @for (item of booleans; track item.id) {
@@ -44,6 +55,7 @@
     <button class="family-primary" [disabled]="!modeling.active()?.shape || !!modeling.busy()" [title]="t('Round the edges')" [attr.aria-label]="t('Round the edges')" (click)="openEdges('fillet')"><span class="tool-mask" style="--icon-file: url(/assets/icons/fillet.svg)"></span></button>
     <button class="family-primary" [disabled]="!modeling.active()?.shape || !!modeling.busy()" [title]="t('Bevel the edges')" [attr.aria-label]="t('Bevel the edges')" (click)="openEdges('chamfer')"><span class="tool-mask" style="--icon-file: url(/assets/icons/chamfer.svg)"></span></button>
   </div>
+  }
   <div class="tool-section" role="group" [attr.aria-label]="t('3D files')">
     <button class="family-primary" [title]="t('Import a 3D file')" [attr.aria-label]="t('Import a 3D file')" (click)="pickModel()"><span class="tool-mask" style="--icon-file: url(/assets/icons/import-3d.svg)"></span></button>
     <button class="family-primary" [disabled]="!counts().pieces" [title]="t('Export in 3D')" [attr.aria-label]="t('Export in 3D')" (click)="openDialog('export')"><span class="tool-mask" style="--icon-file: url(/assets/icons/export.svg)"></span></button>
@@ -69,6 +81,15 @@
       <button type="button" [class.active]="preferences.areaSelectionMode() === 'intersect'" [attr.aria-pressed]="preferences.areaSelectionMode() === 'intersect'" [title]="t('Intersection') + ' · ' + t('Select every object the area touches')" [attr.aria-label]="t('Intersection')" (click)="preferences.setMeasurement('areaSelectionMode', 'intersect')"><span class="tool-mask" style="--icon-file: url(/assets/icons/select-intersect.svg)"></span></button>
       <button type="button" [class.active]="preferences.areaSelectionMode() === 'inside'" [attr.aria-pressed]="preferences.areaSelectionMode() === 'inside'" [title]="t('Inner') + ' · ' + t('Select only objects fully inside the area')" [attr.aria-label]="t('Inner')" (click)="preferences.setMeasurement('areaSelectionMode', 'inside')"><span class="tool-mask" style="--icon-file: url(/assets/icons/select-inner.svg)"></span></button>
     </div>
+    @if (edit.editing()) {
+      <div class="aid-pair" role="group" [attr.aria-label]="t('What is edited')">
+        @for (item of editKinds; track item.id; let index = $index) {<button type="button" [class.active]="edit.kind() === item.id" [attr.aria-pressed]="edit.kind() === item.id" [title]="t(item.label) + ' (' + (index + 1) + ')'" [attr.aria-label]="t(item.label)" (click)="edit.setKind(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>}
+      </div>
+      <button type="button" class="bar-toggle" [class.active]="edit.xray()" [attr.aria-pressed]="edit.xray()" [title]="t('See and choose what is behind') + ' (Alt+Z)'" [attr.aria-label]="t('See and choose what is behind')" (click)="edit.xray.set(!edit.xray())"><span class="tool-mask" style="--icon-file: url(/assets/icons/xray.svg)"></span></button>
+    }
+    @if (edit.drawing()) {
+      <button type="button" class="bar-toggle" [class.active]="edit.drawFaces()" [attr.aria-pressed]="edit.drawFaces()" [title]="t(edit.onSurface() ? 'Make a face with the fourth corner' : 'Make a face from the third point on')" [attr.aria-label]="t(edit.onSurface() ? 'Make a face with the fourth corner' : 'Make a face from the third point on')" (click)="edit.drawFaces.set(!edit.drawFaces())"><span class="tool-mask" style="--icon-file: url(/assets/icons/mesh-fill.svg)"></span></button>
+    }
     <span class="header-spacer"></span>
     <div class="aid-pair" role="group" [attr.aria-label]="t('Divide the screen')">
       @for (item of splits; track item.id) {
@@ -81,7 +102,7 @@
   <div class="viewport-grid" [attr.data-split]="layout.split">
     @for (pane of layout.panes; track $index; let index = $index) {
       <div class="viewport-pane" [class.main]="index === layout.main" [class.active]="index === activePane() && layout.panes.length > 1" (pointerdown)="activePane.set(index)">
-        <div class="viewport-3d" #pane>
+        <div class="viewport-3d" #pane (pointerdown)="paneDown($event, index)" (pointermove)="paneMove($event)" (pointerup)="paneUp($event, index)" (contextmenu)="paneContext($event, index)">
           @if (index === layout.main && frameBox(); as box) {<div class="page-frame-3d" [style.width.px]="box.width" aria-hidden="true"><span>{{ t("On the page") }}</span></div>}
         </div>
         @if (modeling.layer()) {<xds-view-gizmo class="pane-gizmo" [view]="paneView(index)" [locale]="locale()" (turn)="turnPane(index, $event.view)" />}
@@ -129,7 +150,7 @@
           @if (renaming() === row.node.id) {
             <input class="layer-name-input piece-name-input" maxlength="150" [value]="row.node.name" [attr.aria-label]="t('Rename') + ': ' + row.node.name" (keydown)="renameKey($event, row.node)" (blur)="endRename(row.node, text($event))" />
           } @else {
-            <button type="button" class="piece-name" [attr.aria-pressed]="chosen" (click)="sceneChosen.set(false); modeling.pick(row.node.id, $event.shiftKey || $event.ctrlKey)" (dblclick)="startRename(row.node.id)" (contextmenu)="$event.preventDefault(); startRename(row.node.id)">{{ row.node.name }}</button>
+            <button type="button" class="piece-name" [attr.aria-pressed]="chosen" (click)="sceneChosen.set(false); modeling.pick(row.node.id, $event.shiftKey || $event.ctrlKey)" (dblclick)="startRename(row.node.id)" (contextmenu)="rowContext($event, row.node.id)">{{ row.node.name }}</button>
           }
           <button type="button" class="visibility" [class.muted]="!row.node.visible" [title]="t(row.node.visible ? 'Hide' : 'Show')" [attr.aria-label]="t(row.node.visible ? 'Hide' : 'Show') + ': ' + row.node.name" (click)="modeling.patch(row.node.id, { visible: !row.node.visible })"><span class="row-icon eye" aria-hidden="true"></span></button>
           <button type="button" class="lock" [class.muted]="!row.node.locked" [title]="t(row.node.locked ? 'Unlock' : 'Lock')" [attr.aria-label]="t(row.node.locked ? 'Unlock' : 'Lock') + ': ' + row.node.name" (click)="modeling.patch(row.node.id, { locked: !row.node.locked })"><span class="row-icon" [class.closed]="row.node.locked" [class.open]="!row.node.locked" aria-hidden="true"></span></button>
@@ -196,6 +217,57 @@
             }
           }
         }
+      </section>
+    } @else if (remesh.tool(); as job) {
+      @let o = $any(job.options);
+      <section class="feature-tool remesh-tool" [attr.aria-label]="t('Remesh')">
+        @for (item of remeshTools; track item.id) {@if (item.id === o.how) {<div class="selected-kind"><span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span>{{ t(item.label) }}</div>}}
+        @switch (o.how) {
+          @case ("voxel") {
+            <p class="hint">{{ t("New quads of one size around the whole piece. Parts that overlap become one, and sharp edges stay.") }}</p>
+            <label class="wide-label">{{ t("Voxel size") }} ({{ modeling.settings().unit }})<input type="number" min="0" step="any" [value]="shown(o.size, unitScale())" (input)="remeshNumber('size', $event, unitScale())" /></label>
+          }
+          @case ("retopology") {
+            <p class="hint">{{ t("New quads that follow the borders and the sharp edges of the piece. It works on open surfaces too.") }}</p>
+            <label class="wide-label">{{ t("Number of faces, more or less") }}<input type="number" min="24" max="60000" step="100" [value]="o.faces" (input)="remeshNumber('faces', $event)" /></label>
+            <label class="wide-label">{{ t("Keep edges sharper than") }} (°)<input type="number" min="1" max="180" step="5" [value]="o.angle" (input)="remeshNumber('angle', $event)" /></label>
+          }
+          @case ("subdivide") {
+            <div class="segmented" role="radiogroup" [attr.aria-label]="t('Kind')"><button type="button" role="radio" [attr.aria-checked]="o.smooth" [class.active]="o.smooth" [title]="t('Divides the faces and rounds the shape.')" (click)="remesh.patch({ smooth: true })">{{ t("Catmull-Clark") }}</button><button type="button" role="radio" [attr.aria-checked]="!o.smooth" [class.active]="!o.smooth" [title]="t('Divides the faces and keeps the shape.')" (click)="remesh.patch({ smooth: false })">{{ t("Simple") }}</button></div>
+            <label class="slider-row">{{ t("Levels in the view") }}<input type="range" min="1" max="6" step="1" [value]="o.levels" (input)="remeshNumber('levels', $event)" /><small>{{ o.levels }}</small></label>
+            <label class="slider-row" [title]="t('For the page, the Rendered view and files, when it is kept as a modifier.')">{{ t("Levels in the render") }}<input type="range" min="0" max="6" step="1" [value]="job.render" (input)="remesh.setRender(+text($event))" /><small>{{ job.render }}</small></label>
+            @if (o.smooth) {
+              <label class="wide-label toggle-row" [title]="t('Puts the points where they would end after dividing for ever.')">{{ t("Limit surface") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="o.limit" (change)="remesh.patch({ limit: checked($event) })" /></label>
+              <label class="wide-label toggle-row" [title]="t('Edges sharper than an angle stay sharp.')">{{ t("Keep creases") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="o.angle !== null" (change)="remesh.patch({ angle: checked($event) ? 30 : null })" /></label>
+              @if (o.angle !== null) {<label class="wide-label">{{ t("Edges sharper than") }} (°)<input type="number" min="1" max="180" step="5" [value]="o.angle" (input)="remeshNumber('angle', $event)" /></label>}
+              <div class="section-label">{{ t("Smooth the borders") }}</div>
+              <div class="segmented" role="radiogroup" [attr.aria-label]="t('Smooth the borders')"><button type="button" role="radio" [attr.aria-checked]="!o.corners" [class.active]="!o.corners" [title]="t('Rounds the borders and their corners.')" (click)="remesh.patch({ corners: false })">{{ t("All") }}</button><button type="button" role="radio" [attr.aria-checked]="o.corners" [class.active]="o.corners" [title]="t('Rounds the borders, but not the corners that belong to one face.')" (click)="remesh.patch({ corners: true })">{{ t("Keep corners") }}</button></div>
+            }
+          }
+          @case ("simplify") {
+            <div class="segmented" role="radiogroup" [attr.aria-label]="t('Kind')"><button type="button" role="radio" [attr.aria-checked]="o.by === 'collapse'" [class.active]="o.by === 'collapse'" [title]="t('Joins points where the shape changes least.')" (click)="remesh.simplifyBy('collapse')">{{ t("Collapse") }}</button><button type="button" role="radio" [attr.aria-checked]="o.by === 'unsubdivide'" [class.active]="o.by === 'unsubdivide'" [title]="t('Takes back the levels of a subdivision.')" (click)="remesh.simplifyBy('unsubdivide')">{{ t("Un-subdivide") }}</button><button type="button" role="radio" [attr.aria-checked]="o.by === 'planar'" [class.active]="o.by === 'planar'" [title]="t('Joins faces that lie nearly in one plane.')" (click)="remesh.simplifyBy('planar')">{{ t("Planar") }}</button></div>
+            @switch (o.by) {
+              @case ("collapse") {
+                <label class="slider-row">{{ t("Ratio") }}<input type="range" min="0.01" max="1" step="0.01" [value]="o.ratio" (input)="remeshNumber('ratio', $event)" /><small>{{ (o.ratio * 100).toFixed(0) }}%</small></label>
+                <label class="wide-label toggle-row" [title]="t('Simplifies both halves of a symmetric piece in the same way.')">{{ t("Symmetry") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="!!o.symmetry" (change)="remesh.patch({ symmetry: checked($event) ? 'x' : null })" /></label>
+                @if (o.symmetry) {<div class="segmented" role="radiogroup" [attr.aria-label]="t('Axis')">@for (item of axisNames; track item.id) {<button type="button" role="radio" [attr.aria-checked]="o.symmetry === item.id" [class.active]="o.symmetry === item.id" (click)="remesh.patch({ symmetry: item.id })">{{ item.label }}</button>}</div>}
+                <label class="wide-label toggle-row" [title]="t('Leaves triangles only, instead of joining them in quads.')">{{ t("Triangulate") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="o.triangulate" (change)="remesh.patch({ triangulate: checked($event) })" /></label>
+              }
+              @case ("unsubdivide") {<label class="wide-label">{{ t("Iterations") }}<input type="number" min="1" max="20" step="1" [value]="o.iterations" (input)="remeshNumber('iterations', $event)" /></label><p class="hint">{{ t("Two iterations take back one level of subdivision.") }}</p>}
+              @case ("planar") {
+                <label class="wide-label">{{ t("Angle limit") }} (°)<input type="number" min="0" max="89" step="1" [value]="o.angle" (input)="remeshNumber('angle', $event)" /></label>
+                <label class="wide-label toggle-row" [title]="t('Takes away every point between two faces, even where the line turns.')">{{ t("All boundaries") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="o.all" (change)="remesh.patch({ all: checked($event) })" /></label>
+              }
+            }
+          }
+        }
+        <p class="feature-count" aria-live="polite">{{ t("Faces") }}: {{ remeshCounts().before.faces }} → {{ job.working ? "…" : (remeshCounts().after?.faces ?? "–") }}<br />{{ t("Triangles") }}: {{ remeshCounts().before.triangles }} → {{ job.working ? "…" : (remeshCounts().after?.triangles ?? "–") }}</p>
+        @if (job.why) {<p class="panel-tip" role="alert"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t(job.why) }}</span></p>}
+        @if (job.loses) {<p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("The texture or the colours of the points of this piece will be lost.") }}</span></p>}
+        @if (remesh.modifies()) {
+          <div class="panel-buttons"><button type="button" (click)="remesh.cancel()">{{ t("Cancel") }}</button><button type="button" class="primary" [title]="t('The shape stays as it is, and this can be adjusted, turned off or removed at any time.')" [disabled]="job.working || !job.result" (click)="remesh.keep()">{{ t(job.modifier ? "Keep the changes" : "Add as a modifier") }}</button></div>
+          @if (!job.modifier) {<div class="panel-buttons one"><button type="button" [title]="t('The mesh changes for good, with the deformation and the modifiers the piece has.')" [disabled]="job.working || !job.result" (click)="remesh.apply()">{{ t("Apply to the mesh") }}</button></div>}
+        } @else {<div class="panel-buttons"><button type="button" (click)="remesh.cancel()">{{ t("Cancel") }}</button><button type="button" class="primary" [disabled]="job.working || !job.result" (click)="remesh.apply()">{{ t("Apply") }}</button></div>}
       </section>
     } @else if (featureTool(); as tl) {
       <section class="feature-tool" [attr.aria-label]="t(tl.kind === 'shell' ? 'Hollow out' : tl.kind === 'mirror' ? 'Mirror' : 'Repeat')">
@@ -277,6 +349,13 @@
         @if (modeling.active(); as node) {
           <fieldset [disabled]="node.locked">
             <div class="selected-kind"><span class="tool-mask small" [style.--icon-file]="'url(/assets/icons/' + icon(node) + '.svg)'"></span>{{ node.name }}</div>
+            @if (edit.editing()) {
+              <div class="section-label">{{ t("Edit the mesh") }}</div>
+              <p class="hint">{{ editCounts().points }} {{ t("points") }} · {{ editCounts().faces }} {{ t("faces") }} · {{ edit.count() }} {{ t("chosen") }}</p>
+              <label class="wide-label">{{ t("Sew points nearer than") }} ({{ modeling.settings().unit }})<input type="number" min="0" step="any" [value]="shown(edit.nearness(), unitScale())" (change)="setNearness($event)" /></label>
+              <div class="panel-buttons one"><button type="button" (click)="toggleEdit()">{{ t("Leave Edit mode") }}</button></div>
+              <p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t(edit.drawing() && edit.onSurface() ? "Each press puts a corner on the surface of the piece below, or takes one already drawn. The fourth corner makes a face; press the first one to close it sooner." : edit.drawing() ? "Each press adds a point; Shift keeps steps of 45 degrees. Press the first point to close, or the last one, Enter or Escape to end the line." : edit.pull() ? "Move the pointer to pull and press to keep it. Escape or the right button leaves it." : "Press a point, an edge or a face, or drag an area with the Select tools; Shift adds. The handles move what is chosen: G, R and S.") }}</span></p>
+            }
             <div class="section-label">{{ t("Position") }} · {{ modeling.settings().unit }}</div>
             <div class="property-grid three">@for (axis of [0, 1, 2]; track axis) {<label>{{ 'XYZ'[axis] }}<input type="number" step="any" [value]="shown(node.position[axis], unitScale())" (change)="place('position', axis, $event)" /></label>}</div>
             <div class="section-label">{{ t("Rotation") }} · °</div>
@@ -316,6 +395,23 @@
                   <button type="button" class="destructive" (click)="modeling.removeLattice(node.id)">{{ t("Remove") }}</button>
                 </div>
                 @if (modeling.latticeId() === node.id) {<p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Press a point, or drag an area with the Select tools; Shift adds. Move the chosen points with the handles: G, R and S. Escape stops.") }}</span></p>}
+              }
+              @if (node.modifiers; as list) {
+                <div class="section-label">{{ t("Modifiers") }}</div>
+                @for (item of list; track item.id; let at = $index) {
+                  <div class="modifier-block">
+                    <label class="wide-label toggle-row"><span>{{ t(modifierLabel(item)) }}<small>{{ modifierNote(item) }}</small></span><input class="toggle-switch" type="checkbox" role="switch" [attr.aria-label]="t('Modifier on') + ': ' + t(modifierLabel(item))" [checked]="item.on" (change)="toggleModifier(node.id, item.id)" /></label>
+                    @if (remesh.problems()[item.id]; as why) {<p class="panel-tip" role="alert"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t(why) }}</span></p>}
+                    <div class="panel-buttons">
+                      <button type="button" (click)="adjustModifier(item.id)">{{ t("Adjust") }}</button>
+                      <button type="button" [disabled]="at === 0" [title]="t('Modifiers act from the first to the last.')" (click)="raiseModifier(node.id, at)">{{ t("Move up") }}</button>
+                    </div>
+                    <div class="panel-buttons">
+                      <button type="button" [title]="t('This modifier and those before it become the mesh of the piece.')" (click)="modeling.applyModifier(node.id, item.id)">{{ t("Apply") }}</button>
+                      <button type="button" class="destructive" (click)="removeModifier(node.id, item.id)">{{ t("Remove") }}</button>
+                    </div>
+                  </div>
+                }
               }
               @if (shape.type === "part") {
                 <div class="section-label">{{ t("Features") }}</div>
@@ -359,19 +455,37 @@
       @if (modeling.active()?.shape) {
         <div class="section-label section-break">{{ t("Material") }}</div>
         <div class="swatch-row" role="group" [attr.aria-label]="t('Materials of the object')">
-          @for (item of modeling.scene().materials; track item.id) {<button type="button" class="material-swatch" [class.active]="item.id === modeling.material()?.id" [style.--swatch]="item.color" [class.metal]="item.metalness > 0.5" [title]="item.name" [attr.aria-label]="item.name" (click)="modeling.useMaterial(item.id)"></button>}
+          @for (item of modeling.scene().materials; track item.id) {<button type="button" class="material-swatch" [class.active]="item.id === modeling.material()?.id" [title]="item.name" [attr.aria-label]="item.name" [attr.aria-pressed]="item.id === modeling.material()?.id" (click)="modeling.useMaterial(item.id)"><xds-material-picture [material]="item" /></button>}
         </div>
-        <label class="wide-label">{{ t("New material") }}<select (change)="modeling.addMaterial(presets[+text($event)]); $any($event.target).value = ''"><option value="" selected disabled>{{ t("Choose a start") }}</option>@for (item of presets; track item.name; let index = $index) {<option [value]="index">{{ t(item.name) }}</option>}</select></label>
+        <div class="panel-buttons one"><button type="button" [attr.aria-expanded]="collectionOpen()" (click)="collectionOpen.set(!collectionOpen())">{{ t(collectionOpen() ? "Close the collection" : "Collection of materials") }}</button></div>
+        @if (collectionOpen()) {
+          <label class="wide-label">{{ t("Family") }}<select (change)="family.set($any(text($event)))">@for (id of families; track id) {<option [value]="id" [selected]="id === family()">{{ t(familyNames[id]) }}</option>}</select></label>
+          <div class="material-grid" role="group" [attr.aria-label]="t('Collection of materials')">
+            @for (item of collection(); track item.ready.id) {<button type="button" [title]="t(item.ready.name)" (click)="modeling.addMaterial(item.ready)"><xds-material-picture [material]="item.material" [keep]="item.ready.id" /><span>{{ t(item.ready.name) }}</span></button>}
+          </div>
+        }
         @if (modeling.material(); as material) {
           <label class="wide-label">{{ t("Name") }}<input type="text" maxlength="150" [value]="material.name" (change)="modeling.patchMaterial(material.id, { name: text($event).trim() || material.name })" /></label>
+          @if (material.graph; as graph) {
+            <div class="section-label">{{ t("Pattern") }}</div>
+            @for (control of shownControls(graph); track $index) {
+              @let value = controlValue(graph, control);
+              @if (isNumber(value)) {
+                @let range = controlRange(material, control);
+                <label class="slider-row">{{ t(control.name) }}<input type="range" [min]="range.min" [max]="range.max" [step]="range.step" [value]="value" (input)="changeControl(material, control, $event, true)" (change)="changeControl(material, control, $event)" /><small>{{ round(value) }}</small></label>
+              } @else {<label class="wide-label tone-row">{{ t(control.name) }}<input type="color" [value]="value" (input)="changeControl(material, control, $event, true)" (change)="changeControl(material, control, $event)" /></label>}
+            }
+            <div class="section-label">{{ t("Surface") }}</div>
+          }
           <div class="property-grid">
-            <label>{{ t("Color") }}<input type="color" [value]="material.color" (change)="modeling.patchMaterial(material.id, { color: text($event) })" /></label>
+            <label>{{ t(graphLinks(material.graph, "color") ? "Tint" : "Color") }}<input type="color" [value]="material.color" (change)="modeling.patchMaterial(material.id, { color: text($event) })" /></label>
             <label>{{ t("Glow") }}<input type="color" [value]="material.emissive" (change)="modeling.patchMaterial(material.id, { emissive: text($event) })" /></label>
           </div>
           @for (item of [['roughness', 'Roughness'], ['metalness', 'Metal'], ['opacity', 'Opacity'], ['transmission', 'See-through, as glass'], ['clearcoat', 'Varnish']]; track item[0]) {
-            <label class="slider-row">{{ t(item[1]) }}<input type="range" min="0" max="1" step="0.01" [value]="$any(material)[item[0]]" (change)="setMaterial($any(item[0]), $event)" /><small>{{ ($any(material)[item[0]] * 100).toFixed(0) }}%</small></label>
+            @if (!ruledByPattern(material, item[0])) {<label class="slider-row">{{ t(item[1]) }}<input type="range" min="0" max="1" step="0.01" [value]="$any(material)[item[0]]" (change)="setMaterial($any(item[0]), $event)" /><small>{{ ($any(material)[item[0]] * 100).toFixed(0) }}%</small></label>}
           }
           @if (material.emissive !== "#000000") {<label class="slider-row">{{ t("Strength of the glow") }}<input type="range" min="0" max="10" step="0.1" [value]="material.emissiveIntensity" (change)="setMaterial('emissiveIntensity', $event, 0, 1000)" /><small>{{ material.emissiveIntensity }}</small></label>}
+          <label class="wide-label toggle-row" [title]="t('Its colours are shown as they are on the page, without lights or shadows.')">{{ t("Without lights") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="!!material.unlit" (change)="modeling.patchMaterial(material.id, { unlit: checked($event) })" /></label>
           <label class="wide-label toggle-row">{{ t("Visible from both sides") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="material.doubleSided" (change)="modeling.patchMaterial(material.id, { doubleSided: checked($event) })" /></label>
           <div class="section-label">{{ t("Textures") }}</div>
           <ul class="map-list">
@@ -413,6 +527,7 @@
   <div class="menu-shade" (click)="menu.set(null)" aria-hidden="true"></div>
   <div class="tool-flyout modeling-menu" role="menu" [style.left.px]="menuPlace().x" [style.top.px]="menuPlace().y">
     @switch (open) {
+      @case ("remesh") {@for (item of remeshTools; track item.id) {<button role="menuitem" class="tool-item" (click)="openRemesh(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span><span>{{ t(item.label) }}</span></button>}}
       @case ("ffd") {@for (kind of latticeKinds; track kind.id) {<button role="menuitem" (click)="addLattice(kind.id)">{{ t(kind.label) }}</button>}}
       @case ("select-tools") {
         @for (item of selectTools; track item.id) {<button role="menuitemradio" class="tool-item" [attr.aria-checked]="selecting() && selectTool().id === item.id" [class.active]="selecting() && selectTool().id === item.id" (click)="chooseSelect(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span><span>{{ t(item.label) }}</span></button>}
@@ -479,6 +594,19 @@
     </form>
   </div>
 }
+@if (edit.asking()) {
+  <div class="modal-backdrop">
+    <form class="server-dialog modeling-dialog" role="alertdialog" aria-modal="true" aria-labelledby="edit-ask-title" aria-describedby="edit-ask-text" (submit)="$event.preventDefault(); edit.enter(true)">
+      <h2 id="edit-ask-title">{{ t("Edit the mesh") }}</h2>
+      <p id="edit-ask-text" class="typography-note">{{ t("Changing this mesh loses the place of its textures and the colours of its points, which are not kept yet. Undo brings them back.") }}</p>
+      <div class="dialog-actions"><button type="button" (click)="edit.asking.set(null)">{{ t("Cancel") }}</button><button type="submit" class="primary">{{ t("Edit anyway") }}</button></div>
+    </form>
+  </div>
+}
 <input #modelFile type="file" hidden [accept]="accepts" (change)="readModel($event)" />
 <input #mapFile type="file" hidden accept="image/png,image/jpeg,image/webp" (change)="readMap($event)" />
 <input #panoramaFile type="file" hidden accept="image/png,image/jpeg,image/webp" (change)="readPanorama($event)" />
+
+@if (context(); as place) {
+  <xds-context-menu [entries]="contextEntries()" [label]="t('Object actions')" [x]="place.x" [y]="place.y" (action)="runMenu($event)" (dismiss)="context.set(null)" />
+}

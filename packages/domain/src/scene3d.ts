@@ -1,5 +1,8 @@
+import { type MaterialGraph, validGraph } from "./material-graph";
 import { Lattice3D, validLattice } from "./ffd3d";
-import { Feature3D, MAX_FEATURES, Part3D, partMeshes } from "./part3d";
+import { Modifier3D, validModifiers } from "./modifiers3d";
+import { Polygons3D, validPolygons } from "./polymesh-store3d";
+import { Feature3D, MAX_FEATURES, MAX_PART_DEPTH, MAX_PART_FEATURES, Part3D, partMeshes } from "./part3d";
 import { Matrix4, decompose4, invert4, localMatrix, multiply4, packedLength, unpackFloats, unpackIndices } from "./space3d";
 
 /**
@@ -73,6 +76,8 @@ export interface Node3D {
   camera?: Camera3D;
   /** A free-form deformation over the shape, kept apart from it until it is applied (SC-0186). */
   deform?: Lattice3D;
+  /** Subdivision surfaces and simplifications over the shape, in the order they act (SC-0193). */
+  modifiers?: Modifier3D[];
 }
 
 export const MAP_SLOTS = ["color", "normal", "roughness", "metalness", "occlusion", "emissive", "displacement", "opacity"] as const;
@@ -89,6 +94,8 @@ export interface Material3D {
   /** How much light goes through, as in glass, and how much it bends. */
   transmission: number;
   ior: number;
+  /** How thick what light goes through is, in metres, when it is not a thick piece of glass. */
+  thickness?: number;
   clearcoat: number;
   doubleSided: boolean;
   normalScale: number;
@@ -98,11 +105,15 @@ export interface Material3D {
   repeat: [number, number];
   offset: [number, number];
   turn: number;
+  /** Its colours are shown as they are, without lights or shadows, as a picture on the page (SC-0194). */
+  unlit?: boolean;
+  /** Its pattern, made by nodes instead of pictures (ADR-0046). */
+  graph?: MaterialGraph;
 }
 export interface Texture3D { id: string; name: string; source: string }
 /** Stored geometry: little-endian numbers in base64, 32 bits each, as glTF keeps them. */
-/** Stored geometry; lines are the drawn edges of a part, as pairs of x, y, z ends. */
-export interface Mesh3D { id: string; positions: string; indices: string; normals?: string; uvs?: string; colors?: string; lines?: string }
+/** Lines are the drawn edges of a part, as pairs of x, y, z ends; polygons, the faces a person edits, which its triangles draw (ADR-0045). */
+export interface Mesh3D { id: string; positions: string; indices: string; normals?: string; uvs?: string; colors?: string; lines?: string; polygons?: Polygons3D }
 /** How a view draws the scene: edges only, plain solids, materials, or as the page renders it. */
 export type Shading3D = "wire" | "outline" | "solid" | "material" | "rendered";
 /** A view of the 3D workspace when the screen is divided, with its own way of drawing. */
@@ -261,10 +272,35 @@ export function transformNodes(scene: Scene3D, ids: readonly string[], delta: Ma
     return inverse ? { ...node, ...decompose4(multiply4(inverse, multiply4(delta, worldMatrix(scene, node.id)))) } : node;
   }) };
 }
+/** The corner view: the name its pane takes and the side it looks from. */
+export const CORNER_VIEW: { name: string; from: Vec3 } = { name: "Perspective", from: [0.76, 0.56, 1] };
+/** Where a pane has to stand to take in some pieces from the corner, or null when it cannot tell. */
+export type CornerFraming = (pane: number, ids: readonly string[]) => Pick<View3D, "position" | "target"> | null;
+/** The views that looked through a camera that is no longer there become corner views, the one of the page included. */
+function leaveCameras(scene: Scene3D, framing?: CornerFraming): Scene3D {
+  const cameras = new Set(scene.nodes.filter((node) => node.camera).map((node) => node.id)), lost = (view: View3D) => !!view.camera && !cameras.has(view.camera);
+  const layout: Layout3D = scene.layout ?? { split: "single", panes: [{ name: CORNER_VIEW.name, view: scene.view }], main: 0 };
+  if (![scene.view, ...layout.panes.map((pane) => pane.view)].some(lost)) return scene;
+  const shapes = scene.nodes.filter((node) => node.shape && node.visible).map((node) => node.id);
+  const corner = (view: View3D, pane: number): View3D => {
+    // Without a frame of the pieces it turns to the corner about what it looked at before the camera.
+    const reach = (Math.hypot(...view.position.map((value, axis) => value - view.target[axis])) || 4) / Math.hypot(...CORNER_VIEW.from);
+    const place = (shapes.length ? framing?.(pane, shapes) : null) ?? { position: view.target.map((value, axis) => value + CORNER_VIEW.from[axis] * reach) as Vec3, target: view.target };
+    return { ...view, ...place, orthographic: false, camera: null };
+  };
+  const view = lost(scene.view) ? corner(scene.view, layout.main) : scene.view;
+  const panes = layout.panes.map((pane, index) => {
+    // The main pane shows the view of the scene, whatever its own says.
+    if (index === layout.main && view !== scene.view) return { ...pane, name: CORNER_VIEW.name, view };
+    if (!lost(pane.view)) return pane;
+    return { ...pane, name: index === layout.main ? pane.name : CORNER_VIEW.name, view: corner(pane.view, index) };
+  });
+  return { ...scene, view, layout: { ...layout, panes } };
+}
 /** Takes pieces away with everything that hangs from them, and what nothing uses any more. */
-export function removeNodes(scene: Scene3D, ids: Iterable<string>): Scene3D {
+export function removeNodes(scene: Scene3D, ids: Iterable<string>, framing?: CornerFraming): Scene3D {
   const gone = withDescendants(scene, ids);
-  return pruneScene({ ...scene, nodes: scene.nodes.filter((node) => !gone.has(node.id)), view: scene.view.camera && gone.has(scene.view.camera) ? { ...scene.view, camera: null } : scene.view });
+  return pruneScene(leaveCameras({ ...scene, nodes: scene.nodes.filter((node) => !gone.has(node.id)) }, framing));
 }
 /** Copies pieces with what hangs from them; the copies share materials and stored meshes. */
 export function copyNodes(scene: Scene3D, ids: readonly string[], makeId: () => string): { scene: Scene3D; ids: string[] } {
@@ -341,7 +377,11 @@ const BODIES: Record<string, Field> = {
   box: record({ type: oneOf("box"), size: tuple(size, 3) }), sphere: record({ type: oneOf("sphere"), radius: size }), cylinder: record({ type: oneOf("cylinder"), radius: size, height: size }),
   cone: record({ type: oneOf("cone"), bottom: number(0, 1e6), top: number(0, 1e6), height: size }), torus: record({ type: oneOf("torus"), radius: size, tube: size }), mesh: record({ type: oneOf("mesh"), mesh: identity }),
 };
-const body: Field = (value) => { const type = (value as { type?: unknown } | null)?.type; return typeof type === "string" && Object.hasOwn(BODIES, type) && BODIES[type](value); };
+/** The body of a feature; a part inside it is checked by featureCount, which knows how deep it is. */
+const body: Field = (value) => {
+  const type = (value as { type?: unknown } | null)?.type;
+  return type === "part" ? record({ type: oneOf("part"), features: Array.isArray })(value) : typeof type === "string" && Object.hasOwn(BODIES, type) && BODIES[type](value);
+};
 const base = { id: identity, name: text(150, 1), suppressed: flag };
 const FEATURES: Record<string, Field> = {
   extrude: record({ ...base, type: oneOf("extrude"), plane, profile, depth: number(0, 1e6), back: number(0, 1e6), symmetric: flag, draft: number(-89, 89), operation }),
@@ -357,16 +397,24 @@ const FEATURES: Record<string, Field> = {
   thread: record({ ...base, type: oneOf("thread"), edges: record({ kind: oneOf("picked"), points: groupsOf(3, 1, 1) }), pitch: size, length: size, depth: maybe(size), external: flag, turn: oneOf("right", "left") }),
 };
 const feature: Field = (value) => { const type = (value as { type?: unknown } | null)?.type; return typeof type === "string" && Object.hasOwn(FEATURES, type) && FEATURES[type](value); };
+/** How many features a valid list holds, those of the parts inside it included, or -1 when it is not valid or too deep. */
+function featureCount(value: unknown, depth: number): number {
+  if (depth > MAX_PART_DEPTH || !list(feature, depth > 1 ? 1 : 0, MAX_FEATURES)(value)) return -1;
+  const seen = new Set<string>();
+  let count = 0;
+  for (const item of value as Feature3D[]) {
+    if (seen.has(item.id)) return -1;
+    if ((item.type === "fillet" || item.type === "chamfer") && item.edges.kind === "feature" && !seen.has(item.edges.feature)) return -1;
+    seen.add(item.id);
+    const inner = item.type === "body" && item.shape.type === "part" ? featureCount(item.shape.features, depth + 1) : 0;
+    count += 1 + inner;
+    if (inner < 0 || count > MAX_PART_FEATURES) return -1;
+  }
+  return count;
+}
 /** Features of a part: each valid, with distinct names, and an edge query naming an earlier one. The solid kernel checks what it is asked with it. */
 export function validFeatures(value: unknown): value is Feature3D[] {
-  if (!list(feature, 0, MAX_FEATURES)(value)) return false;
-  const seen = new Set<string>();
-  for (const item of value as Feature3D[]) {
-    if (seen.has(item.id)) return false;
-    if ((item.type === "fillet" || item.type === "chamfer") && item.edges.kind === "feature" && !seen.has(item.edges.feature)) return false;
-    seen.add(item.id);
-  }
-  return true;
+  return featureCount(value, 1) >= 0;
 }
 /** A part: valid features and a rollback inside the list. */
 SHAPES.part = (value) => record({ type: oneOf("part"), features: validFeatures, rollback: whole(0, MAX_FEATURES), mesh: identity })(value) && (value as Part3D).rollback <= (value as Part3D).features.length;
@@ -380,16 +428,16 @@ const camera = record({ type: oneOf("perspective", "orthographic"), fov: number(
 const unitLength = (q: readonly number[]) => Math.abs(Math.hypot(...q) - 1) <= 1e-3;
 const node = record({
   id: identity, name: text(150), parent: orNull(identity), position: tuple(coordinate, 3), rotation: (value) => tuple(number(-1.0001, 1.0001), 4)(value) && unitLength(value as number[]), scale: tuple(coordinate, 3), pivot: tuple(coordinate, 3),
-  visible: flag, locked: flag, shape: maybe(shape), material: maybe(identity), smooth: maybe(flag), light: maybe(light), camera: maybe(camera), deform: maybe(validLattice),
+  visible: flag, locked: flag, shape: maybe(shape), material: maybe(identity), smooth: maybe(flag), light: maybe(light), camera: maybe(camera), deform: maybe(validLattice), modifiers: maybe(validModifiers),
 });
 const maps = record(Object.fromEntries(MAP_SLOTS.map((slot) => [slot, maybe(identity)])));
 const material = record({
   id: identity, name: text(150), color, metalness: number(0, 1), roughness: number(0, 1), emissive: color, emissiveIntensity: number(0, 1000), opacity: number(0, 1), transmission: number(0, 1), ior: number(1, 2.5), clearcoat: number(0, 1),
-  doubleSided: flag, normalScale: number(0, 10), displacementScale: number(-1000, 1000), maps, repeat: tuple(number(0.001, 1000), 2), offset: tuple(number(-1000, 1000), 2), turn: number(-360, 360),
+  doubleSided: flag, normalScale: number(0, 10), displacementScale: number(-1000, 1000), maps, repeat: tuple(number(0.001, 1000), 2), offset: tuple(number(-1000, 1000), 2), turn: number(-360, 360), thickness: maybe(number(0, 100)), unlit: maybe(flag), graph: maybe(validGraph),
 });
 const texture = record({ id: identity, name: text(150), source: (value) => typeof value === "string" && /^data:image\/(png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(value) });
 const packed: Field = (value) => typeof value === "string" && packedLength(value) >= 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(value);
-const mesh = record({ id: identity, positions: packed, indices: packed, normals: maybe(packed), uvs: maybe(packed), colors: maybe(packed), lines: maybe(packed) });
+const mesh = record({ id: identity, positions: packed, indices: packed, normals: maybe(packed), uvs: maybe(packed), colors: maybe(packed), lines: maybe(packed), polygons: maybe(record({ points: packed, sizes: packed, corners: packed, edges: packed })) });
 const view = record({ position: tuple(coordinate, 3), target: tuple(coordinate, 3), fov: number(1, 170), orthographic: flag, camera: orNull(identity) });
 const effects = record({ occlusion: number(0, 1), bloom: number(0, 3), focus: number(0, 1e6), blur: number(0, 1), ground: flag });
 const world = record({ environment: oneOf(...ENVIRONMENTS), intensity: number(0, 20), background: orNull(color), exposure: number(0.01, 20), effects: maybe(effects), picture: maybe(identity) });
@@ -402,7 +450,10 @@ const sceneFields = record({
 /** Whether stored geometry holds together: whole corners, the same count in every list, and faces that name corners it has. */
 export function validMesh(data: Mesh3D): boolean {
   const corners = packedLength(data.positions) / 3, faces = packedLength(data.indices) / 3;
-  if (!Number.isInteger(corners) || !Number.isInteger(faces) || corners < 3 || faces < 1 || corners > MAX_VERTICES) return false;
+  if (!Number.isInteger(corners) || !Number.isInteger(faces) || corners > MAX_VERTICES) return false;
+  // Only a mesh of loose points or edges has nothing to draw as a surface.
+  if ((corners < 3 || faces < 1) && !(data.polygons && !corners && !faces && !packedLength(data.polygons.sizes))) return false;
+  if (data.polygons && !validPolygons(data.polygons, MAX_VERTICES)) return false;
   for (const [values, width] of [[data.normals, 3], [data.uvs, 2], [data.colors, 3]] as const) if (values !== undefined && packedLength(values) !== corners * width) return false;
   if (data.lines !== undefined && (packedLength(data.lines) % 6 !== 0 || packedLength(data.lines) / 2 > MAX_VERTICES)) return false;
   for (const index of unpackIndices(data.indices)) if (index >= corners) return false;
@@ -418,7 +469,7 @@ export function validScene(value: unknown): value is Scene3D {
   const materials = names(scene.materials), textures = names(scene.textures), meshes = names(scene.meshes);
   for (const item of scene.nodes) {
     if ((item.parent && !seen.has(item.parent)) || (item.material && !materials.has(item.material)) || shapeMeshes(item.shape).some((id) => !meshes.has(id))) return false;
-    if ([item.shape, item.light, item.camera].filter(Boolean).length > 1) return false;
+    if ([item.shape, item.light, item.camera].filter(Boolean).length > 1 || (item.modifiers && !item.shape)) return false;
     seen.add(item.id);
   }
   if (scene.materials.some((item) => Object.values(item.maps).some((map) => !textures.has(map)))) return false;

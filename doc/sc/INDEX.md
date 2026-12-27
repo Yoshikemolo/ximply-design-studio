@@ -189,3 +189,19 @@
 | [SC-0184 — Stroke of a 3D object for its lines on the page](SC-0184.md) |
 | [SC-0185 — Selection tools of the 3D workspace: groups, parts, areas and lasso](SC-0185.md) |
 | [SC-0186 — Free-form deformation (FFD) of the pieces of the 3D workspace](SC-0186.md) |
+| [SC-0187 — Menu of the chosen 3D pieces and conversion to meshes](SC-0187.md) |
+| [SC-0188 — Edit mode for the mesh of a 3D piece](SC-0188.md) |
+| [SC-0189 — What a selection tool would take is lit under the pointer](SC-0189.md) |
+| [SC-0190 — Delete removes what is chosen in every workspace](SC-0190.md) |
+| [SC-0191 — Polylines drawn point by point in space](SC-0191.md) |
+| [SC-0192 — Remesh, retopology, subdivision surface and Decimate](SC-0192.md) |
+| [SC-0193 — Subdivision surface and Decimate as modifiers of a piece](SC-0193.md) |
+| [SC-0194 — Pictures pasted and dropped on the canvas](SC-0194.md) |
+| [SC-0195 — Procedural materials and their collection](SC-0195.md) |
+| [SC-0196 — Views that follow the camera they look through](SC-0196.md) |
+| [SC-0197 — Sculpted bodies, laid-on textures and corrections of generated 3D objects](SC-0197.md) |
+| [SC-0198 — Likeness, pose, eyes, straps and lettering of generated 3D objects](SC-0198.md) |
+| [SC-0199 — Generated 3D objects seen from the angle of their picture](SC-0199.md) |
+| [SC-0200 — Generated 3D objects that hold from every side](SC-0200.md) |
+| [SC-0201 — Generated bodies that keep their volume](SC-0201.md) |
+| [SC-0202 — Generated bodies alike on both sides](SC-0202.md) |

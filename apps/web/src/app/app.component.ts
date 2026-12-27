@@ -54,9 +54,12 @@ import type { SpatialPreview } from "./spatial";
 const FIELD_COMMANDS = ["undo", "redo", "copy", "cut", "paste", "pasteInFront", "pasteInBack", "selectAll", "remove", "finish", "cancel", "panHold"];
 /** What the 3D workspace shares with the page. */
 const SHARED_COMMANDS = ["undo", "redo", "save", "saveAs", "open", "new", "settings"];
+import { erases, writes } from "./typing";
+import { bringsFiles, clipboardPictures, filesOf, isPicture } from "./picture-files";
 import { EditorService, ContextAction, ContextTarget } from "./editor.service";
 import { groupTitle, inGroup, stackRows, type LayerGroup, type StackItem, type StackPlace, type StackRow } from "../../../../packages/domain/src/groups";
 import { ContextMenuComponent, ContextMenuEntry } from "./context-menu.component";
+import { canBecomeMesh } from "./modeling-menu";
 import { ModelingComponent } from "./modeling.component";
 import { ViewGizmoComponent } from "./view-gizmo.component";
 import { ModelingService, Settings3D } from "./modeling.service";
@@ -65,7 +68,7 @@ import { SmartTableComponent } from "./smart-table.component";
 import { TOOLS, ToolId, TOOL_FAMILIES, ToolFamily } from "./tools";
 import { translate } from "./i18n";
 import { GUIDE_PAGES, LEGAL_PAGES, READING_PAGES, ReadingDocument, ReadingPage, readingPage, readingParts } from "./reading";
-import { BLENDS, Layer, StrokeStyle, blankDocument, defaultStrokeStyle, pick, svgExport } from "../../../../packages/domain/src/document";
+import { BLENDS, Layer, MAX_PROJECT, StrokeStyle, blankDocument, defaultStrokeStyle, pick, svgExport } from "../../../../packages/domain/src/document";
 import { LIQUIFY_DEFAULTS, LiquifyOptions, LiquifyTool } from "../../../../packages/domain/src/liquify";
 import { ZOOM_MAX, ZOOM_MIN, detailRegion, stepZoom } from "../../../../packages/domain/src/zoom";
 import type { CanvasRenderer } from "../../../../packages/renderer/src/canvas-renderer";
@@ -402,6 +405,17 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   readonly temporarySelect = signal(false);
   /** Alt changes what several path tools do, and the icon beside the cursor says so. */
   readonly altHeld = signal(false);
+  /** Where a mouse or a pen rests on the page with no button down; null during a press and outside. */
+  readonly hoverPoint = signal<{ x: number; y: number } | null>(null);
+  /** What a press would select there, with the tool that Ctrl or Alt give while they are held (SC-0189). */
+  readonly selectionPreview = computed(() => {
+    const point = this.hoverPoint();
+    // Ctrl on a handle of the Free Transform box distorts instead of selecting.
+    if (point && this.temporarySelect() && this.editor.tool() === "freeTransform" && this.editor.freeTransformHandleAt(point)) return null;
+    return point && !this.temporaryPan() && !this.textEditing() ? this.editor.selectionPreview(point, this.activeTool() as ToolId, this.altHeld()) : null;
+  }, { equal: (a, b) => a === b || (!!a && !!b && a.outline === b.outline && a.dots.join() === b.dots.join() && JSON.stringify(a.dots) === JSON.stringify(b.dots)) });
+  /** Keeps the place of the pointer; a finger never rests on the page. */
+  private rest(event?: PointerEvent) { this.hoverPoint?.set(event && !this.pointerActive && !this.pan && event.pointerType !== "touch" ? this.point(event) : null); }
   readonly textEditing = signal<string | null>(null);
   readonly textDraft = signal("");
   readonly traceOptions = signal<TraceOptions>({
@@ -453,12 +467,20 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     } else if (this.editor.selected()?.scene3d) this.modeling.open(this.editor.selectedId());
     this.chooseWorkspace("3D Modeling");
   }
+  /** The 3D object chosen on the page, when it is the only thing chosen. */
+  object3d(): Layer | null { const layer = this.editor.selected(); return this.editor.selectedIds().length === 1 && layer?.scene3d ? layer : null; }
+  canConvert3d(): boolean { const layer = this.object3d(); return !!layer && !this.editor.isEffectivelyLocked(layer) && layer.scene3d!.nodes.some(canBecomeMesh); }
+  /** Every piece of the chosen 3D object as a mesh, from the page (SC-0187). */
+  convert3d() {
+    const layer = this.object3d();
+    if (layer && this.canConvert3d()) void this.modeling.convertObject(layer.id).then((done) => this.editor.status.set(this.t(done ? "The 3D object is now made of meshes." : this.modeling.message())));
+  }
   /** AI Tools may answer with a 3D object instead of a picture or vectors, while a provider has a token (SC-0174). */
   readonly agent3d = signal(false);
   agentGenerate() {
     if (!this.agent3d() || !this.generate3d.available()) { void this.agent.generate(); return; }
     this.editor.status.set(this.t("Building the 3D object…"));
-    void this.generate3d.generate({ prompt: this.agent.prompt().trim() }).then((id) => { const note = this.generate3d.message(); if (note) this.editor.status.set(this.t(note.text)); if (id) this.editor.selectLayer(id); });
+    void this.generate3d.generate({ prompt: this.agent.prompt().trim(), quality: this.agent.quality() }).then((id) => { const note = this.generate3d.message(); if (note) this.editor.status.set(this.t(note.text)); if (id) this.editor.selectLayer(id); });
   }
   /** File > Import a 3D file: into the chosen 3D object, or a new one, shown in the 3D workspace. */
   async modelInput(event: Event) {
@@ -680,19 +702,24 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       expandOutgoing: { label: "Extend outgoing handle", section: "handles" },
       deleteNode: { label: "Delete anchor", section: "edit" },
     };
-    return this.editor.contextActions(context.target).filter(action => action.id !== "rename" || context.row).map(action => {
+    const layer = context.target.kind === "object" ? this.object3d() : null;
+    const solid: ContextMenuEntry[] = layer ? [{ id: "edit3d", label: this.t("Edit in 3D"), section: "object3d" }, { id: "mesh3d", label: this.t("Convert to mesh"), section: "object3d", disabled: !this.canConvert3d() }] : [];
+    return [...solid, ...this.editor.contextActions(context.target).filter(action => action.id !== "rename" || context.row).map(action => {
       const definition = definitions[action.id];
-      return { id: action.id, label: this.t(definition.label), section: definition.section, disabled: !action.enabled, shortcut: definition.command ? this.shortcut(definition.command) : undefined,
+      return { id: action.id, label: this.t(definition.label), section: definition.section, disabled: !action.enabled && action.id !== "paste", shortcut: definition.command ? this.shortcut(definition.command) : undefined,
         destructive: action.id === "delete" || action.id === "deleteNode" };
-    });
+    })];
   }
   executeContext(action: string) {
     const context = this.contextMenu();
     const enabled = context && this.contextEntries().some(entry => entry.id === action && !entry.disabled);
     this.dismissContext();
+    if (enabled && action === "edit3d") { this.openModeling(); return; }
+    if (enabled && action === "mesh3d") { this.convert3d(); return; }
     if (context?.row && enabled && action === "rename") { this.startRename(context.row); return; }
     if (context && enabled && action === "duplicateSeries") { this.openArrayDialog(); return; }
     if (context && enabled && (action === "displacement" || action === "rotation")) { this.openTransformDialog(action); return; }
+    if (enabled && action === "paste") { void this.pasteAny(); return; }
     if (context && enabled) this.editor.runContextAction(context.target, action as ContextAction);
   }
   dismissContext() { this.contextMenu?.set(null); }
@@ -1549,8 +1576,26 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   }
   /** What a 3D request is doing (SC-0174), in the same footer as the other requests. */
   readonly generate3dPhases: Record<string, string> = {
-    idle: "", capturing: "Capturing the context…", sending: "Waiting for the model…", building: "Building the 3D object…",
+    idle: "", capturing: "Capturing the context…", studying: "Studying the picture…", views: "Drawing the object from its sides…", detailing: "Drawing the parts that are not clear in the picture…", closing: "Drawing its finest part from close…", sending: "Modelling the object…", building: "Building the 3D object…", reviewing: "Comparing the result with the reference and correcting it…",
   };
+  /** What each quality asks the provider for, since every request is paid by the user. */
+  readonly generate3dNotes: Record<string, string> = {
+    fast: "One request to your provider: the object is built at once from the picture.",
+    balanced: "Up to 9 requests to your provider: it studies the picture, draws its relief, the object from its side and its back and up to 2 parts that are not clear in it, builds it, and compares it with the picture and corrects it up to 2 times.",
+    best: "Up to 17 requests to your provider: it studies the picture, draws its relief and its depth, the object from its side, its back, above and its front, up to 4 parts that are not clear in it, and its finest part from close, builds it, and compares it with the picture and corrects it up to 4 times. It can take many minutes.",
+    "plain-fast": "One request to your provider: the object is built at once from the picture.",
+    "plain-balanced": "Up to 4 requests to your provider: it studies the picture, builds the object, and compares it with the picture and corrects it up to 2 times. It draws no pictures, so the sides that are not seen have plain tones.",
+    "plain-best": "Up to 6 requests to your provider: it studies the picture, builds the object, and compares it with the picture and corrects it up to 4 times. It draws no pictures, so the sides that are not seen have plain tones.",
+  };
+  /** The name a drawing of the model is downloaded with. */
+  drawingFile(name: string, index: number): string { return `reference-${index + 1}-${name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 40) || "part"}.png`; }
+  /** Keeps what the model saw and answered in a file, only when the user asks for it. */
+  saveGeneration(): void { this.editor.download(new Blob([JSON.stringify(this.generate3d.record())], { type: "application/json" }), "generation-3d.json"); }
+  /** Which correction of how many at most is being made. */
+  generate3dPassNote(): string {
+    const pass = this.generate3d.pass();
+    return pass ? " " + this.t("{done} of {total}").replace("{done}", String(pass.done)).replace("{total}", String(pass.total)) : "";
+  }
   generate3dModelNote(): string {
     const tried = this.generate3d.tried();
     if (!tried.length) return "";
@@ -1570,7 +1615,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     return this.agent.actions.find((item) => item.action === action)?.title ?? "Free prompt";
   }
   async saveAgentPrompt() {
-    if (await this.agent.savePrompt(this.promptTitle())) this.promptTitle.set("");
+    if (await this.agent.savePrompt(this.promptTitle(), this.agent3d() ? "scene3d" : undefined)) this.promptTitle.set("");
   }
   /** Which model the request is trying, and which it left because the project cannot use it. */
   agentModelNote(): string {
@@ -1587,6 +1632,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   }
   useLibraryPrompt(prompt: LibraryPrompt) {
     this.agent.usePrompt(prompt);
+    this.agent3d.set(prompt.output === "scene3d");
     this.libraryOpen.set(false);
   }
   agentKey(event: KeyboardEvent) {
@@ -2453,6 +2499,56 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     }
     return false;
   }
+  // ---- Pictures from the clipboard and the desktop (SC-0194) -----------------------------------------
+  /** A drag that brings files is over the canvas. */
+  readonly dropping = signal(false);
+  private get covered(): boolean { return !!(this.confirmation() || this.transformDialog() || this.contextMenu() || this.about() || this.reading() || this.dialog() || this.settings() || this.spatial()); }
+  @HostListener("window:paste", ["$event"]) pasted(event: ClipboardEvent) {
+    if (event.defaultPrevented || this.covered) return;
+    const files = filesOf(event.clipboardData), field = writes(event.target) || !!this.textEditing();
+    // A field keeps the text; a picture alone, which it cannot hold, goes to the canvas.
+    if (field && (!files.length || Array.from(event.clipboardData?.types ?? []).some((type) => type.startsWith("text/plain")))) return;
+    if (!files.length) { if (!this.modelingOpen() && this.editor.paste()) event.preventDefault(); return; }
+    event.preventDefault();
+    if (this.textEditing()) this.finishTextEditing();
+    void this.bring(files);
+  }
+  /** Paste of the menus: the picture the clipboard holds, or else the artwork copied here. */
+  private async pasteAny(): Promise<void> {
+    const files = await clipboardPictures();
+    if (files.length) await this.bring(files);
+    else if (!this.editor.paste()) this.editor.status.set("There is nothing to paste.");
+  }
+  /** Files on the canvas: at a point of the screen, or in the middle of what is seen. */
+  private async bring(files: readonly File[], at?: MouseEvent): Promise<void> {
+    if (this.modelingOpen()) { await this.modelingView?.bring(files, at); return; }
+    const view = this.viewport?.nativeElement.getBoundingClientRect();
+    const middle = this.point(at ?? ({ clientX: view ? view.left + view.width / 2 : 0, clientY: view ? view.top + view.height / 2 : 0 } as MouseEvent)), page = this.editor.document();
+    // Beyond the page it would not be seen, so the middle stays on it.
+    const place = { x: Math.max(0, Math.min(page.width, middle.x)), y: Math.max(0, Math.min(page.height, middle.y)) };
+    try {
+      const pictures = files.filter(isPicture);
+      if (pictures.length) await this.editor.placePictures(pictures, place);
+      for (const file of files) if (!isPicture(file)) await this.editor.importFile(file);
+    } catch (error) { this.notify(error); }
+  }
+  /** Files dropped beside the canvas would make the browser leave the editor, so every one is taken here. */
+  @HostListener("window:dragover", ["$event"]) filesOver(event: DragEvent) {
+    if (!bringsFiles(event)) return;
+    const taken = !this.covered && !!(event.target as Element | null)?.closest?.(".canvas-viewport, .modeling-stage");
+    if (event.target instanceof HTMLInputElement && event.target.type === "file") return;
+    event.preventDefault();
+    event.dataTransfer!.dropEffect = taken ? "copy" : "none";
+    if (this.dropping() !== taken) this.dropping.set(taken);
+  }
+  @HostListener("window:dragleave", ["$event"]) filesGone(event: DragEvent) { if (!event.relatedTarget && this.dropping()) this.dropping.set(false); }
+  @HostListener("window:drop", ["$event"]) filesDropped(event: DragEvent) {
+    if (this.dropping()) this.dropping.set(false);
+    if (!bringsFiles(event) || (event.target instanceof HTMLInputElement && event.target.type === "file")) return;
+    const taken = !event.defaultPrevented && !this.covered && !!(event.target as Element | null)?.closest?.(".canvas-viewport");
+    event.preventDefault();
+    if (taken) void this.bring(filesOf(event.dataTransfer), event);
+  }
   private pinchResidue = false;
   private point(event: MouseEvent) {
     const rect = this.canvas!.nativeElement.getBoundingClientRect();
@@ -2669,6 +2765,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     if (event.pointerType === "touch" && this.mobile() && (event.clientX <= EDGE_ZONE || event.clientX >= window.innerWidth - EDGE_ZONE)) return;
     this.canvas!.nativeElement.setPointerCapture(event.pointerId);
     this.pointerActive = true;
+    this.rest();
     this.hideDetail();
     const zoomMode = this.zoomMode(event);
     if (zoomMode) { this.beginZoomArea(event, zoomMode); return; }
@@ -2708,6 +2805,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     if (this.touchMoveCanvas(event) || this.pinchResidue) return;
     this.cursorPoint.set({ x: event.clientX, y: event.clientY });
     if (this.altHeld && this.altHeld() !== event.altKey) this.altHeld.set(event.altKey);
+    this.rest(event);
     if (this.zoomDrag) { this.updateZoomArea(event); return; }
     if (this.pan) {
       const view = this.viewport!.nativeElement;
@@ -2730,6 +2828,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     this.pan = undefined;
     this.stopLiquifyTimer();
     this.editor.end(event ? { alt: event.altKey } : undefined);
+    this.rest(event);
     const click = this.altClick;
     this.altClick = undefined;
     if (click && event && Math.hypot(event.clientX - click.x, event.clientY - click.y) < 3) this.openAffineDialog(click.tool);
@@ -2740,6 +2839,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   }
   pointerCancel() {
     this.pointerActive = false;
+    this.rest();
     this.restoreDetail();
     if (this.zoomDrag) { this.zoomDrag = undefined; this.zoomArea.set(null); return; }
     if (this.guideDrag) this.cancelGuide();
@@ -2963,7 +3063,9 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     if (["envelopeRelease", "envelopeExpand", "envelopeResetWarp", "envelopeResetMesh"].includes(id)) return this.editor.selectedEnvelope()?.envelope?.editing === "envelope";
     if (["envelopeOptions", "envelopeEdit"].includes(id)) return !!this.editor.selectedEnvelope();
     if (["scaleDialog", "shearDialog", "transformEach"].includes(id)) return this.editor.selectedLayers().some((layer) => !layer.guide && !this.editor.isEffectivelyLocked(layer));
-    if (["paste", "pasteInFront", "pasteInBack"].includes(id)) return this.editor.canPaste();
+    // What the clipboard of the system holds is known only when it is read.
+    if (id === "paste") return true;
+    if (["pasteInFront", "pasteInBack"].includes(id)) return this.editor.canPaste();
     return true;
   }
   /** Edit Contents becomes Edit Envelope while the contents are being edited, as in Illustrator. */
@@ -3017,7 +3119,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       transformEach: () => this.openAffineDialog("each"),
       copy: () => this.editor.copySelection(),
       cut: () => this.editor.cutSelection(),
-      paste: () => this.editor.paste(),
+      paste: () => void this.pasteAny(),
       pasteInFront: () => this.editor.paste("front"),
       pasteInBack: () => this.editor.paste("back"),
       toggleBoundingBox: () => this.editor.toggleBoundingBox(),
@@ -3353,7 +3455,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     try {
       const file = input.files?.[0];
       if (file) {
-        if (file.size > 35_000_000) throw new Error("Project exceeds 35 MB.");
+        if (file.size > MAX_PROJECT) throw new Error("Project exceeds 200 MB.");
         this.editor.importSymbols(await file.text());
       }
     } catch (error) {
@@ -3547,7 +3649,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     try {
       const file = input.files?.[0];
       if (file) {
-        if (file.size > 35_000_000) throw new Error("Project exceeds 35 MB.");
+        if (file.size > MAX_PROJECT) throw new Error("Project exceeds 200 MB.");
         this.editor.openDocument(await file.text());
         this.fit();
       }
@@ -3723,7 +3825,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     if (this.modelingOpen?.() && this.modelingView?.key(event)) { event.preventDefault(); return; }
     // A field keeps the keys that write in it; a command of the editor still runs, as it
     // does in Illustrator, and the text being written is committed before it does.
-    if (target?.closest('input,textarea,select,[contenteditable="true"]') || this.textEditing()) {
+    if ((target?.closest('input,textarea,select,[contenteditable="true"]') && (writes(target) || !erases(event))) || this.textEditing()) {
       const editorCommand = this.editorCommand(event);
       if (!editorCommand) return;
       event.preventDefault();
@@ -3740,8 +3842,12 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       }
     }
     const command = matchShortcut(this.preferences.bindings(), event);
+    // A list or a slider that had the focus gives it up, so that Ctrl+Z reaches the editor next.
+    if (command === "remove" && target?.closest?.("input,select")) target.blur();
     // The tools of the page rest while the 3D workspace is open.
     if (!command || (this.modelingOpen?.() && !SHARED_COMMANDS.includes(command))) return;
+    // The browser follows its own paste key with an event that carries what the clipboard holds.
+    if (command === "paste" && !event.repeat && event.key.toLowerCase() === "v" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) return;
     event.preventDefault();
     if (command === "panHold") {
       // While the Pen is placing an anchor, Space moves the anchor instead of the view.

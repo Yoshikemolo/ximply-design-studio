@@ -94,7 +94,7 @@ def geometry_resource(value: Any, resources: dict[str, bytes]) -> Any:
 def extract_resources(document: Any, resources: dict[str, bytes]) -> Any:
     """The document with every inline picture, and the geometry of 3D objects, replaced by a reference to a file named by its hash."""
     if isinstance(document, dict) and isinstance(document.get('positions'), str) and isinstance(document.get('indices'), str):
-        return {key: geometry_resource(value, resources) for key, value in document.items()}
+        return {key: {part: geometry_resource(numbers, resources) for part, numbers in value.items()} if isinstance(value, dict) else geometry_resource(value, resources) for key, value in document.items()}
     if isinstance(document, dict):
         return {key: extract_resources(value, resources) for key, value in document.items()}
     if isinstance(document, list):

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { PRIMITIVES, Scene3D, Vec3, copyNodes, emptyScene, freeName, linkNodes, moveInsertion, newCamera, newLight, newMaterial, newNode, removeNodes, sortNodes, validScene, worldMatrix } from '../src/scene3d';
+import { PRIMITIVES, Scene3D, Vec3, View3D, copyNodes, emptyScene, freeName, linkNodes, moveInsertion, newCamera, newLight, newMaterial, newNode, removeNodes, sortNodes, validScene, worldMatrix } from '../src/scene3d';
 import { decompose4, degreesFromQuat, invert4, localMatrix, multiply4, packNumbers, quatFromDegrees, unpackFloats, unpackIndices } from '../src/space3d';
 
 const triangle = { id: 'm', positions: packNumbers([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: packNumbers([0, 1, 2], 'index') };
@@ -62,6 +62,34 @@ describe('the tree of pieces', () => {
     const start = scene(), left = removeNodes({ ...start, view: { ...start.view, camera: 'eye' } }, ['arm', 'eye']);
     expect(left.nodes.map((node) => node.id)).toEqual(['lamp']);
     expect([left.meshes.length, left.materials.length, left.view.camera]).toEqual([0, 1, null]);
+  });
+  it('turns every view through a camera that goes into a corner view, and leaves the others alone', () => {
+    const start = scene(), own = { ...start.view, orthographic: true }, through: View3D = { ...own, target: [1, 0, 0], position: [1, 0, 4], camera: 'eye' };
+    const divided: Scene3D = { ...start, view: through, layout: { split: 'quad', main: 3, panes: [{ name: 'Top', view: own }, { name: 'Eye', view: through }, { name: 'Right', view: own }, { name: 'Eye', view: through }] } };
+    expect(validScene(divided)).toBe(true);
+    const left = removeNodes(divided, ['eye']), panes = left.layout!.panes;
+    expect(validScene(left)).toBe(true);
+    expect(panes.map((pane) => pane.name)).toEqual(['Top', 'Perspective', 'Right', 'Perspective']);
+    expect([panes[0], panes[2]]).toEqual([divided.layout!.panes[0], divided.layout!.panes[2]]);
+    expect(left.view).toEqual(panes[3].view);
+    // Four metres from the same target, towards (0.76, 0.56, 1), and with perspective.
+    for (const { view } of [panes[1], panes[3]]) {
+      expect(view).toMatchObject({ camera: null, orthographic: false, target: [1, 0, 0], fov: through.fov });
+      const away = new THREE.Vector3(...view.position).sub(new THREE.Vector3(1, 0, 0));
+      expect(away.length()).toBeCloseTo(4, 9);
+      expect(away.angleTo(new THREE.Vector3(0.76, 0.56, 1))).toBeCloseTo(0, 6);
+    }
+    // What still has its camera is not touched.
+    expect(removeNodes(divided, ['lamp'])).toMatchObject({ view: through, layout: divided.layout });
+  });
+  it('frames the pieces left in each view that loses its camera, also when it goes with its parent', () => {
+    const start = scene(), asked: [number, readonly string[]][] = [];
+    start.nodes = sortNodes([...start.nodes.map((node) => (node.id === 'eye' ? { ...node, parent: 'lamp' } : node))]);
+    const left = removeNodes({ ...start, view: { ...start.view, camera: 'eye' } }, ['lamp'], (pane, ids) => { asked.push([pane, ids]); return { position: [9, 9, 9], target: [1, 1, 1] }; });
+    expect(asked).toEqual([[0, ['arm', 'hand']]]);
+    expect(left.view).toMatchObject({ position: [9, 9, 9], target: [1, 1, 1], camera: null });
+    expect(left.layout).toEqual({ split: 'single', main: 0, panes: [{ name: 'Perspective', view: left.view }] });
+    expect(validScene(left)).toBe(true);
   });
   it('copies a piece with what hangs from it, linked among the copies', () => {
     let next = 0;

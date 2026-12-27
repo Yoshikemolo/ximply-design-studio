@@ -1,0 +1,4530 @@
+{
+ "valid": {
+  "speckled": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "only a surface": {
+   "nodes": [
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [],
+   "controls": []
+  },
+  "a number as a colour": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  }
+ },
+ "invalid": {
+  "not a graph": [],
+  "no surface": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "two surfaces": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "t",
+     "kind": "surface",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "unknown kind": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "toString",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "unknown field": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     },
+     "code": "x"
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "same name twice": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "p",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "value out of range": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8,
+      "detail": 10
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "value of a link": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {
+      "color": "#ffffff"
+     }
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "unknown value": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8,
+      "constructor": 1
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "text for a number": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": "8"
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "flag for a number": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": true
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "unknown option": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "mirror"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "one stop": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#000000"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "stops out of order": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        1,
+        "#000000"
+       ],
+       [
+        0,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "colour by name": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "red"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "vector of two": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object",
+      "turn": [
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "circle": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "p",
+      "offset"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "link to itself": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "n",
+      "scale"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "two links to one input": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "link from nowhere": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    },
+    {
+     "from": [
+      "z",
+      "value"
+     ],
+     "to": [
+      "s",
+      "height"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "unknown output": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "shade"
+     ],
+     "to": [
+      "s",
+      "height"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "unknown input": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "s",
+      "relish"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "control of nothing": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    },
+    {
+     "name": "X",
+     "node": "z",
+     "input": "size"
+    }
+   ]
+  },
+  "control of a place": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    },
+    {
+     "name": "X",
+     "node": "n",
+     "input": "at"
+    }
+   ]
+  },
+  "control without its stop": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops"
+    }
+   ]
+  },
+  "stop on a number": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10,
+     "stop": 0
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "too many nodes": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m0",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m1",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m2",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m3",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m4",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m5",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m6",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m7",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m8",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m9",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m10",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m11",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m12",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m13",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m14",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m15",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m16",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m17",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m18",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m19",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m20",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m21",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m22",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m23",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m24",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m25",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m26",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m27",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m28",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m29",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m30",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m31",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m32",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m33",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m34",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m35",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m36",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m37",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m38",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m39",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m40",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m41",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m42",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m43",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m44",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m45",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m46",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m47",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m48",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m49",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m50",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m51",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m52",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m53",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m54",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m55",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m56",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m57",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m58",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m59",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m60",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m61",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m62",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m63",
+     "kind": "number",
+     "at": [
+      0,
+      0
+     ],
+     "values": {}
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  },
+  "too many values": {
+   "nodes": [
+    {
+     "id": "p",
+     "kind": "coordinates",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "size": 1,
+      "way": "object"
+     }
+    },
+    {
+     "id": "n",
+     "kind": "noise",
+     "at": [
+      1,
+      0
+     ],
+     "values": {
+      "scale": 8
+     }
+    },
+    {
+     "id": "r",
+     "kind": "ramp",
+     "at": [
+      2,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#808080"
+       ],
+       [
+        1,
+        "#ffffff"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "kind": "surface",
+     "at": [
+      3,
+      0
+     ],
+     "values": {}
+    },
+    {
+     "id": "m0",
+     "kind": "ramp",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "m1",
+     "kind": "ramp",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "m2",
+     "kind": "ramp",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "m3",
+     "kind": "ramp",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "m4",
+     "kind": "ramp",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "m5",
+     "kind": "ramp",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "m6",
+     "kind": "ramp",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "m7",
+     "kind": "ramp",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "m8",
+     "kind": "ramp",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "m9",
+     "kind": "ramp",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "m10",
+     "kind": "ramp",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "m11",
+     "kind": "ramp",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "m12",
+     "kind": "ramp",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "m13",
+     "kind": "ramp",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "m14",
+     "kind": "ramp",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "m15",
+     "kind": "ramp",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "m16",
+     "kind": "ramp",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "m17",
+     "kind": "ramp",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "m18",
+     "kind": "ramp",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ]
+      ]
+     }
+    },
+    {
+     "id": "m19",
+     "kind": "ramp",
+     "at": [
+      0,
+      0
+     ],
+     "values": {
+      "stops": [
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ],
+       [
+        0,
+        "#000000"
+       ]
+      ]
+     }
+    }
+   ],
+   "links": [
+    {
+     "from": [
+      "p",
+      "place"
+     ],
+     "to": [
+      "n",
+      "at"
+     ]
+    },
+    {
+     "from": [
+      "n",
+      "value"
+     ],
+     "to": [
+      "r",
+      "value"
+     ]
+    },
+    {
+     "from": [
+      "r",
+      "color"
+     ],
+     "to": [
+      "s",
+      "color"
+     ]
+    }
+   ],
+   "controls": [
+    {
+     "name": "Size",
+     "node": "p",
+     "input": "size",
+     "min": 0.01,
+     "max": 10
+    },
+    {
+     "name": "Dark",
+     "node": "r",
+     "input": "stops",
+     "stop": 0
+    }
+   ]
+  }
+ }
+}

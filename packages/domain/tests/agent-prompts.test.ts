@@ -24,6 +24,14 @@ describe('prompt library (FEAT-0029, SC-0152)', () => {
     expect(toggleFavourite(marked, 'default-flat')).toEqual([]);
   });
 
+  it('ships a prompt for a 3D object from any picture, which decides nothing the model infers', () => {
+    const shipped = promptLibrary([]).find((prompt) => prompt.title === 'Image to 3D generation')!;
+    expect(shipped).toMatchObject({ builtIn: true, output: 'scene3d', action: 'free' });
+    expect(requestProblem(shipped.action, shipped.prompt, 'selection', 1)).toBe('');
+    expect(shipped.prompt).not.toMatch(/person|animal|product|machine|sculpt|extru|lathe|mesh|organic|hard surface|openai|claude|openrouter/i);
+    expect(toggleFavourite([], shipped.id)[0].output).toBe('scene3d');
+  });
+
   it('hides a removed default until the defaults are restored', () => {
     const hidden = removePrompt(toggleFavourite([], 'default-flat'), 'default-flat');
     expect(promptLibrary(hidden).some((prompt) => prompt.id === 'default-flat')).toBe(false);

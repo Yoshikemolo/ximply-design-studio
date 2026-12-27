@@ -21,11 +21,11 @@ from typing import Annotated, Any, Awaitable, Callable, Literal, Mapping
 from fastapi import APIRouter, Depends, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .external_tokens import TokenVault
 from .identity import AuditLog, IdentityError, require_permission
-from .scene_generation import SKILL_VERSION, generation_instruction
+from .scene_generation import DRAWN, LAYERS, MAX_STUDY_PARTS, SKILL_VERSION, Drawn, Layer, Study, close_instruction, generation_instruction, layer_instruction, part_instruction, study_instruction, views_instruction
 # The adapters live in providers; the names below stay importable from here.
 from .providers import (PROVIDERS, DataPolicy, OpenAiProvider, Provider, ProviderId, Quality, Surface, model_pool, provider_refusal, required_models,  # noqa: F401
                         svg_from)
@@ -107,6 +107,13 @@ class GenerationRequest(BaseModel):
     pictures: bool = False
 
 
+class DrawnPart(BaseModel):
+    """The drawing of a part of the study that the picture did not make clear (SC-0200)."""
+    model_config = ConfigDict(extra='forbid')
+    part: Annotated[int, Field(ge=0, lt=MAX_STUDY_PARTS)]
+    png: Annotated[str, Field(max_length=30_000_000)]
+
+
 class Generation3dRequest(BaseModel):
     """Generate 3D object from selection (SC-0174): the selected illustration as a PNG, and the user's words."""
     model_config = ConfigDict(extra='forbid')
@@ -114,6 +121,42 @@ class Generation3dRequest(BaseModel):
     dataPolicy: DataPolicy | None = None
     prompt: Annotated[str, Field(max_length=4000)] = ''
     selectionPng: Annotated[str, Field(max_length=30_000_000)]
+    # Studying the picture, drawing the sides and the finest part, building, or correcting what was built (SC-0197, SC-0198).
+    stage: Literal['study', 'views', 'close', 'part', 'build', 'review'] = 'build'
+    quality: Quality = 'balanced'
+    # Which side to draw: each is a picture of its own, and the others are drawn to match the first (SC-0200).
+    draw: Drawn | Layer | None = None
+    normalsPng: Annotated[str, Field(max_length=30_000_000)] | None = None
+    depthPng: Annotated[str, Field(max_length=30_000_000)] | None = None
+    sidePng: Annotated[str, Field(max_length=30_000_000)] | None = None
+    backPng: Annotated[str, Field(max_length=30_000_000)] | None = None
+    topPng: Annotated[str, Field(max_length=30_000_000)] | None = None
+    frontPng: Annotated[str, Field(max_length=30_000_000)] | None = None
+    detailsPng: Annotated[str, Field(max_length=30_000_000)] | None = None
+    focus: Annotated[list[Literal['whole', 'main', 'ends', 'fittings']], Field(max_length=4)] | None = None
+    closePng: Annotated[str, Field(max_length=30_000_000)] | None = None
+    renderClosePng: Annotated[str, Field(max_length=30_000_000)] | None = None
+    study: Study | None = None
+    # The part of the study to draw, and those already drawn.
+    part: Annotated[int, Field(ge=0, lt=MAX_STUDY_PARTS)] | None = None
+    partsPng: Annotated[list[DrawnPart], Field(min_length=1, max_length=4)] | None = None
+    renderPng: Annotated[str, Field(max_length=30_000_000)] | None = None
+    # The answer being corrected, as the model wrote it.
+    previous: Annotated[str, Field(max_length=2_000_000)] | None = None
+
+    @model_validator(mode='after')
+    def fits_its_stage(self):
+        sides = {f'{name}Png' for name in (*DRAWN, *LAYERS)}
+        given = {name for name in ('study', 'detailsPng', 'focus', 'draw', *sides, 'closePng', 'part', 'partsPng', 'renderPng', 'renderClosePng', 'previous') if getattr(self, name) is not None}
+        allowed = {'study': set(), 'views': {'study', 'detailsPng', 'draw', 'sidePng'}, 'close': {'study', 'detailsPng', 'sidePng'}, 'part': {'study', 'detailsPng', 'sidePng', 'part'}, 'build': {'study', 'detailsPng', 'closePng', 'partsPng', *sides},
+                   'review': {'study', 'detailsPng', 'focus', 'closePng', 'partsPng', 'renderPng', 'renderClosePng', 'previous', *sides}}[self.stage]
+        needed = {'review': {'renderPng', 'previous'}, 'close': {'study', 'sidePng'}, 'views': {'draw'}, 'part': {'study', 'part'}}.get(self.stage, set())
+        if given - allowed or not needed <= given or (self.draw in ('side', *LAYERS) and self.sidePng is not None):
+            raise ValueError('This stage takes other pictures')
+        named = [item.part for item in self.partsPng or []] + ([self.part] if self.part is not None else [])
+        if named and (len(set(named)) < len(named) or max(named) >= len(self.study.parts if self.study else [])):
+            raise ValueError('A drawing is of a part of the study')
+        return self
 
 
 class SavedPrompt(BaseModel):
@@ -124,7 +167,7 @@ class SavedPrompt(BaseModel):
     action: Action = 'free'
     creativity: Annotated[float, Field(ge=0, le=1)] = 0.5
     favorite: bool = False
-    output: Literal['bitmap', 'vector'] = 'bitmap'
+    output: Literal['bitmap', 'vector', 'scene3d'] = 'bitmap'
     hidden: bool = False
 
 
@@ -147,6 +190,13 @@ def png_bytes(data_url: str | None, name: str) -> bytes | None:
     if len(data) > MAX_IMAGE_BYTES or not data.startswith(PNG_SIGNATURE):
         raise IdentityError(422, f'The {name} is not a PNG under 20 MB')
     return data
+
+
+def surface_like(png: bytes) -> str:
+    """The surface whose proportions are nearest to those of a picture, so that a layer drawn over it keeps them."""
+    wide, tall = (int.from_bytes(png[start:start + 4], 'big') for start in (16, 20)) if len(png) >= 24 and png[12:16] == b'IHDR' else (1, 1)
+    shape = wide / tall if wide and tall else 1
+    return '1536x1024' if shape > 1.22 else '1024x1536' if shape < 0.82 else '1024x1024'
 
 
 def instruction(request: GenerationRequest, has_selection: bool) -> str:
@@ -475,7 +525,30 @@ def agent_router(session: Callable, vault: TokenVault, prompts: PromptStore, aud
         token = await run_in_threadpool(vault.get, current['subject'], chosen)
         if not token:
             raise IdentityError(409, f'Save your {info.name} API token first; nothing was sent')
-        text = generation_instruction(body.prompt)
+        images = [selection]
+        sides = [name for name in DRAWN if getattr(body, f'{name}Png') is not None]
+        images += [png_bytes(getattr(body, f'{name}Png'), f'picture of the {name}') for name in sides]
+        if body.closePng is not None:
+            images.append(png_bytes(body.closePng, 'close picture'))
+        if body.detailsPng is not None:
+            images.append(png_bytes(body.detailsPng, 'picture of the details'))
+        unclear = [item.part for item in body.partsPng or []]
+        images += [png_bytes(item.png, 'picture of a part') for item in body.partsPng or []]
+        layers = [name for name in LAYERS if getattr(body, f'{name}Png') is not None]
+        images += [png_bytes(getattr(body, f'{name}Png'), f'layer of {name}') for name in layers]
+        if body.renderPng is not None:
+            images.append(png_bytes(body.renderPng, 'picture of the result'))
+        if body.renderClosePng is not None:
+            images.append(png_bytes(body.renderClosePng, 'close picture of the result'))
+        drawing = body.stage in ('views', 'close', 'part')
+        if drawing:
+            if info.no_bitmap:
+                raise IdentityError(422, info.no_bitmap)
+            text = part_instruction(body.prompt, body.study, body.part, bool(sides), body.detailsPng is not None) if body.stage == 'part' else close_instruction(body.prompt, body.study, body.detailsPng is not None) if body.stage == 'close' else layer_instruction(body.prompt, body.draw, body.study, body.detailsPng is not None) if body.draw in LAYERS else views_instruction(body.prompt, body.draw, bool(sides), body.study, body.detailsPng is not None)
+        elif body.stage == 'study':
+            text = study_instruction(body.prompt)
+        else:
+            text = generation_instruction(body.prompt, sides, body.previous, body.study, body.closePng is not None, body.renderClosePng is not None, body.detailsPng is not None, body.focus, unclear, layers)
         if not running.acquire(blocking=False):
             raise IdentityError(429, 'Too many requests are running; wait for one to finish', retry=True)
         cancelled = threading.Event()
@@ -489,7 +562,15 @@ def agent_router(session: Callable, vault: TokenVault, prompts: PromptStore, aud
                 used.append(model)
                 if on_model:
                     on_model(model)
-            result = {'kind': 'scene3d', 'skill': SKILL_VERSION, 'generation': provider.build3d(token, [selection], text, on_model=announce), 'provider': chosen}
+            if drawing:
+                drawn = provider.edit_image(token, images, text, True, on_model=announce, size=surface_like(selection) if body.draw in LAYERS else '1536x1024' if body.stage == 'close' or body.draw == 'side' else '1024x1024', quality=body.quality)
+                result = {'kind': body.stage, 'image': 'data:image/png;base64,' + base64.b64encode(drawn).decode(), 'provider': chosen}
+            elif body.stage == 'study':
+                result = {'kind': 'study', 'study': provider.study(token, images, text, on_model=announce), 'provider': chosen}
+            else:
+                result = {'kind': 'scene3d', 'skill': SKILL_VERSION, 'generation': provider.build3d(token, images, text, on_model=announce, thorough=body.quality != 'fast'), 'provider': chosen}
+                if body.stage != 'review' and result['generation'] == {'done': True}:
+                    raise IdentityError(502, 'The model did not answer with a 3D object')
             if used:
                 result['model'] = used[-1]
             return result
@@ -497,8 +578,8 @@ def agent_router(session: Callable, vault: TokenVault, prompts: PromptStore, aud
         def record(outcome: str) -> None:
             # As for every request: what was asked of whom, never the prompt or the pixels.
             audit.record(current['subject'], current['subject'], 'agent-request',
-                         {'provider': chosen, **({'dataPolicy': policy} if policy else {}), 'action': 'generate-3d', 'scope': 'selection', 'output': 'scene3d',
-                          'skill': SKILL_VERSION, 'images': 1, 'bytes': len(selection), 'outcome': outcome}, clock())
+                         {'provider': chosen, **({'dataPolicy': policy} if policy else {}), 'action': 'generate-3d', 'stage': body.stage, **({'draw': body.draw} if body.draw else {}), 'scope': 'selection', 'output': 'image' if drawing else 'text' if body.stage == 'study' else 'scene3d',
+                          'skill': SKILL_VERSION, 'images': len(images), 'bytes': sum(len(image) for image in images), 'outcome': outcome}, clock())
 
         async def finish(outcome: str, refused: IdentityError | None = None) -> None:
             running.release()

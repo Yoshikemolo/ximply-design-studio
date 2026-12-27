@@ -1,6 +1,6 @@
 import { NgTemplateOutlet } from "@angular/common";
 import { AfterViewInit, Component, ElementRef, OnDestroy, QueryList, ViewChild, ViewChildren, computed, effect, input, signal, untracked } from "@angular/core";
-import { Effects3D, NO_EFFECTS, ENVIRONMENTS, MAP_SLOTS, type World3D, SPHERE_KINDS, SphereKind, asSphere, View3D, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Vec3, nodeOf, withDescendants } from "../../../../packages/domain/src/scene3d";
+import { CORNER_VIEW, Effects3D, NO_EFFECTS, ENVIRONMENTS, MAP_SLOTS, type World3D, SPHERE_KINDS, SphereKind, asSphere, View3D, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Vec3, nodeOf, withDescendants, newMaterial } from "../../../../packages/domain/src/scene3d";
 import { degreesFromQuat, quatFromDegrees } from "../../../../packages/domain/src/space3d";
 import { TurnAxis, drawingOutlines, drawingScale } from "../../../../packages/domain/src/drawing3d";
 import { gearFeature } from "../../../../packages/domain/src/gear3d";
@@ -11,14 +11,26 @@ import type { PartKind, PickArea, PickWhat } from "../../../../packages/domain/s
 import { LatticeKind, recount, resetLattice } from "../../../../packages/domain/src/ffd3d";
 import { cameraOf } from "../../../../packages/renderer-3d/src/stage";
 import { EditorService } from "./editor.service";
+import { erases, writes } from "./typing";
 import { PreferencesService } from "./preferences.service";
 import { translate } from "./i18n";
 import { ViewGizmoComponent } from "./view-gizmo.component";
+import { ContextMenuComponent, ContextMenuEntry } from "./context-menu.component";
+import { ModelingEntry, menuActions } from "./modeling-menu";
 import type { Combine } from "../../../../packages/domain/src/combine3d";
 import type { EdgeQuery, Feature3D, Operation, SketchPlane } from "../../../../packages/domain/src/part3d";
 import { RingSize, resizeRing, ringSize, sizeLabels, Ring, SNAP_KINDS, Segment, SnapKind, circle, facePlane, fromPlane, moveRing, polygon, rectangle, ringAt, ringSides, sketchOutlines, snapTargets, snapTo, tangentRadius, toPlane, usable, addPathPoint, closePath, constrain45 } from "../../../../packages/domain/src/sketch3d";
-import { LIGHT_NAMES, MATERIAL_PRESETS, ModelingService, PRIMITIVE_NAMES } from "./modeling.service";
+import { EDIT_TOOLS, EditTool, MeshEditService } from "./mesh-edit.service";
+import { filesOf, isPicture } from "./picture-files";
+import { REMESH_TOOLS, RemeshService } from "./remesh.service";
+import { Modifier3D, acting } from "../../../../packages/domain/src/modifiers3d";
+import type { EditKind } from "../../../../packages/domain/src/mesh-edit3d";
+import { MaterialPictureComponent } from "./material-picture.component";
+import { MATERIAL_FAMILIES, MaterialFamily, READY_MATERIALS, ReadyMaterial } from "../../../../packages/domain/src/material-library";
+import { MaterialControl, controlValue, shownControls, graphLinks } from "../../../../packages/domain/src/material-graph";
+import { LIGHT_NAMES, ModelingService, PRIMITIVE_NAMES } from "./modeling.service";
 
+const READY_LOOKS = new Map<ReadyMaterial, Material3D>(READY_MATERIALS.map((ready) => [ready, newMaterial(ready.id, ready.name, { ...ready.look, ...(ready.graph ? { graph: ready.graph } : {}) })]));
 interface Row { node: Node3D; depth: number; children: boolean; open: boolean }
 interface ShapeField { key: string; label: string; min: number; max: number; step: number; whole?: boolean; index?: number; plain?: boolean }
 const UNITS = { m: 1, cm: 100, mm: 1000 } as const;
@@ -42,16 +54,16 @@ const SHAPE_FIELDS: Record<string, ShapeField[]> = {
 const FEATURE_ERRORS: Readonly<Record<string, string>> = {
   "no-edges": "No edge to change here.", "no-faces": "No face to open here.", "nothing-to-cut": "The tool does not touch the piece.", "nothing-to-change": "This step changes nothing.",
   "open-mesh": "This piece is not closed, so it has no inside.", "mesh-too-large": "This piece has too many triangles to be used as a solid.", "invalid-result": "The result would not be a valid solid: try a smaller size.",
-  "empty-result": "Nothing would be left.", "unsupported-placement": "A piece stretched unevenly cannot be used this way.", "invalid-input": "A size of this step is not possible.", kernel: "The solid kernel could not do this step: try a smaller size, or leave it out.",
+  "empty-result": "Nothing would be left.", "unsupported-placement": "A piece placed with no size cannot be combined.", "invalid-input": "A size of this step is not possible.", kernel: "The solid kernel could not do this step: try a smaller size, or leave it out.",
 };
-const SIDE_NAMES: Readonly<Record<string, string>> = { front: "Front", back: "Back", right: "Right", left: "Left", top: "Top", bottom: "Bottom", corner: "Perspective" };
+const SIDE_NAMES: Readonly<Record<string, string>> = { front: "Front", back: "Back", right: "Right", left: "Left", top: "Top", bottom: "Bottom", corner: CORNER_VIEW.name };
 const SIDES: Readonly<Record<string, { label: string; from: Vec3 }>> = {
   front: { label: "Front view", from: [0, 0, 1] }, back: { label: "Back view", from: [0, 0, -1] }, right: { label: "Right view", from: [1, 0, 0] }, left: { label: "Left view", from: [-1, 0, 0] },
-  top: { label: "Top view", from: [0, 1, 0.0001] }, bottom: { label: "Bottom view", from: [0, -1, 0.0001] }, corner: { label: "Corner view", from: [0.76, 0.56, 1] },
+  top: { label: "Top view", from: [0, 1, 0.0001] }, bottom: { label: "Bottom view", from: [0, -1, 0.0001] }, corner: { label: "Corner view", from: CORNER_VIEW.from },
 };
 
 /** The 3D Modeling workspace: tools on the left, the scene in the middle and its pieces on the right. */
-@Component({ selector: "xds-modeling", standalone: true, imports: [NgTemplateOutlet, ViewGizmoComponent], templateUrl: "./modeling.component.html", host: { class: "modeling", "(contextmenu)": "$event.preventDefault()" } })
+@Component({ selector: "xds-modeling", standalone: true, imports: [NgTemplateOutlet, ViewGizmoComponent, ContextMenuComponent, MaterialPictureComponent], templateUrl: "./modeling.component.html", host: { class: "modeling", "(document:pointerdown)": "byPointer = true", "(contextmenu)": "$event.preventDefault()" } })
 export class ModelingComponent implements AfterViewInit, OnDestroy {
   readonly locale = input("en");
   readonly theme = input("dark");
@@ -95,7 +107,29 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   readonly primitiveNames = PRIMITIVE_NAMES;
   readonly lights = Object.keys(LIGHT_NAMES) as Light3D["type"][];
   readonly lightNames = LIGHT_NAMES;
-  readonly presets = MATERIAL_PRESETS;
+  // ---- The collection of materials (SC-0195) -------------------------------------------------------
+  readonly families = MATERIAL_FAMILIES;
+  readonly familyNames: Readonly<Record<MaterialFamily, string>> = { basic: "Basic", glass: "Glass", stone: "Stone", concrete: "Concrete", marble: "Marble", wood: "Wood", metal: "Metals", ceramic: "Ceramic", plastic: "Plastics", leather: "Leather", rough: "Rough surfaces", ice: "Ice and snow" };
+  readonly family = signal<MaterialFamily>("stone");
+  readonly collectionOpen = signal(false);
+  /** Each ready material as it is drawn in the list; the same object while the page lives, so that it is drawn once. */
+  readonly collection = computed(() => READY_MATERIALS.filter((item) => item.family === this.family()).map((ready) => ({ ready, material: READY_LOOKS.get(ready)! })));
+  readonly controlValue = controlValue;
+  readonly shownControls = shownControls;
+  isNumber(value: number | string): value is number { return typeof value === "number"; }
+  round(value: number) { return Number(value.toPrecision(3)); }
+  /** Metal and roughness come from the pattern when it gives them; the rest is a part of what it gives. */
+  ruledByPattern(material: Material3D, name: string) { return (name === "roughness" || name === "metalness") && graphLinks(material.graph, name); }
+  readonly graphLinks = graphLinks;
+  /** Sliders of sizes move by proportion, since what is right for a coin and for a wall is far apart. */
+  controlRange(material: Material3D, control: MaterialControl) {
+    const value = controlValue(material.graph!, control) as number, min = Math.min(control.min ?? 0, value), max = Math.max(control.max ?? 1, value);
+    return { min, max, step: Number(((max - min) / 1000).toPrecision(2)) || 0.001 };
+  }
+  changeControl(material: Material3D, control: MaterialControl, event: Event, moving = false) {
+    const text = this.text(event), value = control.stop === undefined && typeof controlValue(material.graph!, control) === "number" ? Number(text) : text;
+    if (typeof value === "string" || Number.isFinite(value)) this.modeling.setMaterialControl(material.id, control, value, moving);
+  }
   readonly formats = EXPORTS;
   /** STEP is offered when the scene has a part, which the kernel writes exactly. */
   readonly hasParts = computed(() => this.modeling.scene().nodes.some((node) => node.shape?.type === "part"));
@@ -128,9 +162,9 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   readonly selecting = computed(() => this.modeling.gizmo() === "select" && this.modeling.settings().pickWhat === "object");
   readonly directing = computed(() => this.modeling.gizmo() === "select" && this.modeling.settings().pickWhat !== "object");
   /** A tool of the Select family: whole linked sets, by a press or by an area. */
-  chooseSelect(area: PickArea) { this.modeling.set({ pickWhat: "object", pickArea: area }); this.modeling.gizmo.set("select"); this.menu.set(null); }
+  chooseSelect(area: PickArea) { if (this.edit.drawing()) this.edit.toggleDrawing(false); this.modeling.set({ pickWhat: "object", pickArea: area }); this.modeling.gizmo.set("select"); this.menu.set(null); }
   /** A tool of the Direct selection family: parts of pieces, or one level of links per press. */
-  chooseDirect(what: "part" | "group") { this.lastDirect.set(what); this.modeling.set({ pickWhat: what }); this.modeling.gizmo.set("select"); this.menu.set(null); }
+  chooseDirect(what: "part" | "group") { if (this.edit.drawing()) this.edit.toggleDrawing(false); this.lastDirect.set(what); this.modeling.set({ pickWhat: what }); this.modeling.gizmo.set("select"); this.menu.set(null); }
   /** The kinds of free-form deformation, as 3ds Max names them (SC-0186). */
   readonly latticeKinds: readonly { id: LatticeKind; label: string }[] = [{ id: "ffd2", label: "FFD 2×2×2" }, { id: "ffd3", label: "FFD 3×3×3" }, { id: "ffd4", label: "FFD 4×4×4" }, { id: "box", label: "FFD Box" }];
   readonly subdivisions: readonly { id: number; label: string }[] = [{ id: 0, label: "Do not subdivide" }, { id: 1, label: "Each triangle in 4" }, { id: 2, label: "Each triangle in 16" }, { id: 3, label: "Each triangle in 64" }];
@@ -145,7 +179,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   latticeOn(id: string, on: boolean) { this.modeling.changeLattice(id, (lattice) => ({ ...lattice, on })); }
   latticeReset(id: string) { this.modeling.changeLattice(id, resetLattice); }
   /** The handles move whole pieces: moving, turning or scaling goes back to choosing pieces. */
-  setGizmo(gizmo: Gizmo) { if (gizmo !== "select" && this.modeling.settings().pickWhat === "part") this.modeling.set({ pickWhat: "object" }); this.modeling.gizmo.set(gizmo); }
+  setGizmo(gizmo: Gizmo) { if (this.edit.drawing()) this.edit.toggleDrawing(false); if (gizmo !== "select" && this.modeling.settings().pickWhat === "part") this.modeling.set({ pickWhat: "object" }); this.modeling.gizmo.set(gizmo); }
   readonly shadings: readonly { id: Shading; label: string; icon: string }[] = [
     { id: "wire", label: "Wireframe", icon: "shade-wire" }, { id: "outline", label: "Outlines: edges and silhouettes, hidden lines left out", icon: "shade-outline" }, { id: "solid", label: "Solid", icon: "shade-solid" }, { id: "material", label: "Material preview", icon: "shade-material" }, { id: "rendered", label: "Rendered, as on the page", icon: "shade-rendered" },
   ];
@@ -166,26 +200,31 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   readonly shapeFields = computed(() => SHAPE_FIELDS[this.modeling.active()?.shape?.type ?? ""] ?? []);
   readonly counts = computed(() => { const { nodes } = this.modeling.scene(); return { pieces: nodes.length, chosen: this.modeling.selection().length }; });
 
-  constructor(readonly modeling: ModelingService, readonly editor: EditorService, readonly preferences: PreferencesService) {
+  constructor(readonly modeling: ModelingService, readonly editor: EditorService, readonly preferences: PreferencesService, readonly remesh: RemeshService, readonly edit: MeshEditService) {
     effect(() => {
-      const tool = this.edgeTool(), other = this.featureTool(), sketch = this.sketch(), lines = this.sketchLines(), mark = this.snapMark(), extrude = this.extrudePreview(), alive = this.alive(), scene = modeling.scene(), layout = modeling.layout(), chosen = modeling.selection(), settings = modeling.settings(), gizmo = modeling.gizmo(), local = modeling.local(), dark = this.theme() !== "light", areaMode = this.preferences.areaSelectionMode(), parts = modeling.parts(), bend = modeling.latticeNode(), bendChosen = modeling.latticeChosen();
+      const again = this.remesh.view(), mesh = this.edit.view() ?? again, pen = this.edit.pen(), tool = this.edgeTool(), other = this.featureTool(), sketch = this.sketch(), lines = this.sketchLines(), mark = this.snapMark(), extrude = this.extrudePreview(), alive = this.alive(), scene = modeling.scene(), layout = modeling.layout(), chosen = modeling.selection(), settings = modeling.settings(), gizmo = modeling.gizmo(), local = modeling.local(), dark = this.theme() !== "light", areaMode = this.preferences.areaSelectionMode(), parts = modeling.parts(), bend = modeling.latticeNode(), bendChosen = modeling.latticeChosen();
       modeling.layer();
       if (!alive) return;
       untracked(() => {
         const options = {
-          shading: settings.shading, gizmo: tool || sketch || other || (settings.pickWhat === "part" && !bend) ? "select" as Gizmo : bend && gizmo === "select" ? "move" as Gizmo : gizmo, local, edgePick: tool ? { id: tool.id, points: tool.points } : other?.kind === "thread" ? { id: other.id, points: other.points } : null,
+          shading: settings.shading, pen: pen && !tool && !sketch && !other ? pen : null, gizmo: pen || again || tool || sketch || other || (settings.pickWhat === "part" && !bend && !mesh) ? "select" as Gizmo : (bend || mesh) && gizmo === "select" ? "move" as Gizmo : gizmo, local, edgePick: tool ? { id: tool.id, points: tool.points } : other?.kind === "thread" ? { id: other.id, points: other.points } : null,
           facePick: sketch?.stage === "face" ? sketch.id : other?.kind === "shell" || (other?.kind === "mirror" && other.plane === "face") ? other.id : null, sketch: sketch?.plane ? { id: sketch.id, origin: sketch.plane.origin, normal: sketch.plane.normal, lines, drawing: sketch.stage === "draw", snap: mark, labels: this.sketchLabels() } : null, extrude, grid: settings.grid, helpers: settings.helpers, plainWires: settings.plainWires, accent: dark ? "#5b92ff" : "#0d59f2", background: dark ? "#1b1f28" : "#dfe4ec", gridColor: dark ? "#8fa3c4" : "#4b5a73",
           // Areas belong to the tools of choosing; with the handles a press chooses.
-          pickWhat: settings.pickWhat, pickArea: gizmo === "select" || bend ? settings.pickArea : "click" as const, partKind: settings.partKind, areaMode, parts, lattice: bend?.deform && !tool && !sketch && !other ? { id: bend.id, lattice: bend.deform, chosen: bendChosen } : null,
+          pickWhat: settings.pickWhat, pickArea: gizmo === "select" || bend || mesh ? settings.pickArea : "click" as const, partKind: settings.partKind, areaMode, parts, lattice: bend?.deform && !tool && !sketch && !other ? { id: bend.id, lattice: bend.deform, chosen: bendChosen } : null,
           snap: settings.snap ? { move: settings.snapMove, turn: settings.snapTurn, size: settings.snapSize } : { move: 0, turn: 0, size: 0 },
         };
         // The main view shows what the page shows, a camera of the scene included.
-        this.views.forEach((view, index) => view.show(index === layout.main ? scene : { ...scene, view: layout.panes[index]?.view ?? scene.view }, chosen, { ...options, shading: layout.panes[index]?.shading ?? settings.shading }));
+        this.views.forEach((view, index) => {
+          const shading = layout.panes[index]?.shading ?? settings.shading;
+          // Nothing hides what is behind in wireframe, so there it can be chosen too.
+          view.show(index === layout.main ? scene : { ...scene, view: layout.panes[index]?.view ?? scene.view }, chosen, { ...options, shading, edit: mesh && !tool && !sketch && !other ? { ...mesh, xray: mesh.xray || shading === "wire" } : null });
+        });
         this.measure();
       });
     });
   }
   ngAfterViewInit() {
+    this.modeling.cornerFraming = (pane, ids) => this.views[pane]?.framing(ids, CORNER_VIEW.from) ?? null;
     this.modeling.enter();
     if (this.modeling.request() === "export") { this.modeling.request.set(null); queueMicrotask(() => this.openDialog("export")); }
     this.build();
@@ -199,8 +238,13 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
       this.views = (this.paneHosts?.toArray() ?? []).map((host, index) => new Viewport(host.nativeElement, {
         pick: (id, add) => { this.activePane.set(index); this.sceneChosen.set(false); this.modeling.pickAt(id, add); },
         pickMany: (ids, mode) => { this.activePane.set(index); this.sceneChosen.set(false); this.modeling.pickMany(ids, mode); },
+        wouldPick: (ids, area) => this.modeling.wouldPick(ids, area),
         latticePick: (points, mode) => { this.activePane.set(index); this.modeling.pickLattice(points, mode); },
         latticeMove: (points, done) => { const id = this.modeling.latticeId(); if (id) this.modeling.moveLattice(id, points, done); },
+        editPick: (met, mode) => { this.activePane.set(index); this.edit.pick(met, mode); },
+        pen: (target) => { this.activePane.set(index); this.sceneChosen.set(false); this.edit.draw(target); },
+        editMove: (matrix, done) => this.edit.move(matrix, done),
+        editPull: (by, distance, end) => { this.activePane.set(index); if (end === "leave") this.rightAt = performance.now(); this.edit.pullTo(by, distance, end); },
         pickParts: (parts, mode) => { this.activePane.set(index); this.sceneChosen.set(false); this.modeling.pickParts(parts, mode); }, drag: (delta, done, copy) => this.modeling.drag(delta, done, copy),
         edge: (point) => { this.activePane.set(index); const tool = this.featureTool(); if (tool?.kind === "thread") this.featureTool.set({ ...tool, points: [...point] }); else this.chooseEdge(point); },
         face: (point, normal) => { this.activePane.set(index); if (this.featureTool()) this.toolFace(point, normal); else this.chooseFace(point, normal); },
@@ -213,6 +257,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     } catch { this.modeling.message.set("This browser cannot draw 3D: WebGL is off or not available."); }
   }
   ngOnDestroy() {
+    this.modeling.cornerFraming = undefined;
     for (const view of this.views) view.dispose();
     void this.modeling.leave();
   }
@@ -227,10 +272,212 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     this.frameBox.set(width < host.clientWidth ? { width, height } : null);
   }
 
+  // ---- What can be done with the chosen pieces (SC-0187) ------------------------------------------
+  readonly context = signal<{ x: number; y: number } | null>(null);
+  readonly contextEntries = computed(() => this.edit.editing() ? this.editEntries() : this.translated(this.modeling.menu()));
+  /** In Edit mode the menu has the tools for what is chosen in the mesh. */
+  private editEntries(): ContextMenuEntry[] {
+    return [...EDIT_TOOLS.map(({ id, label, section, key, destructive }) => ({ id, label: this.t(label), section, disabled: !this.edit.can(id), ...(key ? { shortcut: key } : {}), ...(destructive ? { destructive } : {}) })),
+      { id: "edit-mesh", label: this.t("Leave Edit mode"), section: "mode", shortcut: "Tab" }];
+  }
+  // ---- Remesh (SC-0192) ---------------------------------------------------------------------------
+  readonly remeshTools = REMESH_TOOLS;
+  openRemesh(id: string) {
+    this.closeTools();
+    if (id === "draw") { this.edit.endLine(); this.remesh.cancel(); if (this.edit.editing()) this.edit.toggle(); if (this.modeling.latticeId()) this.modeling.editLattice(null); this.edit.toggleDrawing(true, true); return; }
+    void this.remesh.open(REMESH_TOOLS.find((tool) => tool.id === id)!.id as Exclude<(typeof REMESH_TOOLS)[number]["id"], "draw">);
+  }
+  /** Any other tool leaves what is being tried out. */
+  leaveRemesh(event: Event) { if (!(event.target as HTMLElement).closest(".remesh-tool")) this.remesh.cancel(); }
+  readonly remeshCounts = computed(() => {
+    const tool = this.remesh.tool(), of = (mesh: { faces: number[][] } | null | undefined) => mesh && { faces: mesh.faces.length, triangles: mesh.faces.reduce((sum, face) => sum + face.length - 2, 0) };
+    return { before: of(tool?.before) ?? { faces: 0, triangles: 0 }, after: of(tool?.result) ?? null };
+  });
+  /** A number of the panel, taken only when it is one. */
+  remeshNumber(name: string, event: Event, scale = 1) { const text = this.text(event), value = Number(text); if (text !== "" && Number.isFinite(value)) this.remesh.patch({ [name]: value / scale }); }
+  // ---- Modifiers (SC-0193) ------------------------------------------------------------------------
+  modifierLabel(item: Modifier3D) { return item.options.how === "subdivide" ? "Subdivision surface" : "Simplify (Decimate)"; }
+  /** The options that matter most, to tell modifiers of one kind apart. */
+  modifierNote({ options: o, render }: Modifier3D): string {
+    if (o.how === "subdivide") return `${this.t(o.smooth ? "Catmull-Clark" : "Simple")} · ${this.t("Levels")} ${o.levels} / ${render ?? o.levels}`;
+    return o.by === "collapse" ? `${this.t("Collapse")} · ${Math.round(o.ratio * 100)}%` : o.by === "planar" ? `${this.t("Planar")} · ${o.angle}°` : `${this.t("Un-subdivide")} · ${o.iterations}`;
+  }
+  toggleModifier(node: string, id: string) { this.modeling.changeModifiers(node, (list) => list.map((item) => (item.id === id ? { ...item, on: !item.on } : item))); }
+  removeModifier(node: string, id: string) { this.modeling.changeModifiers(node, (list) => list.filter((item) => item.id !== id)); }
+  raiseModifier(node: string, at: number) { this.modeling.changeModifiers(node, (list) => list.map((item, i) => (i === at - 1 ? list[at] : i === at ? list[at - 1] : item))); }
+  adjustModifier(id: string) { this.closeTools(); this.sceneChosen.set(false); if (this.edit.editing()) this.edit.toggle(); void this.remesh.adjust(id); }
+  // ---- Edit mode (SC-0188) ------------------------------------------------------------------------
+  readonly editTools = EDIT_TOOLS;
+  /** The last thing used was the pointer, not Tab to go from one control to the next. */
+  byPointer = false;
+  readonly editKinds: readonly { id: EditKind; label: string; icon: string }[] = [
+    { id: "vertex", label: "Points", icon: "pick-vertex" }, { id: "edge", label: "Edges", icon: "pick-edge" }, { id: "border", label: "Borders", icon: "pick-border" }, { id: "face", label: "Faces", icon: "pick-face" }, { id: "element", label: "Elements", icon: "pick-element" },
+  ];
+  readonly editCounts = computed(() => { const mesh = this.edit.mesh(); return mesh ? { points: mesh.points.length, faces: mesh.faces.length } : { points: 0, faces: 0 }; });
+  toggleEdit() {
+    if (!this.modeling.editId()) { this.edgeTool.set(null); this.featureTool.set(null); this.sketch.set(null); this.sceneChosen.set(false); }
+    this.edit.toggle();
+  }
+  /** The tool that draws lines point by point, in a new piece or in the mesh being edited (SC-0191). */
+  togglePen() {
+    this.remesh.cancel();
+    if (this.edit.drawing() && this.edit.onSurface()) this.edit.toggleDrawing(false);
+    this.edgeTool.set(null); this.featureTool.set(null); this.sketch.set(null); this.menu.set(null);
+    if (this.modeling.latticeId()) this.modeling.editLattice(null);
+    this.edit.toggleDrawing();
+  }
+  editTool(id: EditTool) { this.edit.run(id); }
+  setNearness(event: Event) { const value = Number(this.text(event)) / this.unitScale(); if (value > 0) this.edit.nearness.set(value); }
+  /** The keys of Blender while a mesh is edited; those of the pieces wait outside. */
+  private editKey(event: KeyboardEvent): boolean {
+    const letter = event.key.toLowerCase(), mod = event.ctrlKey || event.metaKey, edit = this.edit, run = (action: () => void) => { action(); return true; };
+    if (edit.pull()) {
+      if (letter === "escape") return run(() => edit.cancelPull());
+      if (letter === "enter") return run(() => edit.keepPull());
+      // Undoing or another tool in the middle of a pull would leave it without its mesh.
+      return !["shift", "control", "alt", "meta"].includes(letter);
+    }
+    if (mod) return letter === "a" ? run(() => edit.pickAll()) : letter === "x" ? run(() => this.editTool("dissolve")) : ["g", "c", "d", "j"].includes(letter);
+    if (event.altKey) return letter === "a" ? run(() => edit.pickAll(false)) : letter === "z" ? run(() => edit.xray.set(!edit.xray())) : false;
+    if (event.shiftKey) return letter === "n" ? run(() => this.editTool("outwards")) : letter === "d";
+    const digit = /^Digit([1-5])$/.exec(event.code);
+    if (digit) return run(() => edit.setKind(this.editKinds[Number(digit[1]) - 1].id));
+    switch (letter) {
+      case "a": return run(() => edit.pickAll());
+      case "e": return run(() => this.editTool("extrude"));
+      case "i": return run(() => this.editTool("inset"));
+      case "f": return run(() => this.editTool("fill"));
+      case "j": return run(() => this.editTool("connect"));
+      case "m": return run(() => this.editTool("merge-centre"));
+      case "p": return run(() => this.editTool("separate"));
+      case "v": return run(() => this.editTool("split"));
+      case "x": case "delete": case "backspace": return run(() => this.editTool("delete"));
+      case "h": return true;
+      // As in Blender, only Tab leaves: Escape pressed once too often must not end the work.
+      case "escape": return run(() => edit.pickAll(false));
+      default: return false;
+    }
+  }
+  private translated(entries: readonly ModelingEntry[]): ContextMenuEntry[] {
+    return entries.map(({ named, children, ...entry }) => ({ ...entry, label: named ? entry.label : this.t(entry.label), ...(children ? { children: this.translated(children) } : {}) }));
+  }
+  /** The right button also moves the view: only a press that stays in place opens the menu. */
+  private rightPress: { x: number; y: number; moved: boolean } | null = null;
+  private rightAt = -Infinity;
+  paneDown(event: PointerEvent, index: number) {
+    this.activePane.set(index);
+    this.context.set(null);
+    this.rightPress = event.button === 2 ? { x: event.clientX, y: event.clientY, moved: false } : null;
+  }
+  paneMove(event: PointerEvent) {
+    const press = this.rightPress;
+    if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) press.moved = true;
+  }
+  paneUp(event: PointerEvent, index: number) {
+    const press = this.rightPress;
+    if (event.button !== 2 || !press) return;
+    this.rightPress = null;
+    this.rightAt = event.timeStamp;
+    // Ctrl with the right button is kept for adding points to a mesh, as in Blender.
+    if (this.edit.editing() && (event.ctrlKey || event.metaKey)) {
+      const target = press.moved ? null : this.views[index]?.penAt(event.clientX, event.clientY, false, true);
+      if (target) this.edit.draw(target);
+      return;
+    }
+    if (!press.moved) this.openPane(index, event.clientX, event.clientY);
+  }
+  /** The menu key or a long press; the event that comes with the right button was answered already. */
+  paneContext(event: MouseEvent, index: number) {
+    event.preventDefault();
+    if (this.rightPress || event.timeStamp - this.rightAt < 500) return;
+    this.openPane(index, event.clientX, event.clientY);
+  }
+  private openPane(index: number, x: number, y: number) {
+    // While a tool takes the presses of the view, it keeps them.
+    if (this.sketch() || this.edgeTool() || this.featureTool() || !this.modeling.layer()) return;
+    if (!this.edit.editing()) this.choosePressed(this.views[index]?.pieceAt(x, y) ?? null);
+    this.menu.set(null);
+    this.context.set({ x, y });
+  }
+  /** The piece under the menu is chosen first, unless it is already part of what is chosen. */
+  private choosePressed(id: string | null) {
+    if (!id || this.modeling.latticeId()) return;
+    const chosen = this.modeling.selection();
+    if (chosen.includes(id) || chosen.some((item) => withDescendants(this.modeling.scene(), [item]).has(id))) return;
+    this.sceneChosen.set(false);
+    if (this.modeling.settings().pickWhat === "part") this.modeling.pick(id); else this.modeling.pickAt(id);
+  }
+  rowContext(event: MouseEvent, id: string) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!this.modeling.selection().includes(id)) { this.sceneChosen.set(false); this.modeling.pick(id); }
+    this.menu.set(null);
+    // The menu key has no place of its own: the menu opens under the name.
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect(), keyed = !event.clientX && !event.clientY;
+    this.context.set(keyed ? { x: box.left, y: box.bottom } : { x: event.clientX, y: event.clientY });
+  }
+  /** Runs an entry of the menu, or of Object in the menu bar, if it can be used now. */
+  runMenu(id: string) {
+    this.context.set(null);
+    this.remesh.cancel();
+    if (id.startsWith("remesh:")) { this.openRemesh(id.slice(7)); return; }
+    if (id === "edit-mesh") { this.toggleEdit(); return; }
+    if (this.edit.editing() && EDIT_TOOLS.some((tool) => tool.id === id)) { this.editTool(id as EditTool); return; }
+    // The other commands act on whole pieces.
+    if (this.edit.editing()) this.edit.leave();
+    const modeling = this.modeling, node = modeling.active();
+    if (!menuActions(modeling.menu()).some((entry) => entry.id === id && !entry.disabled)) return;
+    const [kind, value] = id.split(":");
+    switch (kind) {
+      case "feature": if (node) { this.sceneChosen.set(false); this.editFeature(node.id, Number(value)); } break;
+      case "modifier-on": this.toggleModifier(node!.id, value); break;
+      case "modifier-adjust": this.adjustModifier(value); break;
+      case "modifier-remove": this.removeModifier(node!.id, value); break;
+      case "ffd": this.addLattice(value as LatticeKind); break;
+      case "ffd-on": this.latticeOn(node!.id, !node!.deform!.on); break;
+      case "ffd-edit": modeling.editLattice(modeling.latticeId() === node!.id ? null : node!.id); break;
+      case "ffd-reset": this.latticeReset(node!.id); break;
+      case "ffd-apply": void modeling.applyLattice(node!.id); break;
+      case "ffd-remove": modeling.removeLattice(node!.id); break;
+      case "fillet": case "chamfer": this.openEdges(kind); break;
+      case "shell": case "mirror": case "pattern": case "thread": this.openTool(kind); break;
+      case "union": case "subtract": case "intersect": void modeling.combine(kind); break;
+      case "mesh": void modeling.convertToMesh(); break;
+      case "rename": this.startRename(node!.id); break;
+      case "duplicate": modeling.duplicate(); break;
+      case "group": modeling.group(); break;
+      case "unlink": modeling.link(null); break;
+      case "frame": this.frame(); break;
+      case "visible": case "locked": modeling.toggle(kind); break;
+      case "show-all": modeling.showAll(); break;
+      case "delete": this.remove(); break;
+    }
+  }
+
+  /** Deletes what is chosen, as on the page: parts with Direct selection, whole pieces otherwise. */
+  remove(): void {
+    const { modeling } = this, chosen = modeling.selection(), parts = modeling.parts().filter((part) => chosen.includes(part.id));
+    if (parts.length) { void this.edit.removeParts(this.view?.partBodies(parts) ?? []); return; }
+    // The points of a box are not things to delete, and the piece must not go in their place.
+    if (modeling.latticeId() && modeling.latticeChosen().length) { modeling.message.set("The points of the deformation box cannot be deleted. Press Escape to leave them, and Delete then deletes the piece."); return; }
+    modeling.remove();
+  }
+
   // ---- Keys -------------------------------------------------------------------------------------
   /** The keys of Blender for what it has too. Returns whether the key was taken. */
   key(event: KeyboardEvent): boolean {
+    if (this.edit.asking()) { if (event.key === "Escape") { this.edit.asking.set(null); return true; } return false; }
+    // Delete with the menu of a piece open deletes the piece, as the entry of the menu does.
+    if (this.context()) { if (event.key === "Escape" || erases(event)) this.context.set(null); if (!erases(event)) return true; }
     if (this.dialog()) { if (event.key === "Escape") { this.dialog.set(null); return true; } return false; }
+    if (this.remesh.tool() && !(event.key === "Tab")) {
+      const pressed = (event.target as HTMLElement | null)?.closest?.("button, select");
+      if (event.key === "Escape") { this.remesh.cancel(); return true; }
+      if (event.key === "Enter" && !pressed) { if (this.remesh.modifies()) this.remesh.keep(); else this.remesh.apply(); return true; }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") { this.remesh.cancel(); return true; }
+      // The keys that look at the scene go on working; the others would act on what is only being tried.
+      if (!/^(Shift|Control|Alt|Meta|f|F|Home|[0-9.])$/.test(event.key)) return !(event.target as HTMLElement | null)?.closest?.("input, select, textarea");
+    }
     if (this.edgeTool() && event.key === "Escape") { this.edgeTool.set(null); return true; }
     if (this.featureTool() && event.key === "Escape") { this.featureTool.set(null); return true; }
     // A line being drawn: Enter closes it into a shape, Escape leaves it out and keeps the sketch.
@@ -240,8 +487,18 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     if (this.sketch() && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && this.sketch()!.rings.length) { this.undoSketchShape(); return true; }
     if (this.edgeTool() && event.key === "Enter" && !(event.target as HTMLElement | null)?.closest?.("button")) { this.applyEdges(); return true; }
     if (this.menu() && event.key === "Escape") { this.menu.set(null); return true; }
+    // Escape or Enter end the line, and once more leave the tool.
+    if (this.edit.drawing() && (event.key === "Escape" || (event.key === "Enter" && !(event.target as HTMLElement | null)?.closest?.("button, input, select")))) { if (this.edit.lining()) this.edit.endLine(); else this.edit.toggleDrawing(false); return true; }
     const target = event.target as HTMLElement | null;
-    if (target?.closest?.('input,textarea,select,[contenteditable="true"]')) return false;
+    if (target?.closest?.('input,textarea,select,[contenteditable="true"]') && (writes(target) || !erases(event))) return false;
+    // Tab keeps moving between the controls for a person who goes through them with the keyboard.
+    if (event.key === "Tab" && !this.byPointer) return false;
+    if (event.key === "Tab") this.byPointer = false;
+    if (event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.altKey && (this.edit.editing() || this.modeling.active()?.shape)) { this.byPointer = true; if (!this.edit.pull()) this.toggleEdit(); return true; }
+    if (this.edit.editing() && !this.sketch() && !this.edgeTool() && !this.featureTool()) {
+      if (event.key === "Enter" && !this.edit.pull()) return false;
+      if (this.editKey(event)) return true;
+    }
     const letter = event.key.toLowerCase(), mod = event.ctrlKey || event.metaKey, modeling = this.modeling;
     const run = (action: () => void) => { action(); return true; };
     if (mod) return letter === "g" ? run(() => modeling.group()) : letter === "a" ? run(() => modeling.pickAll()) : false;
@@ -250,17 +507,17 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
       const side = { Numpad1: "front", Numpad3: "right", Numpad7: "top", Numpad9: "bottom", Numpad0: "corner" }[event.code];
       if (side) return run(() => this.look(side));
       if (event.code === "Numpad5") return run(() => this.flatten());
-      if (event.code === "NumpadDecimal") return run(() => this.frame());
+      if (event.code === "NumpadDecimal" && event.key !== "Delete") return run(() => this.frame());
     }
     if (event.shiftKey) return letter === "d" ? run(() => modeling.duplicate()) : false;
     switch (letter) {
-      case "q": case "w": return run(() => modeling.gizmo.set("select"));
+      case "q": case "w": return run(() => this.setGizmo("select"));
       case "g": return run(() => this.setGizmo("move"));
       case "r": return run(() => this.setGizmo("turn"));
       case "s": return run(() => this.setGizmo("size"));
       case "a": return run(() => modeling.pickAll());
-      // While the points of a box are edited, Delete does not take the piece away.
-      case "x": case "delete": case "backspace": return run(() => { if (!modeling.latticeId()) modeling.remove(); });
+      // A list or a slider that had the focus gives it up, so that Ctrl+Z reaches the editor next.
+      case "x": case "delete": case "backspace": return run(() => { if (erases(event)) target?.blur?.(); this.remove(); });
       case "h": return run(() => modeling.toggle("visible"));
       case "f": case ".": return run(() => this.frame());
       case "z": return run(() => this.nextShading());
@@ -325,7 +582,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     features[editing] = { ...feature, id: old.id, name: old.name, suppressed: old.suppressed } as Feature3D;
     await this.modeling.editPart(id, features);
   }
-  private closeTools() { this.edgeTool.set(null); this.sketch.set(null); this.featureTool.set(null); this.menu.set(null); this.modeling.message.set(""); this.sceneChosen.set(false); }
+  private closeTools() { this.remesh.cancel(); this.edgeTool.set(null); this.sketch.set(null); this.featureTool.set(null); this.menu.set(null); this.modeling.message.set(""); this.sceneChosen.set(false); }
   openTool(kind: "shell" | "mirror" | "pattern" | "gear" | "thread") {
     const node = this.modeling.active(), scale = this.unitScale();
     if (kind === "gear") { this.closeTools(); this.featureTool.set({ kind, id: "", teeth: 24, module: +(0.02 * scale).toFixed(4), pressureAngle: 20, width: +(0.1 * scale).toFixed(4), bore: +(0.1 * scale).toFixed(4) }); return; }
@@ -486,6 +743,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   readonly extrudeKinds: readonly { id: "add" | "cut" | "intersect" | "new"; label: string; icon: string }[] = [{ id: "add", label: "Add", icon: "union" }, { id: "cut", label: "Cut", icon: "subtract" }, { id: "intersect", label: "Intersect", icon: "intersect" }, { id: "new", label: "New part", icon: "part-3d" }];
   /** A bent piece shows a shape its features do not have: tools that pick on it wait until the deformation is applied or off (SC-0186). */
   private bentNow(node: Node3D): boolean {
+    if (acting(node.modifiers, false).length) { this.modeling.message.set("Apply or turn off the modifiers of the piece first."); return true; }
     if (!node.deform?.on) return false;
     this.modeling.message.set("Apply or turn off the free-form deformation of the piece first.");
     return true;
@@ -737,7 +995,15 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   }
   pickModel() { this.menu.set(null); this.modelFile?.nativeElement.click(); }
   readModel(event: Event) { const field = event.target as HTMLInputElement, file = field.files?.[0]; field.value = ""; if (file) void this.modeling.importFile(file); }
-  dropModel(event: DragEvent) { event.preventDefault(); const file = event.dataTransfer?.files[0]; if (file) void this.modeling.importFile(file); }
+  dropModel(event: DragEvent) { event.preventDefault(); void this.bring(filesOf(event.dataTransfer), event); }
+  /** Files dropped or pasted: pictures go to planes of the scene, where they fall, and the rest are read as 3D files. */
+  async bring(files: readonly File[], at?: { clientX: number; clientY: number }): Promise<void> {
+    const pictures = files.filter(isPicture), under = at && document.elementFromPoint(at.clientX, at.clientY), pane = under ? (this.paneHosts?.toArray() ?? []).findIndex((host) => host.nativeElement.contains(under)) : -1;
+    const place = (this.views[pane] ?? this.view)?.picturePlace(pane < 0 ? undefined : at);
+    // While a mesh is edited, a picture is a reference: it comes in without ending the edition.
+    if (pictures.length && place) await this.modeling.placePictures(pictures, place, !this.edit.editing());
+    for (const file of files) if (!isPicture(file)) await this.modeling.importFile(file);
+  }
   pickMap(slot: MapSlot) { this.slot = slot; this.mapFile?.nativeElement.click(); }
   readMap(event: Event) {
     const field = event.target as HTMLInputElement, file = field.files?.[0], material = this.modeling.material();

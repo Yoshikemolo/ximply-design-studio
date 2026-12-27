@@ -1,3 +1,4 @@
+import { claimClipboard, pictureName, readPicture } from "./picture-files";
 import { alphaBounds, drawPaintSource, finishPaint, paintFrame } from "./paint-buffer";
 import { aboveOutermostGroup, clipboardLayers, contextPath, detachedCopies } from "../../../../packages/domain/src/group-copy";
 import { GroupPatch, LayerGroup, StackItem, StackPlace, copiedGroups, gatherLayers, groupRecord, groupTitle, inGroup, moveInStack, namedGroups, patchGroup, pruneGroups, resolveGroups, stackMembers } from "../../../../packages/domain/src/groups";
@@ -19,6 +20,7 @@ import { blendCompatible, blendProgress, interpolateBlendLayer, syncBlends, Obje
 import { defaultTypography, defaultTextLayout, FONT_FAMILIES, layoutText, TextLayoutOptions, TextTypography } from "../../../../packages/domain/src/text-layout";
 import { snapPoint, SnapConfig, rulerSnapSteps } from "../../../../packages/domain/src/measurements";
 import { Affine, Linear, about, affineLayers, applyAffine, scaleLinear, shearLinear, transformLayers } from "../../../../packages/domain/src/affine";
+import { SelectionPreview, curvesOutline, layerOutline } from "../../../../packages/domain/src/hover-outline";
 import { Quad, boxQuad, distortable, mapLayers, quadMap, worldCurves } from "../../../../packages/domain/src/distort";
 import { GradientMesh, MeshAppearance, addMeshPoint, gradientMeshFor, placeGradientMesh, removeMeshPoint } from "../../../../packages/domain/src/gradient-mesh";
 import { DEFAULT_WARP, Envelope, EnvelopeMesh, WarpSettings, contentBox, envelopeArtwork, envelopeMap, fitEnvelope, gridMesh, mapMesh, meshBounds, meshLines, meshOutline, meshPoint, objectMesh, resampleMesh, validWarp, warpMesh } from "../../../../packages/domain/src/envelope";
@@ -2096,6 +2098,7 @@ export class EditorService {
     // The clipboard keeps only the groups selected whole: a member copied alone leaves its group.
     this.clipboard = clipboardLayers(this.freeOr(this.document().layers, new Set(layers.map((layer) => layer.id))), layers);
     this.clipboardGroups = structuredClone(this.document().groups ?? []);
+    claimClipboard();
     this.status.set(`Copied ${layers.length} object${layers.length > 1 ? "s" : ""}.`);
     this.revision.update((x) => x + 1);
     return true;
@@ -3120,6 +3123,53 @@ export class EditorService {
     this.markSaved();
     this.status.set("Project opened");
   }
+  /** The handle of the box around the selection under the pointer: the one that turns it, or one of the eight that resize it. */
+  private boxHandleAt(active: Layer, point: Point): string | null {
+    const p = localPoint(active, point), reach = 10 / this.zoom(), { width, height } = active;
+    if (Math.hypot(p.x - width / 2, p.y + 28 / this.zoom()) < reach) return "rotate";
+    const handles = [["tl", 0, 0], ["tr", width, 0], ["bl", 0, height], ["br", width, height], ["t", width / 2, 0], ["r", width, height / 2], ["b", width / 2, height], ["l", 0, height / 2]] as const;
+    return handles.find((c) => Math.hypot(p.x - c[1], p.y - c[2]) < reach)?.[0] ?? null;
+  }
+  /** The only selected object, when the Select tool takes its anchors directly. */
+  private anchoredSelection(point: Point): Layer | null {
+    const path = this.selected();
+    return this.selectedLayers().length === 1 && path?.curves && !path.dimension && !path.procedural && !this.isEffectivelyLocked(path) && this.isShown(path) && this.findCurveNode(path, point) ? path : null;
+  }
+  /**
+   * What a press of a selection tool would take at a point, found as the press itself finds it
+   * (SC-0189). Null where it would take nothing, or a handle, the pivot or a page edge instead.
+   */
+  selectionPreview(point: Point, tool: ToolId, alt = false): SelectionPreview | null {
+    if (!["select", "direct", "groupSelect"].includes(tool) || this.pageMode()) return null;
+    if (this.pivotGrabbable()) { const pivot = this.pivot(); if (Math.abs(point.x - pivot.x) <= this.pivotReach() && Math.abs(point.y - pivot.y) <= this.pivotReach()) return null; }
+    const objects = (ids: readonly string[]): SelectionPreview => ({ outline: this.document().layers.filter((l) => ids.includes(l.id) && this.isShown(l)).map(layerOutline).join(""), dots: [] });
+    const anchor = (layer: Layer, hit: NonNullable<ReturnType<EditorService["findCurveNode"]>>): SelectionPreview | null =>
+      this.highlightAnchors() ? { outline: "", dots: [worldPoint(layer, layer.curves![hit.path].nodes[hit.index][hit.part])] } : null;
+    if (tool === "select") {
+      const dimension = this.selected();
+      if (dimension?.dimension && this.selectedLayers().length === 1) { const label = dimensionGeometry(dimension).labelPosition; if (Math.hypot(point.x - label.x, point.y - label.y) < 10 / this.zoom()) return null; }
+      const path = this.anchoredSelection(point);
+      if (path) return anchor(path, this.findCurveNode(path, point)!);
+      const active = this.selectionLayer();
+      if (active && !active.guide && this.isShown(active) && !this.selectedLayers().some((l) => this.isEffectivelyLocked(l)) && this.boxHandleAt(active, point)) return null;
+    }
+    if (tool === "direct" && !alt) {
+      const held = this.selectedMeshLayer(), mesh = held && !this.isEffectivelyLocked(held) ? this.meshOf(held) : null;
+      const node = mesh?.nodes.map((n) => worldPoint(held!, n.point)).find((p) => Math.hypot(p.x - point.x, p.y - point.y) <= 8 / this.zoom());
+      if (node) return { outline: "", dots: [node] };
+      const { layer, hit, segment, whole } = this.directTarget(point);
+      if (whole) return this.isEffectivelyLocked(whole) ? null : objects(this.unitOf(whole));
+      if (!layer) return null;
+      if (hit) return anchor(layer, hit);
+      if (!segment) return { outline: layerOutline(layer), dots: [] };
+      const path = layer.curves![segment.path], a = path.nodes[segment.segment], b = path.nodes[(segment.segment + 1) % path.nodes.length];
+      const placed = [a, b].map((n) => ({ ...n, point: worldPoint(layer, n.point), incoming: worldPoint(layer, n.incoming), outgoing: worldPoint(layer, n.outgoing) }));
+      return { outline: curvesOutline([{ nodes: placed, closed: false }]), dots: [] };
+    }
+    const layer = pick(this.actingLayers().filter((l) => !l.dimension || this.dimensionsVisible()), point);
+    if (!layer || this.isEffectivelyLocked(layer)) return null;
+    return objects(tool === "select" ? this.unitOf(layer) : this.groupPress(layer).members);
+  }
   start(
     point: Point,
     modifiers: { shift?: boolean; alt?: boolean; ctrl?: boolean } = {},
@@ -3245,27 +3295,15 @@ export class EditorService {
         return;
       }
     }
-    const selectedPath = this.selected();
-    if (
-      tool === "select" &&
-      this.selectedLayers().length === 1 &&
-      selectedPath?.curves && !selectedPath.dimension && !selectedPath.procedural &&
-      !this.isEffectivelyLocked(selectedPath) &&
-      this.isShown(selectedPath) &&
-      this.findCurveNode(selectedPath, point)
-    ) {
+    if (tool === "select" && this.anchoredSelection(point)) {
       this.startPathEdit(point, before, modifiers, "direct");
       return;
     }
     if (tool === "select" || tool === "rotate") {
       const active = this.selectionLayer();
       if (active && !this.selectedLayers().some((layer) => this.isEffectivelyLocked(layer)) && this.isShown(active) && !active.guide) {
-        const p = localPoint(active, point);
-        if (
-          tool === "rotate" ||
-          Math.hypot(p.x - active.width / 2, p.y + 28 / this.zoom()) <
-            10 / this.zoom()
-        ) {
+        const handle = this.boxHandleAt(active, point);
+        if (tool === "rotate" || handle === "rotate") {
           this.gesture = {
             before,
             start: point,
@@ -3278,20 +3316,7 @@ export class EditorService {
           };
           return;
         }
-        const corners = [
-          ["tl", 0, 0],
-          ["tr", active.width, 0],
-          ["bl", 0, active.height],
-          ["br", active.width, active.height],
-          ["t", active.width / 2, 0],
-          ["r", active.width, active.height / 2],
-          ["b", active.width / 2, active.height],
-          ["l", 0, active.height / 2],
-        ] as const;
-        const corner = corners.find(
-          (c) => Math.hypot(p.x - c[1], p.y - c[2]) < 10 / this.zoom(),
-        );
-        if (corner) {
+        if (handle) {
           this.gesture = {
             before,
             start: point,
@@ -3299,7 +3324,7 @@ export class EditorService {
             id: active.id,
             points: [],
             original: structuredClone(active),
-            mode: "resize:" + corner[0],
+            mode: "resize:" + handle,
             ids: this.selectedLayers().filter((l) => !l.guide).map((l) => l.id),
           };
           return;
@@ -3849,18 +3874,15 @@ export class EditorService {
     }));
     this.changed();
   }
+  /** An object with the rest of its outermost group, which the Select tool takes together. */
+  private unitOf(layer: Layer): string[] {
+    const root = layer.groupPath?.[0];
+    return this.document().layers.filter((l) => (root ? l.groupPath?.[0] === root : l.id === layer.id) && this.isShown(l) && !this.isEffectivelyLocked(l)).map((l) => l.id);
+  }
   selectLayer(id: string, add = false) {
     const layer = this.document().layers.find((l) => l.id === id);
     if (!layer || this.isEffectivelyLocked(layer) || !this.isShown(layer)) return;
-    const root = layer.groupPath?.[0],
-      members = this.document()
-        .layers.filter(
-          (l) =>
-            (root ? l.groupPath?.[0] === root : l.id === id) &&
-            this.isShown(l) &&
-            !this.isEffectivelyLocked(l),
-        )
-        .map((l) => l.id);
+    const members = this.unitOf(layer);
     let ids = members;
     if (add) {
       const existing = this.selectedLayers().map((l) => l.id);
@@ -4960,16 +4982,8 @@ export class EditorService {
       this.groupLevel = null;
       return;
     }
-    const groups = layer.groupPath ?? [];
-    const again = this.groupLevel?.id === layer.id && this.selectedIds().includes(layer.id);
-    const level = again ? Math.min(groups.length, this.groupLevel!.level + 1) : 0;
+    const groups = layer.groupPath ?? [], { level, members } = this.groupPress(layer);
     this.groupLevel = { id: layer.id, level };
-    const members = level === 0
-      ? [layer.id]
-      : this.document().layers.filter((l) => {
-          const prefix = groups.slice(0, groups.length - level + 1);
-          return (l.groupPath ?? []).slice(0, prefix.length).join("/") === prefix.join("/");
-        }).map((l) => l.id);
     const ids = modifiers.shift ? [...new Set([...this.selectedIds(), ...members])] : members;
     this.selectedIds.set(ids);
     this.selectedId.set(layer.id);
@@ -4980,6 +4994,15 @@ export class EditorService {
     if (active) this.gesture = { before, start: point, last: point, id: active.id, points: [], original: structuredClone(active), mode: "move", ids: this.selectedLayers().filter((l) => !l.guide).map((l) => l.id) };
   }
   private groupLevel: { id: string; level: number } | null = null;
+  /** What a press of the Group Selection tool on an object takes: the object, or one group more than the press before. */
+  private groupPress(layer: Layer): { level: number; members: string[] } {
+    const groups = layer.groupPath ?? [];
+    const again = this.groupLevel?.id === layer.id && this.selectedIds().includes(layer.id);
+    const level = again ? Math.min(groups.length, this.groupLevel!.level + 1) : 0;
+    if (level === 0) return { level, members: [layer.id] };
+    const prefix = groups.slice(0, groups.length - level + 1);
+    return { level, members: this.document().layers.filter((l) => (l.groupPath ?? []).slice(0, prefix.length).join("/") === prefix.join("/")).map((l) => l.id) };
+  }
   private editableCurves(layer: Layer): CurvePath[] {
     if (layer.curves) return structuredClone(layer.curves);
     if (layer.kind === "path") return [polyline(layer.points)];
@@ -5341,19 +5364,8 @@ export class EditorService {
     this.cutPending.set(null);
     this.cutPreview.set(null);
   }
-  /**
-   * The Direct Selection tool, and the Path Eraser, as Illustrator uses them. A press on an
-   * anchor or a visible handle takes it; a press within a couple of pixels of a segment
-   * chooses the segment, and a drag reshapes it; a press inside a filled path chooses all
-   * its anchors; a press on empty canvas starts a marquee that chooses the anchors inside
-   * it, across objects. Shift adds to what is chosen and takes back what already was.
-   */
-  private startPathEdit(
-    point: Point,
-    before: StudioDocument,
-    modifiers: { shift?: boolean; alt?: boolean; ctrl?: boolean },
-    tool = this.tool(),
-  ) {
+  /** What the Direct Selection tool and the path tools meet at a point: an anchor or a handle, a segment, a path, or an object taken whole. */
+  private directTarget(point: Point, tool: ToolId = "direct"): { layer: Layer | null; hit?: ReturnType<EditorService["findCurveNode"]>; segment: ReturnType<EditorService["segmentAt"]>; whole?: Layer } {
     const editable = (candidate: Layer | null | undefined): Layer | null => {
       if (!candidate || this.isEffectivelyLocked(candidate) || !this.isShown(candidate) || candidate.guide || candidate.dimension || candidate.procedural) return null;
       if (!["path", "rectangle", "ellipse"].includes(candidate.kind)) return null;
@@ -5381,11 +5393,28 @@ export class EditorService {
       if (layer) {
         hit = this.findCurveNode(layer, point);
         if (!hit && tool === "direct") segment = this.segmentAt(layer, point);
-      } else if (picked && tool === "direct") {
-        // A text or an image is taken whole by the Direct Selection tool.
-        if (!this.isEffectivelyLocked(picked)) this.selectLayer(picked.id, !!modifiers.shift);
-        return;
-      }
+      } else if (tool === "direct") return { layer: null, segment: null, whole: picked };
+    }
+    return { layer, hit, segment };
+  }
+  /**
+   * The Direct Selection tool, and the Path Eraser, as Illustrator uses them. A press on an
+   * anchor or a visible handle takes it; a press within a couple of pixels of a segment
+   * chooses the segment, and a drag reshapes it; a press inside a filled path chooses all
+   * its anchors; a press on empty canvas starts a marquee that chooses the anchors inside
+   * it, across objects. Shift adds to what is chosen and takes back what already was.
+   */
+  private startPathEdit(
+    point: Point,
+    before: StudioDocument,
+    modifiers: { shift?: boolean; alt?: boolean; ctrl?: boolean },
+    tool = this.tool(),
+  ) {
+    const { layer, hit, segment, whole } = this.directTarget(point, tool);
+    if (whole) {
+      // A text or an image is taken whole by the Direct Selection tool.
+      if (!this.isEffectivelyLocked(whole)) this.selectLayer(whole.id, !!modifiers.shift);
+      return;
     }
     if (!layer) {
       if (tool === "direct") {
@@ -6439,31 +6468,25 @@ export class EditorService {
       }));
     this.changed();
   }
-  async importImage(file: File) {
-    if (
-      !["image/png", "image/jpeg", "image/webp"].includes(file.type) ||
-      file.size > 20_000_000
-    )
-      throw new Error("Choose a PNG, JPEG or WebP image under 20 MB.");
-    const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height));
-    const canvas = window.document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    canvas
-      .getContext("2d")!
-      .drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    bitmap.close();
-    const layer = newLayer("image", crypto.randomUUID(), { x: 40, y: 40 });
-    layer.name = file.name.slice(0, 150);
-    layer.width = canvas.width;
-    layer.height = canvas.height;
-    layer.source = canvas.toDataURL("image/png");
-    if (this.document().layers.length >= MAX_LAYERS)
-      throw new Error("The document cannot hold more layers.");
-    this.commitStep(this.document());
-    this.document.update((d) => ({ ...d, layers: [...d.layers, layer] }));
-    this.selectedId.set(layer.id);
+  async importImage(file: File) { await this.placePictures([file]); }
+  /**
+   * Puts pictures on the page, each as an object of its own, in one step of the history. With a
+   * place they are centred on it, one a little below the other, and those larger than the page are
+   * shown at the size of the page with all their pixels.
+   */
+  async placePictures(files: readonly File[], at?: Point): Promise<void> {
+    const read = await Promise.all(files.map(readPicture)), page = this.document();
+    if (page.layers.length + read.length > MAX_LAYERS) throw new Error("The document cannot hold more layers.");
+    const layers = read.map((canvas, index) => {
+      const fit = at ? Math.min(1, page.width / canvas.width, page.height / canvas.height) : 1, width = Math.max(1, canvas.width * fit), height = Math.max(1, canvas.height * fit), step = index * 20;
+      const layer = newLayer("image", crypto.randomUUID(), at ? { x: Math.round(at.x - width / 2) + step, y: Math.round(at.y - height / 2) + step } : { x: 40 + step, y: 40 + step });
+      return { ...layer, name: at ? pictureName(files[index]) : files[index].name.slice(0, 150), width, height, source: canvas.toDataURL("image/png") };
+    });
+    if (!layers.length) return;
+    this.commitStep(page);
+    this.document.set({ ...page, layers: [...page.layers, ...layers] });
+    this.selectedIds.set(layers.map((layer) => layer.id));
+    this.selectedId.set(layers[layers.length - 1].id);
     this.tool.set("select");
     this.changed();
   }

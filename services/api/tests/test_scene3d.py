@@ -97,6 +97,32 @@ class SceneTests(unittest.TestCase):
             with self.subTest(name), self.assertRaises(ValidationError):
                 Scene.model_validate(changed(edit))
 
+    def test_a_part_may_use_another_as_a_body(self):
+        features = lambda s: next(node for node in s['nodes'] if node['id'] == 'n-part')['shape']['features']
+        box = {'id': 'f-in', 'name': 'Inner', 'suppressed': False, 'type': 'body', 'shape': {'type': 'box', 'size': [1, 1, 1]},
+               'matrix': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 'operation': 'new'}
+        holding = lambda inner: {**box, 'shape': {'type': 'part', 'features': inner}}
+        fillet = {'id': 'f-round', 'name': 'Round', 'suppressed': False, 'type': 'fillet', 'edges': {'kind': 'feature', 'feature': 'f-in'}, 'radius': 0.1}
+        nested = lambda times, inner: inner if times == 0 else nested(times - 1, holding([inner]))
+        with_body = lambda shape: changed(lambda s: features(s)[1].update(shape=shape))
+        stored = {**box, 'shape': {'type': 'mesh', 'mesh': 'g-part'}}
+        scene = Scene.model_validate(with_body({'type': 'part', 'features': [box, fillet, {**stored, 'id': 'f-mesh'}]}))
+        self.assertEqual(next(node for node in scene.nodes if node.id == 'n-part').shape.meshes(), ['g-part', 'g-part'])
+        # The list of the part is the first of eight lists of features.
+        Scene.model_validate(with_body(nested(7, box)['shape']))
+        many = [holding([{**box, 'id': f'f-{index}'} for index in range(200)]) | {'id': f'p-{part}'} for part in range(5)]
+        for name, shape in {
+            'no features': {'type': 'part', 'features': []},
+            'repeated feature': {'type': 'part', 'features': [box, box]},
+            'edge query names a later feature': {'type': 'part', 'features': [fillet, box]},
+            'unknown field': {'type': 'part', 'features': [box], 'mesh': 'g-part'},
+            'inner mesh missing': {'type': 'part', 'features': [{**stored, 'shape': {'type': 'mesh', 'mesh': 'nothing'}}]},
+            'too deep': nested(8, box)['shape'],
+            'too many features': {'type': 'part', 'features': many},
+        }.items():
+            with self.subTest(name), self.assertRaises(ValidationError):
+                Scene.model_validate(with_body(shape))
+
     def test_a_thread_takes_the_iso_depth_or_a_given_one(self):
         thread = lambda s: next(node for node in s['nodes'] if node['id'] == 'n-part')['shape']['features'][8]
         part = lambda scene: next(node for node in scene.nodes if node.id == 'n-part').shape
@@ -158,6 +184,81 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(resources[positions.split(':')[1]], base64.b64decode(big))
         # Short numbers stay in the document: a file for each would cost more than it saves.
         self.assertEqual(stored['layers'][0]['scene3d']['meshes'][0]['indices'], FIXTURE['meshes'][0]['indices'])
+        self.assertEqual(restore_resources(stored, lambda name: resources[name]), document)
+
+    def test_material_graphs_are_checked_as_in_the_editor(self):
+        cases = json.loads((Path(__file__).parents[3] / 'packages/domain/tests/fixtures/material-graphs.json').read_text(encoding='utf-8'))
+        for name, graph in cases['valid'].items():
+            with self.subTest(name):
+                scene = Scene.model_validate(changed(lambda s, graph=graph: s['materials'][0].update(graph=graph)))
+                self.assertEqual(scene.model_dump(exclude_unset=True)['materials'][0]['graph'], graph)
+        for name, graph in {**cases['invalid'], 'null': None}.items():
+            with self.subTest(name), self.assertRaises(ValidationError):
+                Scene.model_validate(changed(lambda s, graph=graph: s['materials'][0].update(graph=graph)))
+
+    def test_a_material_without_lights_is_kept(self):
+        scene = Scene.model_validate(changed(lambda s: s['materials'][0].update(unlit=True)))
+        self.assertIs(scene.model_dump(exclude_unset=True)['materials'][0]['unlit'], True)
+        for value in (None, 'yes', 1):
+            with self.subTest(value=value), self.assertRaises(ValidationError):
+                Scene.model_validate(changed(lambda s, value=value: s['materials'][0].update(unlit=value)))
+
+    def test_a_deformation_and_modifiers_are_checked_as_in_the_editor(self):
+        at = next(i for i, node in enumerate(FIXTURE['nodes']) if node.get('shape'))
+        bare = next(i for i, node in enumerate(FIXTURE['nodes']) if not node.get('shape'))
+        lattice = {'kind': 'ffd2', 'count': [2, 2, 2], 'min': [0, 0, 0], 'max': [1, 1, 1], 'points': [0.5] * 24, 'subdivide': 0, 'on': True}
+        divide = {'id': 'a', 'on': True, 'render': 2, 'options': {'how': 'subdivide', 'levels': 1, 'smooth': True, 'angle': None, 'corners': False, 'limit': True}}
+        collapse = {'id': 'b', 'on': False, 'options': {'how': 'simplify', 'by': 'collapse', 'ratio': 0.5, 'symmetry': None, 'triangulate': False}}
+        planar = {'id': 'c', 'on': True, 'options': {'how': 'simplify', 'by': 'planar', 'angle': 5, 'all': False}}
+        back = {'id': 'd', 'on': True, 'options': {'how': 'simplify', 'by': 'unsubdivide', 'iterations': 2}}
+        scene = Scene.model_validate(changed(lambda s: s['nodes'][at].update(deform=lattice, modifiers=[divide, collapse, planar, back])))
+        kept = scene.model_dump(exclude_unset=True)['nodes'][at]
+        self.assertEqual((kept['deform'], kept['modifiers']), (lattice, [divide, collapse, planar, back]))
+        wrong = [{'deform': {**lattice, 'points': [0.5] * 27}}, {'deform': {**lattice, 'max': [1, 0, 1]}}, {'deform': {**lattice, 'kind': 'ffd3'}}, {'modifiers': []}, {'modifiers': [divide, divide]},
+                 {'modifiers': [{**planar, 'render': 1}]}, {'modifiers': [{**divide, 'render': 7}]}, {'modifiers': [{**divide, 'other': 1}]}, {'modifiers': [{**collapse, 'options': {**collapse['options'], 'ratio': 0}}]},
+                 {'modifiers': [{**planar, 'options': {**planar['options'], 'angle': 90}}]}, {'modifiers': [{**planar, 'id': f'm{i}'} for i in range(9)]}]
+        for fields in wrong:
+            with self.subTest(fields=fields), self.assertRaises(ValidationError):
+                Scene.model_validate(changed(lambda s, fields=fields: s['nodes'][at].update(fields)))
+        with self.assertRaises(ValidationError):
+            Scene.model_validate(changed(lambda s: s['nodes'][bare].update(modifiers=[divide])))
+
+    def test_polygons_of_a_mesh_are_checked_as_in_the_editor(self):
+        def pack(kind, *values):
+            return base64.b64encode(struct.pack(f'<{len(values)}{kind}', *values)).decode()
+        square = {'points': pack('f', 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0), 'sizes': pack('I', 4), 'corners': pack('I', 0, 1, 2, 3), 'edges': ''}
+        scene = Scene.model_validate(changed(lambda s: s['meshes'][0].update(polygons=square)))
+        self.assertEqual(scene.meshes[0].polygons.model_dump(), square)
+        point = {'points': pack('f', 1, 2, 3), 'sizes': '', 'corners': '', 'edges': ''}
+        Scene.model_validate(changed(lambda s: s['meshes'].append({'id': 'g-point', 'positions': '', 'indices': '', 'polygons': point})))
+        with self.assertRaises(ValidationError):
+            Scene.model_validate(changed(lambda s: s['meshes'].append({'id': 'g-empty', 'positions': '', 'indices': ''})))
+        with self.assertRaises(ValidationError):
+            Scene.model_validate(changed(lambda s: s['meshes'].append({'id': 'g-undrawn', 'positions': '', 'indices': '', 'polygons': square})))
+        wrong = {
+            'a point that is not there': {'corners': pack('I', 0, 1, 2, 9)},
+            'a face of two points': {'sizes': pack('I', 2, 2)},
+            'a face through one point twice': {'corners': pack('I', 0, 1, 1, 3)},
+            'corners left over': {'sizes': pack('I', 3)},
+            'corners missing': {'sizes': pack('I', 5)},
+            'an edge from a point to itself': {'edges': pack('I', 1, 1)},
+            'half an edge': {'edges': pack('I', 1)},
+            'an edge to nowhere': {'edges': pack('I', 0, 4)},
+            'a place that is not a number': {'points': pack('f', *[float('nan')] * 12)},
+            'no point': {'points': ''},
+            'a size beyond the list': {'sizes': pack('I', 4294967295)},
+            'an unknown field': {'colors': ''},
+        }
+        for name, part in wrong.items():
+            with self.subTest(name), self.assertRaises(ValidationError):
+                Scene.model_validate(changed(lambda s, part=part: s['meshes'][0].update(polygons={**square, **part})))
+
+    def test_a_history_keeps_the_polygons_of_a_mesh_as_files_too(self):
+        big = base64.b64encode(struct.pack('<300f', *range(300))).decode()
+        document = {'layers': [layer(changed(lambda s: s['meshes'][0].update(polygons={'points': big, 'sizes': '', 'corners': '', 'edges': ''})))]}
+        resources = {}
+        stored = extract_resources(document, resources)
+        self.assertRegex(stored['layers'][0]['scene3d']['meshes'][0]['polygons']['points'], r'^xds-resource:[0-9a-f]{64}\.bin$')
         self.assertEqual(restore_resources(stored, lambda name: resources[name]), document)
 
     def test_only_mesh_numbers_become_binary_files(self):

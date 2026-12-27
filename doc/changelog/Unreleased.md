@@ -16,7 +16,7 @@ capability_status: "local-preview"
 
 # Unreleased — Pending changes
 
-Changes after 0.30.0 are recorded here until the next release.
+Changes after 0.43.1 are recorded here until the next release.
 
 ## Breaking changes
 
@@ -40,4 +40,4 @@ None.
 
 ## Engineering
 
-None.
+- The tests that build dense 3D bodies have up to three minutes, and the drilled drawing four, since shared runners that measure coverage stopped them for time alone. What they check is the same.

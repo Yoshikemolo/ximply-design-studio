@@ -281,6 +281,13 @@ class AgentApiTests(unittest.TestCase):
         self.assertEqual({'prompts': []}, self.call('GET', '/api/me/prompts', bearer=admin_token()).json())
         self.assertEqual(422, self.call('PUT', '/api/me/prompts', {'prompts': [{**prompts[0], 'id': '../x'}]}).status_code)
 
+    def test_a_saved_prompt_keeps_the_3d_result_and_older_ones_stay_valid(self):
+        solid = {'id': 'default-image-to-3d', 'title': 'Image to 3D generation', 'prompt': 'Reproduce it', 'action': 'free', 'creativity': 0.2, 'favorite': True, 'output': 'scene3d', 'hidden': False}
+        older = {'id': 'p1', 'title': 'Older', 'prompt': 'Paint it', 'action': 'style', 'creativity': 0.7, 'favorite': False}
+        self.assertEqual(200, self.call('PUT', '/api/me/prompts', {'prompts': [solid, older]}).status_code)
+        self.assertEqual({'prompts': [solid, {**older, 'output': 'bitmap', 'hidden': False}]}, self.call('GET', '/api/me/prompts').json())
+        self.assertEqual(422, self.call('PUT', '/api/me/prompts', {'prompts': [{**solid, 'output': 'plan'}]}).status_code)
+
 
 class HelperTests(unittest.TestCase):
     def test_svg_answers_are_extracted_and_screened(self):

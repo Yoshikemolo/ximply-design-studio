@@ -64,6 +64,19 @@ describe('client and handler', () => {
     expect(attempts).toBe(2);
   });
 
+  it('starts another worker after one that ran out of memory', async () => {
+    const workers: KernelWorker[] = [], full = { positions: '', normals: '', indices: '', lines: '', errors: [{ feature: 'cube', code: 'kernel', message: 'Standard_OutOfMemory: malloc failed' }] };
+    const kernel = new CadKernel(() => '/assets/cad-kernel/', () => {
+      const worker: KernelWorker = { onmessage: null, onerror: null, terminate: vi.fn(), postMessage: (message) => { const { id } = message as { id?: number }; if (id) worker.onmessage?.({ data: { id, ok: true, kind: 'build', result: full } } as MessageEvent); } };
+      workers.push(worker);
+      return worker;
+    });
+    expect((await kernel.buildPart([cube], {})).errors).toEqual(full.errors);
+    expect(workers[0].terminate).toHaveBeenCalledTimes(1);
+    await kernel.buildPart([cube], {});
+    expect(workers).toHaveLength(2);
+  });
+
   it('fails the calls in flight when the worker crashes or is stopped, and starts a new one after', async () => {
     const silent: KernelWorker[] = [];
     const kernel = new CadKernel(() => '/assets/cad-kernel/', () => {

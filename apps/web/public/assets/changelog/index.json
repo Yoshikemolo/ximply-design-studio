@@ -1,11 +1,811 @@
 {
-  "currentVersion": "0.30.0",
+  "currentVersion": "0.43.1",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.43.1",
+      "date": "2026-12-27",
+      "summary": "3D objects from a picture have the same trunk, head and coat on both sides, feet on the floor and straps that go round the neck",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Improvement",
+          "description": "A trunk and a head are alike on both sides, whatever angle the picture was taken from. Only what the pose moves may differ: a leg that steps, a tail to one side."
+        },
+        {
+          "type": "Improvement",
+          "description": "What the picture hides takes the coat of the same part on the other side, even of a leg that is bent another way."
+        },
+        {
+          "type": "Improvement",
+          "description": "A head grows out of its neck without a crease behind the jaw or at the nape."
+        },
+        {
+          "type": "Improvement",
+          "description": "Folds traced on a picture start and end in nothing instead of ending as a blunt strip."
+        },
+        {
+          "type": "Fix",
+          "description": "The lids of the eye further from the camera were torn, and its iris was seen twice: both eyes now have the same lids, and a picture stays with the eyes when the body is made even."
+        },
+        {
+          "type": "Fix",
+          "description": "Feet tilted or left the floor, and a toe could come off its foot: feet stand, and toes, pads and claws go with their foot."
+        },
+        {
+          "type": "Fix",
+          "description": "The hidden half of a collar sank into the skin or lay on the back: it goes round the neck, on the skin."
+        },
+        {
+          "type": "Fix",
+          "description": "Pads and other small pieces that no picture shows stay on the skin they were put on."
+        },
+        {
+          "type": "Engineering",
+          "description": "The answer format, the skills and the API do not change."
+        },
+        {
+          "type": "Engineering",
+          "description": "Fitting takes longer: 39 seconds instead of 33 for the repaired object of the trial, in a worker."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.43.1.md",
+      "source": "doc/changelog/0.43.1.md"
+    },
+    {
+      "version": "0.43.0",
+      "date": "2026-12-27",
+      "summary": "3D objects from a picture keep their volume when the answer of the model is a few centimetres off, and the data of a generation can be saved",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Save the generation data keeps in a file the pictures the model saw and each of its answers, to look into a result that went wrong (SC-0201)."
+        },
+        {
+          "type": "Improvement",
+          "description": "The parts a body is made of go where the pictures show them before the skin is made, and keep their thickness."
+        },
+        {
+          "type": "Improvement",
+          "description": "What hangs from one joint, such as a head with its eyes and nose, moves, turns and grows as one."
+        },
+        {
+          "type": "Improvement",
+          "description": "The model is asked for points on every limb and on the head, and for a front that is truly a front."
+        },
+        {
+          "type": "Fix",
+          "description": "Legs were crushed, heads torn and collars split when the answer was some centimetres off: the skin alone was stretched over that distance."
+        },
+        {
+          "type": "Fix",
+          "description": "Each picture is laid by the points seen in it and no longer only by the box around the body, which made bodies wander from their place."
+        },
+        {
+          "type": "Fix",
+          "description": "A drawing of the front that repeats the angle of the picture is left out instead of bending the body."
+        },
+        {
+          "type": "Fix",
+          "description": "A saved project with large 3D objects could be refused when it was opened again: files of up to 200 MB are opened now, and no longer only up to 35 MB."
+        },
+        {
+          "type": "Fix",
+          "description": "The relief taken from the layer of normals no longer cracks beside ears, muzzles and tails."
+        },
+        {
+          "type": "Security",
+          "description": "The saved file is made in the page, only when it is asked for, and is sent nowhere. It holds the picture and the instruction of the user."
+        },
+        {
+          "type": "Engineering",
+          "description": "Skill version 8 and version 4 of the drawing of a side. The format of the answers does not change."
+        },
+        {
+          "type": "Engineering",
+          "description": "Fitting a body takes longer: from 20 to 35 seconds in the trial with the largest body, in a worker."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.43.0.md",
+      "source": "doc/changelog/0.43.0.md"
+    },
+    {
+      "version": "0.42.0",
+      "date": "2026-12-27",
+      "summary": "3D objects from a picture keep their form from every side, with references drawn for them, depth in the eyes and the mouth, and real lights",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Before building, the model draws the object from its side, back, top and front, one picture each, and uses them as references (SC-0200)."
+        },
+        {
+          "type": "Feature",
+          "description": "It says how sure it is of each part of the picture. The parts it does not understand are drawn from close and from the angles that show them."
+        },
+        {
+          "type": "Feature",
+          "description": "It draws how each place of the picture faces, as a layer of normals, and with the best quality how near it is. The editor lays the folds, lips and hollows of that layer on the mesh."
+        },
+        {
+          "type": "Feature",
+          "description": "The panel shows the drawings the model made for itself, and they can be downloaded."
+        },
+        {
+          "type": "Feature",
+          "description": "The scene gets the lights and the camera of the picture."
+        },
+        {
+          "type": "Improvement",
+          "description": "The angle and the distance the picture was taken from are worked out, so that lengths along the depth are true."
+        },
+        {
+          "type": "Improvement",
+          "description": "What is alike on both sides is built once and evened, and what one side hides takes the colours of the other."
+        },
+        {
+          "type": "Improvement",
+          "description": "Eyes have a sunk iris, the hollow of the pupil and a clear dome over them. Lids follow the edge seen in the picture, and each eye looks where its pupil is seen."
+        },
+        {
+          "type": "Improvement",
+          "description": "Shadows and shine are taken out of the colours laid on the object."
+        },
+        {
+          "type": "Improvement",
+          "description": "Forms thinner than the grid of a sculpture get a finer mesh."
+        },
+        {
+          "type": "Improvement",
+          "description": "The model is told how skulls, sockets, brows, muzzles and mouths are built. The default prompt Image to 3D generation asks for it too."
+        },
+        {
+          "type": "Fix",
+          "description": "A strap lies on the skin as it is in the end, and no longer sinks under a fold."
+        },
+        {
+          "type": "Security",
+          "description": "The new pictures are checked as the others are, one stage takes only its own, and the new numbers are bounded in the server and in the editor."
+        },
+        {
+          "type": "Engineering",
+          "description": "Skill version 7 and additions to format version 4 of generated objects; earlier answers are still read. The server and the editor have to be updated together."
+        },
+        {
+          "type": "Engineering",
+          "description": "Up to 9 requests to the provider with the balanced quality and 17 with the best one."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.42.0.md",
+      "source": "doc/changelog/0.42.0.md"
+    },
+    {
+      "version": "0.41.0",
+      "date": "2026-12-27",
+      "summary": "3D objects from a picture take its outline, colours and small forms from the angle it was made, with fine surfaces such as hair and cloth",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "The picture itself is laid on the object from the angle it was made, whatever that is, and rules over the drawn sides (SC-0199)."
+        },
+        {
+          "type": "Feature",
+          "description": "Folds, hollows, creases and swellings can be traced on the picture: the editor raises or sinks the skin right there, with a denser mesh where the form is fine."
+        },
+        {
+          "type": "Feature",
+          "description": "Materials can have a fine surface: hair, woven cloth, pebbled leather or nose, or roughness."
+        },
+        {
+          "type": "Feature",
+          "description": "Straps and their clasps lie along the run drawn on the picture."
+        },
+        {
+          "type": "Improvement",
+          "description": "Colours are seen as in the picture, without the paler look the light of the scene gave them."
+        },
+        {
+          "type": "Improvement",
+          "description": "The model is asked for the small forms of each part, for weight and bending as in the real world, and for the real texture of each material. The default prompt Image to 3D generation asks for them too."
+        },
+        {
+          "type": "Improvement",
+          "description": "Each correction compares the result with the picture from its own angle."
+        },
+        {
+          "type": "Improvement",
+          "description": "What the picture does not show takes clean colours, without smears of shadow."
+        },
+        {
+          "type": "Fix",
+          "description": "An eye no longer takes a nearby crease for its socket."
+        },
+        {
+          "type": "Fix",
+          "description": "Eyes whose reflections come from the picture no longer show a second set of them."
+        },
+        {
+          "type": "Security",
+          "description": "Angles, traced lines and surfaces are numbers and names of closed lists, bounded and checked in the server and in the editor."
+        },
+        {
+          "type": "Engineering",
+          "description": "Skill version 6 and additions to format version 4 of generated objects; earlier answers are still read. The server and the editor have to be updated together."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.41.0.md",
+      "source": "doc/changelog/0.41.0.md"
+    },
+    {
+      "version": "0.40.0",
+      "date": "2026-12-27",
+      "summary": "3D objects from a picture keep its pose, follow its outline, have real eyes, straps and lettering, and are corrected part by part",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Before modelling, the model describes the picture to itself: subject, style, pose, each part, accessories and every lettering, read letter by letter (SC-0198)."
+        },
+        {
+          "type": "Feature",
+          "description": "The object keeps the pose of the picture unless the prompt asks for another."
+        },
+        {
+          "type": "Feature",
+          "description": "The editor pulls the sculpted bodies to the outline drawn from each side, and puts eyes, noses and other pieces where they are seen."
+        },
+        {
+          "type": "Feature",
+          "description": "Eyes are one glossy piece with iris, pupil, rim and lights, and the lids fit around them."
+        },
+        {
+          "type": "Feature",
+          "description": "Straps, such as collars and belts, are flat bands with thickness that lie on the skin."
+        },
+        {
+          "type": "Feature",
+          "description": "Lettering is made of real letters, engraved or raised, with the fonts of the editor."
+        },
+        {
+          "type": "Feature",
+          "description": "The details of the picture are sent larger, cut from the drawing at a higher resolution."
+        },
+        {
+          "type": "Improvement",
+          "description": "With Balanced the result is corrected twice and with Best four times, each time looking at some parts: the whole and its pose, the main part, the ends, and accessories with their lettering. The one that keeps the drawn outline best is delivered."
+        },
+        {
+          "type": "Improvement",
+          "description": "Accessories are shown to the model one by one for its correction."
+        },
+        {
+          "type": "Improvement",
+          "description": "The default prompt Image to 3D generation asks for the pose, the detail of each part, accessories made as real ones and exact lettering."
+        },
+        {
+          "type": "Improvement",
+          "description": "The panel says the new number of requests, up to five with Balanced and eight with Best."
+        },
+        {
+          "type": "Fix",
+          "description": "The skin no longer shows a second collar or nose painted beside the real one."
+        },
+        {
+          "type": "Security",
+          "description": "The description, the regions to enlarge, the texts and the places of the model are checked and bounded in the server and in the editor. A text only chooses among the fonts of the editor. All pictures go only to the provider in use."
+        },
+        {
+          "type": "Engineering",
+          "description": "Format version 4 and skill version 5 of generated objects; earlier answers are still read. The server and the editor have to be updated together."
+        },
+        {
+          "type": "Engineering",
+          "description": "`POST /api/ai/generate-3d` has the new stages `study` and `close`, the picture `detailsPng` and the `focus` of a review."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.40.0.md",
+      "source": "doc/changelog/0.40.0.md"
+    },
+    {
+      "version": "0.39.0",
+      "date": "2026-12-27",
+      "summary": "3D objects from a picture have sculpted bodies of one skin, exact hard parts and textures laid on from every side, and are corrected against the picture",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Generating a 3D object builds soft things, such as animals, people, plants or cloth, as one continuous sculpted mesh, and hard things as parts with real edges, instead of basic shapes laid over each other. Nobody has to say which is which: the model works it out from the picture (SC-0197)."
+        },
+        {
+          "type": "Feature",
+          "description": "The object is first drawn from its sides, and those drawings are laid on the mesh as its texture, with small relief when the surface has it. This needs a provider that paints pictures; with the others the picture itself is used."
+        },
+        {
+          "type": "Feature",
+          "description": "What was built is photographed from its sides and sent back to be compared with the picture and corrected."
+        },
+        {
+          "type": "Feature",
+          "description": "Eyes, collars, buttons and other pieces that lie on a body are placed exactly on its skin."
+        },
+        {
+          "type": "Feature",
+          "description": "Generated objects can use the ready materials of the collection, such as glass, wood or brushed metal."
+        },
+        {
+          "type": "Feature",
+          "description": "A default saved prompt, Image to 3D generation, selects the 3D result with words that fit any picture (SC-0152)."
+        },
+        {
+          "type": "Improvement",
+          "description": "The 3D result has its own Quality in the tools panel, which says how many requests it makes: about one, three or four. The progress says which step it is on."
+        },
+        {
+          "type": "Improvement",
+          "description": "Models that can think longer are asked to when the quality is Balanced or Best."
+        },
+        {
+          "type": "Improvement",
+          "description": "Colours of generated objects are matched to the light of a new scene, which made them look washed out."
+        },
+        {
+          "type": "Improvement",
+          "description": "A saved prompt keeps the 3D result too."
+        },
+        {
+          "type": "Security",
+          "description": "Every answer goes on being checked field by field in the server and in the editor, with limits for bodies, tones and sides. The drawing of the sides and the picture of the result go only to the provider in use, on the same request of the person."
+        },
+        {
+          "type": "Engineering",
+          "description": "Format version 3 and skill version 4 of generated objects; answers in versions 1 and 2 are still read. The server and the editor have to be updated together."
+        },
+        {
+          "type": "Engineering",
+          "description": "`POST /api/ai/generate-3d` takes a stage: drawing the sides, building or reviewing."
+        },
+        {
+          "type": "Engineering",
+          "description": "A list of saved prompts that holds the 3D result cannot be read by an earlier server."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.39.0.md",
+      "source": "doc/changelog/0.39.0.md"
+    },
+    {
+      "version": "0.38.0",
+      "date": "2026-12-27",
+      "summary": "A collection of 75 materials in twelve families, most of them with procedural patterns, faster views, and views that follow their camera",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "A collection of 75 ready materials with a picture of each, in twelve families: basic, glass, stone, concrete, marble, wood, metals, ceramic, plastics, leather, rough surfaces and ice (SC-0195)."
+        },
+        {
+          "type": "Feature",
+          "description": "Their patterns are procedural: they are worked out on the piece itself, without pictures or texture coordinates, and stay sharp from near. Size, colours, relief and others of each are changed in the panel, seen at once on the piece."
+        },
+        {
+          "type": "Feature",
+          "description": "A material of the collection takes the size of the piece it is given to."
+        },
+        {
+          "type": "Improvement",
+          "description": "A view that looks through a camera of the scene follows it while it is moved, turned, typed, undone or carried by a parent from any view (SC-0196)."
+        },
+        {
+          "type": "Improvement",
+          "description": "A new pattern is prepared while the views go on, with its middle colour meanwhile; before, the first one could stop the page for more than a second."
+        },
+        {
+          "type": "Improvement",
+          "description": "Views, copies of a piece and undo share the geometry already made, and the pictures of the collection are kept in the browser for the next visit."
+        },
+        {
+          "type": "Fix",
+          "description": "A camera used by a divided view could not be deleted. Now it can, and the views that looked through it become corner views."
+        },
+        {
+          "type": "Security",
+          "description": "The pattern of a material is a checked list of known nodes with limits, equal in the editor and the server. Nothing written in a document becomes part of a shader."
+        },
+        {
+          "type": "Engineering",
+          "description": "Documents whose materials have patterns do not open in earlier versions, and a server needs this version to keep them."
+        },
+        {
+          "type": "Engineering",
+          "description": "Files of other formats do not carry patterns yet: each material leaves its middle colour, and the editor says so."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.38.0.md",
+      "source": "doc/changelog/0.38.0.md"
+    },
+    {
+      "version": "0.37.0",
+      "date": "2026-12-27",
+      "summary": "Pictures and bitmaps of the clipboard are pasted, and files of the desktop dropped, on the canvas of Drawing, Retouching and 3D Modeling",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Paste a picture of the clipboard on the canvas with Ctrl+V, in Drawing, Retouching and 3D Modeling: a bitmap in memory, such as a screenshot, or copied picture files (SC-0194)."
+        },
+        {
+          "type": "Feature",
+          "description": "Drop picture files from the desktop on the canvas: each becomes an object where it falls. Several come in one step of the history."
+        },
+        {
+          "type": "Feature",
+          "description": "In 3D Modeling they become planes that look at the view and stand on the ground under the pointer. A picture pasted while a mesh is edited stays as a reference, and the edition goes on."
+        },
+        {
+          "type": "Feature",
+          "description": "Materials can be shown without lights, with the exact colours of their picture. The option is kept in GLB and glTF files, and read from them."
+        },
+        {
+          "type": "Improvement",
+          "description": "Pictures of the page placed on a plane of the scene keep the colours they have on the page."
+        },
+        {
+          "type": "Improvement",
+          "description": "GIF, BMP and AVIF pictures can be imported, besides PNG, JPEG and WebP."
+        },
+        {
+          "type": "Improvement",
+          "description": "Paste in the menus and the tool rail also takes the picture of the clipboard; the browser may ask for permission."
+        },
+        {
+          "type": "Improvement",
+          "description": "Copying artwork takes the place of what the clipboard of the system held, so that a paste always brings what was copied last."
+        },
+        {
+          "type": "Fix",
+          "description": "A file dropped beside the canvas made the browser leave the editor and open the file."
+        },
+        {
+          "type": "Fix",
+          "description": "A picture on a plane showed a thin line of its opposite side at its edges."
+        },
+        {
+          "type": "Security",
+          "description": "Pasted and dropped pictures are decoded and drawn again before they are kept, up to 20 MB each and 2048 pixels on their longest side, so nothing else of the file reaches the document. The clipboard is read only when the person pastes."
+        },
+        {
+          "type": "Engineering",
+          "description": "Documents whose materials have no lights do not open in earlier versions, and a server needs this version to keep them."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.37.0.md",
+      "source": "doc/changelog/0.37.0.md"
+    },
+    {
+      "version": "0.36.0",
+      "date": "2026-12-27",
+      "summary": "Subdivision surface and Decimate stay as modifiers of a piece, to be adjusted, turned off, moved, applied or removed at any time",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Subdivision surface and Simplify can be added to a piece as modifiers: the shape keeps its sizes, its steps and its points, and the panel lists the modifiers to adjust, turn off, move up, apply or remove (SC-0193)."
+        },
+        {
+          "type": "Feature",
+          "description": "A subdivision has levels for the view and others for the render: the page, the Rendered view and files."
+        },
+        {
+          "type": "Feature",
+          "description": "A mesh can be edited under its modifiers: the points and faces of the simple mesh are moved, and the smooth surface follows."
+        },
+        {
+          "type": "Feature",
+          "description": "They work together with the free-form deformation, which acts first. Documents whose pieces have modifiers do not open in earlier versions, and a server needs this version to keep them."
+        },
+        {
+          "type": "Improvement",
+          "description": "The Remesh tools work on pieces with a free-form deformation, as they are seen."
+        },
+        {
+          "type": "Improvement",
+          "description": "The menu of a piece lists its modifiers, and adds them from Add a modifier."
+        },
+        {
+          "type": "Fix",
+          "description": "The server refused documents with a free-form deformation (FFD), so they could not be kept there. It takes them now."
+        },
+        {
+          "type": "Engineering",
+          "description": "What each modifier makes is kept while its source lives, so that moving a piece or changing the last modifier does not work the others out again."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.36.0.md",
+      "source": "doc/changelog/0.36.0.md"
+    },
+    {
+      "version": "0.35.0",
+      "date": "2026-12-27",
+      "summary": "A Remesh menu: even quads, retopology by itself or by hand, subdivision surface and Decimate, seen before they are applied",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "A Remesh button beside Edit the mesh, and Remesh in the menu of a piece, open five tools (SC-0192). The view shows the new faces and the panel their number while the options change; Apply keeps them as one step of History and Cancel leaves the piece as it was."
+        },
+        {
+          "type": "Feature",
+          "description": "Even remesh makes quads of one size around a closed piece, joins parts that overlap and keeps sharp edges."
+        },
+        {
+          "type": "Feature",
+          "description": "Automatic retopology makes only quads, near a number asked for, that follow borders and sharp edges. It works on open surfaces too."
+        },
+        {
+          "type": "Feature",
+          "description": "Draw a retopology on the surface puts corners on the pieces below: the fourth one makes a quad, and the next quad may use corners already drawn."
+        },
+        {
+          "type": "Feature",
+          "description": "Subdivision surface has the options of Blender that apply here: Catmull-Clark or Simple, 1 to 6 levels, limit surface, creases by angle, and borders smoothed whole or with their corners kept."
+        },
+        {
+          "type": "Feature",
+          "description": "Simplify has the three ways of the Decimate modifier: Collapse with ratio, symmetry and triangulate; Un-subdivide with iterations; and Planar with angle limit and all boundaries."
+        },
+        {
+          "type": "Engineering",
+          "description": "The calculations are apart from the view, with tests of their own, and run in a worker of the application that is stopped when the options change. No new dependency was added."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.35.0.md",
+      "source": "doc/changelog/0.35.0.md"
+    },
+    {
+      "version": "0.34.0",
+      "date": "2026-12-27",
+      "summary": "Draw lines point by point in 3D, close them into faces, add corners to polygons and part meshes",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Draw a polyline in space, in the toolbar of 3D Modeling: each press adds a point on the ground, on the plane of a face, or on the plane a side view looks at. Pressing the first point closes the line into a face (SC-0191)."
+        },
+        {
+          "type": "Feature",
+          "description": "With Make a face from the third point on, a line is a face as soon as it has three points, and each new point makes it larger. The same adds a corner to a polygon from one of its points."
+        },
+        {
+          "type": "Feature",
+          "description": "In Edit mode, Ctrl with a right press adds a point joined to the one chosen, as in Blender, with the tool or without it."
+        },
+        {
+          "type": "Feature",
+          "description": "A line between two points of a face divides the face, and a press on an edge puts a point there."
+        },
+        {
+          "type": "Feature",
+          "description": "Part the mesh (V) separates a line or a mesh at the chosen points or along the chosen edges."
+        },
+        {
+          "type": "Improvement",
+          "description": "Lines and lone points of a mesh are seen, lit, chosen and framed outside Edit mode too."
+        },
+        {
+          "type": "Engineering",
+          "description": "The geometry of drawing and parting has no view in it and is tested on its own."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.34.0.md",
+      "source": "doc/changelog/0.34.0.md"
+    },
+    {
+      "version": "0.33.2",
+      "date": "2026-12-27",
+      "summary": "Drawings with a bevel larger than their corners have closed caps wherever they are used",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Improvement",
+          "description": "Drawings given a large bevel are repaired faster before a boolean."
+        },
+        {
+          "type": "Fix",
+          "description": "A drawing whose bevel is larger than some of its corners or tips no longer has gaps in its flat faces, in the view, after Convert to mesh, in Edit mode or in exported files (SC-0175). Until now they were only closed for booleans. Pieces converted before keep their gaps; convert the original again to close them."
+        },
+        {
+          "type": "Engineering",
+          "description": "The caps are repaired where the shape is built, and keep their texture coordinates."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.33.2.md",
+      "source": "doc/changelog/0.33.2.md"
+    },
+    {
+      "version": "0.33.1",
+      "date": "2026-12-27",
+      "summary": "Delete and Backspace remove what is chosen in Drawing, Retouching and 3D Modeling",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "With Direct selection in 3D, Delete removes the chosen faces, or the faces about the chosen edges and corners. The piece becomes a mesh, and undo gives back its sizes and steps (SC-0190)."
+        },
+        {
+          "type": "Improvement",
+          "description": "The menu, the toolbar and Edit mode of 3D Modeling show Delete next to X."
+        },
+        {
+          "type": "Fix",
+          "description": "Delete and Backspace work in every workspace after using a list, a switch or a slider of a panel, and with the menu of an object open. Each deletion is one step for Ctrl+Z."
+        },
+        {
+          "type": "Fix",
+          "description": "A locked 3D piece is no longer deleted by itself; unlock it first, as on the page."
+        },
+        {
+          "type": "Engineering",
+          "description": "Whether a key writes in a control is decided in one place for the page and the 3D workspace."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.33.1.md",
+      "source": "doc/changelog/0.33.1.md"
+    },
+    {
+      "version": "0.33.0",
+      "date": "2026-12-27",
+      "summary": "Selection tools light what they would take, and drawings enter 3D without needless faces",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "The selection tools of Drawing, Retouching and 3D Modeling light what a press would select: objects and groups, anchors and segments, pieces and linked sets, faces, edges and points. In 3D, what an area would choose is lit while it is dragged (SC-0189)."
+        },
+        {
+          "type": "Improvement",
+          "description": "In 3D, what is under the pointer is amber and what is chosen keeps the accent colour."
+        },
+        {
+          "type": "Improvement",
+          "description": "Pressing or pointing at objects on pages with thousands of paths is faster."
+        },
+        {
+          "type": "Improvement",
+          "description": "A drawing given depth comes without a bevel; add one in the panel of the piece (SC-0171)."
+        },
+        {
+          "type": "Fix",
+          "description": "Straight stretches of a drawing no longer bring 24 pieces each into 3D: they keep only their anchors, so the mesh has no needless faces. Pieces made before keep their points; bring the drawing in again to clean them."
+        },
+        {
+          "type": "Engineering",
+          "description": "The search a press makes in the Direct Selection, Group Selection and Select tools is shared with the preview."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.33.0.md",
+      "source": "doc/changelog/0.33.0.md"
+    },
+    {
+      "version": "0.32.0",
+      "date": "2026-12-26",
+      "summary": "Edit the points, edges and faces of a 3D piece, and faster booleans on long parts",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Edit mode in 3D Modeling: press Tab, or Edit the mesh in the toolbar or in the menu of a piece, to choose its points, edges, borders, faces or elements (1 to 5) and move, turn or resize them with the handles (SC-0188)."
+        },
+        {
+          "type": "Feature",
+          "description": "Extrude (E) and Inset (I) follow the pointer; a press keeps them and Escape leaves the mesh as it was."
+        },
+        {
+          "type": "Feature",
+          "description": "Fill (F), Connect (J), Subdivide, Sew (M, at the centre, the first or the last point, or nearby points), Separate (P), Turn over, Look outwards (Shift+N), Dissolve (Ctrl+X) and Delete (X)."
+        },
+        {
+          "type": "Feature",
+          "description": "X-ray (Alt+Z) shows and chooses what is behind."
+        },
+        {
+          "type": "Improvement",
+          "description": "Adding a step to a part, such as another boolean, no longer builds the steps before it again. With eight steps a result that took half a second took about a tenth of one; a step between complex pieces still takes its own time."
+        },
+        {
+          "type": "Security",
+          "description": "The points, faces and edges of a mesh are checked in the same way by the editor and by the API before they are used (SEC-0015)."
+        },
+        {
+          "type": "Engineering",
+          "description": "A mesh keeps its faces of any number of sides, loose edges and points beside its triangles (ADR-0045). Documents saved before open as they did; a document with an edited mesh does not open in versions before this one."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.32.0.md",
+      "source": "doc/changelog/0.32.0.md"
+    },
+    {
+      "version": "0.31.0",
+      "date": "2026-12-26",
+      "summary": "A menu for the chosen 3D pieces with their modifiers, and Convert to mesh",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "A right press on a piece in 3D Modeling, in a view or in the Pieces list, opens a menu with what can be done with it: its modifiers, adding one, booleans, conversion to a mesh, and arranging, showing and deleting it. The right button still moves the view when it drags (SC-0187)."
+        },
+        {
+          "type": "Feature",
+          "description": "Object in the menu bar shows those commands while 3D Modeling is open."
+        },
+        {
+          "type": "Feature",
+          "description": "Convert to mesh turns pieces into plain meshes as they are seen: sizes, features and deformations are given up in one step that can be undone. In Drawing it converts every piece of the chosen 3D object, from Object or from its menu."
+        },
+        {
+          "type": "Improvement",
+          "description": "Menus opened with the right button can have menus inside, also reached with the arrow keys."
+        },
+        {
+          "type": "Fix",
+          "description": "Booleans work with extruded drawings, turned profiles, tubes, stretched pieces, parts and heavier meshes, up to 40 000 triangles, and no longer only with simple shapes. Extruded drawings whose bevel is larger than some corner or tip are repaired on the way, also when they were already converted to meshes (SC-0175)."
+        },
+        {
+          "type": "Fix",
+          "description": "A cylinder converted to a mesh cuts a truly round hole again, which can take a thread."
+        },
+        {
+          "type": "Fix",
+          "description": "A drawing whose outline crosses itself at a tip can be combined, and a piece stretched unevenly takes even rounds and threads."
+        },
+        {
+          "type": "Fix",
+          "description": "What hung from a used up piece is linked to the one that stays."
+        },
+        {
+          "type": "Fix",
+          "description": "Stored documents open as before. A document in which a part was the tool of another boolean does not open in versions before this one."
+        },
+        {
+          "type": "Fix",
+          "description": "When a piece is not closed, the message says which one."
+        },
+        {
+          "type": "Fix",
+          "description": "Union, Subtract and Intersect no longer use up the other pieces when the result cannot be made: every piece stays as it was and the reason is shown. This happened when nothing would be left, when the pieces did not touch, or when a mesh was not closed (SC-0175)."
+        },
+        {
+          "type": "Fix",
+          "description": "Object no longer offers the commands of Drawing, which act on the page, while 3D Modeling is open."
+        },
+        {
+          "type": "Engineering",
+          "description": "The commands of the 3D menus come from one tested list (`modeling-menu.ts`)."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.31.0.md",
+      "source": "doc/changelog/0.31.0.md"
+    },
     {
       "version": "0.30.0",
       "date": "2026-12-21",

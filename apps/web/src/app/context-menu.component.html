@@ -1,14 +1,25 @@
-<div class="context-menu" role="menu" [attr.aria-label]="label" tabindex="-1"
-  [style.left.px]="position().x" [style.top.px]="position().y">
+<ng-template #list let-entries>
   @for (entry of entries; track entry.id; let index = $index) {
     @if (index > 0 && entries[index - 1].section !== entry.section) {
       <div class="context-menu-separator" role="separator"></div>
     }
-    <button type="button" role="menuitem" tabindex="-1" [disabled]="entry.disabled" [class.destructive]="entry.destructive"
-      [attr.aria-disabled]="entry.disabled ? 'true' : null" (click)="activate(entry)">
+    <button type="button" [attr.role]="entry.checked === undefined ? 'menuitem' : 'menuitemcheckbox'" tabindex="-1" [disabled]="entry.disabled" [class.destructive]="entry.destructive" [attr.data-entry]="entry.id"
+      [attr.aria-checked]="entry.checked ?? null" [attr.aria-haspopup]="entry.children ? 'menu' : null" [attr.aria-expanded]="entry.children ? open()?.entry?.id === entry.id : null"
+      [attr.aria-disabled]="entry.disabled ? 'true' : null" (click)="choose(entry, $event)">
+      @if (entry.checked !== undefined) {<span aria-hidden="true">{{ entry.checked ? "✓" : "○" }}</span>}
       @if (entry.destructive) {<span class="destructive-icon" aria-hidden="true"></span>}
       <span>{{ entry.label }}</span>
       @if (entry.shortcut) { <span class="context-menu-shortcut">{{ entry.shortcut }}</span> }
+      @if (entry.children) { <span class="context-menu-more" aria-hidden="true"></span> }
     </button>
   }
+</ng-template>
+<div class="context-menu" role="menu" [attr.aria-label]="label" tabindex="-1" (pointerover)="over($event)"
+  [style.left.px]="position().x" [style.top.px]="position().y">
+  <ng-container *ngTemplateOutlet="list; context: { $implicit: entries }" />
 </div>
+@if (open(); as sub) {
+  <div class="context-menu context-submenu" role="menu" [attr.aria-label]="sub.entry.label" tabindex="-1" [style.left.px]="sub.x" [style.top.px]="sub.y">
+    <ng-container *ngTemplateOutlet="list; context: { $implicit: sub.entry.children }" />
+  </div>
+}

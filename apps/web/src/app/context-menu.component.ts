@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { AfterViewInit, Component, ElementRef, EventEmitter, HostListener, Input, OnChanges, OnDestroy, Output, signal } from '@angular/core';
 
 export interface ContextMenuEntry {
@@ -8,11 +9,16 @@ export interface ContextMenuEntry {
   shortcut?: string;
   /** Deleting entries are drawn in red with the trash icon. */
   destructive?: boolean;
+  /** Whether what the entry turns on and off is on. */
+  checked?: boolean;
+  /** Entries of a menu that opens beside this one. */
+  children?: ContextMenuEntry[];
 }
 
 @Component({
   selector: 'xds-context-menu',
   standalone: true,
+  imports: [NgTemplateOutlet],
   templateUrl: './context-menu.component.html',
 })
 export class ContextMenuComponent implements AfterViewInit, OnChanges, OnDestroy {
@@ -23,6 +29,8 @@ export class ContextMenuComponent implements AfterViewInit, OnChanges, OnDestroy
   @Output() readonly action = new EventEmitter<string>();
   @Output() readonly dismiss = new EventEmitter<void>();
   readonly position = signal({ x: 0, y: 0 });
+  /** The entry whose own menu is open beside it, and where that menu stands. */
+  readonly open = signal<{ entry: ContextMenuEntry; x: number; y: number } | null>(null);
   private previousFocus: HTMLElement | null = null;
   private ready = false;
   private dismissed = false;
@@ -38,6 +46,7 @@ export class ContextMenuComponent implements AfterViewInit, OnChanges, OnDestroy
   }
 
   ngOnChanges(): void {
+    this.open.set(null);
     if (this.ready) this.place();
   }
 
@@ -58,8 +67,37 @@ export class ContextMenuComponent implements AfterViewInit, OnChanges, OnDestroy
     });
   }
 
+  /** Opens the menu of an entry beside it, on the side with room; moving over an entry without one closes it. */
+  expand(entry: ContextMenuEntry, button: EventTarget | null, focus = false): void {
+    if (!entry.children || entry.disabled) { this.open.set(null); return; }
+    if (this.open()?.entry.id !== entry.id) {
+      const box = (button as HTMLElement).getBoundingClientRect();
+      this.open.set({ entry, x: box.right, y: box.top });
+      setTimeout(() => {
+        const bounds = this.submenu()?.getBoundingClientRect(), now = this.open(), margin = 8;
+        if (!bounds || now?.entry.id !== entry.id) return;
+        const right = box.right + bounds.width + margin <= window.innerWidth, left = box.left - bounds.width >= margin;
+        this.open.set({ entry, x: right ? box.right : left ? box.left - bounds.width : Math.max(margin, window.innerWidth - bounds.width - margin), y: Math.max(margin, Math.min(box.top, window.innerHeight - bounds.height - margin)) });
+        if (focus) this.buttons(this.submenu())[0]?.focus();
+      });
+    } else if (focus) this.buttons(this.submenu())[0]?.focus();
+  }
+
+  /** The mouse over an entry of the first menu. A finger has no hover: it opens a menu by pressing its entry. */
+  over(event: PointerEvent): void {
+    const button = event.target instanceof Element ? event.target.closest<HTMLElement>('button[data-entry]') : null;
+    const entry = button && this.entries.find((item) => item.id === button.dataset['entry']);
+    if (entry && event.pointerType === 'mouse') this.expand(entry, button);
+  }
+
+  choose(entry: ContextMenuEntry, event: Event): void {
+    // A press made with the keyboard has no click count: the focus follows it into the menu.
+    if (entry.children) this.expand(entry, event.currentTarget, (event as MouseEvent).detail === 0);
+    else this.activate(entry);
+  }
+
   activate(entry: ContextMenuEntry): void {
-    if (entry.disabled || this.dismissed) return;
+    if (entry.disabled || entry.children || this.dismissed) return;
     this.action.emit(entry.id);
     this.close();
   }
@@ -85,7 +123,26 @@ export class ContextMenuComponent implements AfterViewInit, OnChanges, OnDestroy
       this.close();
       return;
     }
-    const buttons = this.buttons();
+    // Delete with the menu open does what its entry does, when the menu has one with that key.
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      const entry = this.entries.find((item) => item.id === 'delete' && item.shortcut);
+      if (entry) { event.preventDefault(); this.activate(entry); }
+      return;
+    }
+    const inner = this.submenu(), inside = !!inner?.contains(document.activeElement);
+    if (event.key === 'ArrowLeft' && inside) {
+      event.preventDefault();
+      const id = this.open()?.entry.id;
+      this.open.set(null);
+      this.menu()?.querySelector<HTMLButtonElement>(`button[data-entry="${id}"]`)?.focus();
+      return;
+    }
+    if (event.key === 'ArrowRight' && !inside) {
+      const button = document.activeElement as HTMLElement | null, entry = this.entries.find((item) => item.children && item.id === button?.dataset['entry']);
+      if (entry) { event.preventDefault(); this.expand(entry, button, true); }
+      return;
+    }
+    const buttons = this.buttons(inside ? inner : this.menu());
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
     if (!buttons.length) return;
@@ -99,7 +156,11 @@ export class ContextMenuComponent implements AfterViewInit, OnChanges, OnDestroy
     return this.host.nativeElement.querySelector('[role="menu"]');
   }
 
-  private buttons(): HTMLButtonElement[] {
-    return Array.from(this.host.nativeElement.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)'));
+  private submenu(): HTMLElement | null {
+    return this.host.nativeElement.querySelector('.context-submenu');
+  }
+
+  private buttons(menu: HTMLElement | null = this.menu()): HTMLButtonElement[] {
+    return Array.from(menu?.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)') ?? []);
   }
 }

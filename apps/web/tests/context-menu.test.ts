@@ -72,4 +72,18 @@ describe('context menu keyboard and pointer contract', () => {
     expect(document.activeElement).toBe(host.firstElementChild);
     expect(() => menu.key(new KeyboardEvent('keydown', { key: 'ArrowDown' }))).not.toThrow();
   });
+
+  it('opens the menu of an entry instead of running it, and closes it over another entry', () => {
+    const action = vi.fn(); menu.action.subscribe(action);
+    const parent = { id: 'more', label: 'More', section: 'object', children: [{ id: 'inner', label: 'Inner', section: 'object' }] };
+    menu.choose(parent, { currentTarget: buttons[0], detail: 1 } as unknown as Event);
+    expect(action).not.toHaveBeenCalled();
+    expect(menu.open()?.entry.id).toBe('more');
+    menu.expand(menu.entries[0], buttons[0]);
+    expect(menu.open()).toBeNull();
+    menu.choose({ ...parent, disabled: true }, { currentTarget: buttons[0], detail: 1 } as unknown as Event);
+    expect(menu.open()).toBeNull();
+    menu.choose(parent.children[0], { currentTarget: buttons[0], detail: 1 } as unknown as Event);
+    expect(action).toHaveBeenCalledExactlyOnceWith('inner');
+  });
 });

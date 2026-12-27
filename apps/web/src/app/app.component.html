@@ -1,4 +1,4 @@
-<div class="studio-shell" [class.in-3d]="modelingOpen()">
+<div class="studio-shell" [class.receiving]="dropping()" [class.in-3d]="modelingOpen()">
   <header class="menubar">
     <button class="menu-toggle" type="button" (click)="toggleMobileMenu()" [attr.aria-expanded]="mobileMenu()" [attr.aria-label]="t(mobileMenu() ? 'Close menu' : 'Open menu')" [title]="t(mobileMenu() ? 'Close menu' : 'Open menu')"><img [src]="'/assets/icons/' + (mobileMenu() ? 'close' : 'menu') + '.svg'" alt="" /></button>
     <a class="brand" href="/" aria-label="Ximply Design Studio"
@@ -104,6 +104,25 @@
       <details>
         <summary>{{ t("Object") }}</summary>
         <div class="menu-popover">
+          @if (modelingOpen()) {
+            @for (entry of modeling.menu(); track entry.id; let index = $index) {
+              @if (entry.children) {
+                @if (!entry.disabled) {
+                  <div class="menu-section-label">{{ t(entry.label) }}</div>
+                  @for (item of entry.children; track item.id) {<ng-container *ngTemplateOutlet="object3dEntry; context: { $implicit: item }" />}
+                }
+              } @else {
+                @if (index && modeling.menu()[index - 1].section !== entry.section) {<hr />}
+                <ng-container *ngTemplateOutlet="object3dEntry; context: { $implicit: entry }" />
+              }
+            }
+          } @else {
+          @if (object3d()) {
+            <div class="menu-section-label">{{ t("3D object") }}</div>
+            <button (click)="openModeling()">{{ t("Edit in 3D") }}</button>
+            <button [disabled]="!canConvert3d()" (click)="convert3d()">{{ t("Convert to mesh") }}</button>
+            <hr />
+          }
           <button [disabled]="!commandEnabled('outlineStroke')" (click)="runCommand('outlineStroke')">
             {{ t("Outline stroke") }}</button
           ><button [disabled]="!commandEnabled('outlineText')" (click)="runCommand('outlineText')">
@@ -162,6 +181,7 @@
               @if (commandIcon(id)) {<img [src]="'/assets/icons/' + commandIcon(id) + '.svg'" alt="" />}
               {{ t(commandLabel(id)) }}<kbd>{{ shortcut(id) }}</kbd>
             </button>
+          }
           }
         </div>
       </details>
@@ -578,7 +598,7 @@
               (dblclick)="canvasDoubleClick($event)"
               (contextmenu)="openCanvasContext($event)"
               (pointermove)="pointerMove($event)"
-              (pointerleave)="cursorPoint.set(null)"
+              (pointerleave)="cursorPoint.set(null); hoverPoint.set(null)"
               (pointerup)="pointerUp($event)"
               (pointercancel)="pointerCancel()"
               (lostpointercapture)="pointerLost()"
@@ -654,6 +674,12 @@
                 @if (dimensionPreviewShape(); as preview) {<g class="dimension-preview"><path [attr.d]="preview.path" vector-effect="non-scaling-stroke"></path>@for (head of preview.heads; track $index) {<polygon [attr.points]="head"></polygon>}<text [attr.transform]="preview.transform" [attr.font-size]="preview.fontSize" text-anchor="middle" dominant-baseline="central">{{ preview.text }}</text></g>}
                 @if (editor.dimensionSnapTarget(); as target) {<rect class="snap-marker" [attr.x]="target.point.x - 4 / editor.zoom()" [attr.y]="target.point.y - 4 / editor.zoom()" [attr.width]="8 / editor.zoom()" [attr.height]="8 / editor.zoom()" vector-effect="non-scaling-stroke"></rect>}
                 @if (editor.selected(); as selected) {@if (selected.dimension && preferences.dimensionsVisible() && !preferences.dimensionsLocked()) {@let position = dimensionLabelPosition(selected);<rect [attr.x]="position.x - 4 / editor.zoom()" [attr.y]="position.y - 4 / editor.zoom()" [attr.width]="8 / editor.zoom()" [attr.height]="8 / editor.zoom()" vector-effect="non-scaling-stroke"></rect>}}
+              </svg>
+            }
+            @if (selectionPreview(); as preview) {
+              <svg class="selection-preview" [attr.viewBox]="'0 0 ' + editor.document().width + ' ' + editor.document().height" aria-hidden="true">
+                @if (preview.outline) {<path [attr.d]="preview.outline" vector-effect="non-scaling-stroke"></path>}
+                @for (dot of preview.dots; track $index) {<circle [attr.cx]="dot.x" [attr.cy]="dot.y" [attr.r]="5 / editor.zoom()" vector-effect="non-scaling-stroke"></circle>}
               </svg>
             }
             @if (editor.areaSelection()) {
@@ -761,8 +787,15 @@
                   <button type="button" role="radio" [attr.aria-checked]="!agent3d() && agent.result() === 'vector'" [class.active]="!agent3d() && agent.result() === 'vector'" [disabled]="agent.busy() || agent.action() === 'split'" (click)="agent3d.set(false); agent.output.set('vector')">{{ t("Vector") }}</button>
                   @if (generate3d.available()) {<button type="button" role="radio" [attr.aria-checked]="agent3d()" [class.active]="agent3d()" [disabled]="agent.busy() || generate3d.busy()" (click)="agent3d.set(true)">{{ t("3D") }}</button>}
                 </div>
-                @if (agent3d()) {<p class="hint">{{ t("The model builds the selected illustration as 3D pieces with their materials, links and insertion points, added to the page as a new 3D object.") }}</p>} @else {
-                <p class="hint">{{ t(agent.result() === 'vector' ? (agent.pictures() ? 'The model traces the pictures into editable paths and groups with flat colours.' : 'The model draws editable paths and groups from the drawing itself, sent as SVG.') : agent.action() === 'split' ? 'Each illustration is cut out with its own pixels and a transparent background.' : 'The model paints a picture, inserted as an image.') }}</p>}
+                @if (agent3d()) {<p class="hint">{{ t("The model decides from the picture how to build each part: soft bodies sculpted as one mesh, hard parts with their edges, and the picture laid on them as textures.") }}</p>
+                <div class="agent-choice">
+                  <label for="generate3d-quality">{{ t("Quality") }}</label>
+                  <select id="generate3d-quality" aria-describedby="generate3d-quality-note" [disabled]="generate3d.busy()" (change)="agent.setQuality(agentQuality($event))">
+                    @for (item of agent.qualities; track item.quality) {<option [value]="item.quality" [selected]="item.quality === agent.quality()">{{ t(item.title) }}</option>}
+                  </select>
+                </div>
+                <p id="generate3d-quality-note" class="hint">{{ t(generate3dNotes[(ai.current()?.noBitmap ? 'plain-' : '') + agent.quality()]) }}</p>} @else {
+                <p class="hint">{{ t(agent.result() === 'vector' ? (agent.pictures() ? 'The model traces the pictures into editable paths and groups with flat colours.' : 'The model draws editable paths and groups from the drawing itself, sent as SVG.') : agent.action() === 'split' ? 'Each illustration is cut out with its own pixels and a transparent background.' : 'The model paints a picture, inserted as an image.') }}</p>
                 @if (agent.canSeparate()) {
                   <div class="agent-choice">
                     <label for="agent-separate">{{ t("Objects") }}</label>
@@ -790,6 +823,7 @@
                 }
                 @if (agentWorkNote(); as note) {<p class="hint" aria-live="polite">{{ note }}</p>}
                 @if (ai.current()?.noBitmap; as reason) {<p class="panel-tip agent-limit"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t(reason) }}</span></p>}
+                }
               </fieldset>
               <fieldset class="agent-block">
                 <legend>{{ t("Quick actions") }}</legend>
@@ -811,7 +845,7 @@
                     @for (item of agent.filtered(); track item.id) {
                       <li>
                         <button type="button" class="icon-only favourite" [attr.aria-pressed]="item.favorite" [title]="t(item.favorite ? 'Remove from favourites' : 'Mark as favourite')" [attr.aria-label]="t(item.favorite ? 'Remove from favourites' : 'Mark as favourite')" (click)="agent.toggleFavourite(item.id)"><img [src]="'/assets/icons/' + (item.favorite ? 'favorite-on' : 'favorite') + '.svg'" alt="" /></button>
-                        <button type="button" class="agent-library-use" [title]="item.prompt || t(agentActionTitle(item.action))" (click)="useLibraryPrompt(item)"><span>{{ item.builtIn ? t(item.title) : item.title }}</span><small>{{ t(agentActionTitle(item.action)) }}</small></button>
+                        <button type="button" class="agent-library-use" [disabled]="agent.busy() || generate3d.busy()" [title]="item.prompt || t(agentActionTitle(item.action))" (click)="useLibraryPrompt(item)"><span>{{ item.builtIn ? t(item.title) : item.title }}</span><small>{{ t(agentActionTitle(item.action)) }}</small></button>
                         <button type="button" class="icon-only destructive" [title]="t('Remove prompt')" [attr.aria-label]="t('Remove prompt')" (click)="removeAgentPrompt(item)"><span class="destructive-icon alone" aria-hidden="true"></span></button>
                       </li>
                     } @empty {
@@ -848,9 +882,24 @@
             </div>
             <div class="agent-footer">
               @if (agent3d()) {
+                @if (generate3d.drawings(); as drawings) {
+                  @if (drawings.length) {
+                    <div class="agent-drawings">
+                      <h4>{{ t("References drawn by the model") }}</h4>
+                      <ul>
+                        @for (drawing of drawings; track $index) {
+                          <li><a [href]="drawing.image" [download]="drawingFile(drawing.name, $index)" [title]="t('Download') + ': ' + t(drawing.name)"><img [src]="drawing.image" [alt]="t(drawing.name)" /><span>{{ t(drawing.name) }}</span></a></li>
+                        }
+                      </ul>
+                    </div>
+                  }
+                }
+                @if (!generate3d.busy() && generate3d.record()?.answers?.length) {
+                  <div class="panel-buttons one"><button type="button" (click)="saveGeneration()" [title]="t('A file with the pictures and the answers of the model, to look into a result that went wrong')">{{ t("Save the generation data") }}</button></div>
+                }
                 @if (generate3d.busy()) {
                   <div class="agent-progress" role="progressbar" [attr.aria-valuetext]="t(generate3dPhases[generate3d.phase()])"><span></span></div>
-                  <p class="agent-status" aria-live="polite">{{ t(generate3dPhases[generate3d.phase()]) }}@if (generate3d.elapsed() > 2) { · {{ generate3d.elapsed() }} s}</p>
+                  <p class="agent-status" aria-live="polite">{{ t(generate3dPhases[generate3d.phase()]) }}{{ generate3dPassNote() }}@if (generate3d.elapsed() > 2) { · {{ generate3d.elapsed() }} s}</p>
                   @if (generate3dModelNote(); as note) {<p class="agent-status muted agent-model" aria-live="polite">{{ note }}</p>}
                 } @else if (generate3d.message(); as note) {
                   <p class="agent-status" [class.error]="!note.ok" aria-live="polite">{{ t(note.text) }}</p>
@@ -1861,7 +1910,7 @@
   #imageFile
   class="visually-hidden"
   type="file"
-  accept="image/png,image/jpeg,image/webp,image/svg+xml,.svg,.dxf,.ai,.pdf,.eps"
+  accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif,image/svg+xml,.svg,.dxf,.ai,.pdf,.eps"
   (change)="imageInput($event)"
 /><input
   #projectFile
@@ -2970,4 +3019,11 @@
         }
         @if (badgeLicence.note) {<p class="account-detail">{{ badgeLicence.note }}</p>}
         <button class="licence-types" (click)="openReading('plans')">{{ t("See other licences") }}</button>
+</ng-template>
+<ng-template #object3dEntry let-entry>
+  <button [disabled]="entry.disabled" [class.destructive]="entry.destructive" [attr.role]="entry.checked === undefined ? null : 'menuitemcheckbox'" [attr.aria-checked]="entry.checked ?? null" (click)="modelingView?.runMenu(entry.id)">
+    @if (entry.destructive) {<span class="destructive-icon" aria-hidden="true"></span>}
+    @if (entry.checked !== undefined) {<span aria-hidden="true">{{ entry.checked ? "✓" : "○" }}</span>}
+    {{ entry.named ? entry.label : t(entry.label) }}@if (entry.shortcut) {<kbd>{{ entry.shortcut }}</kbd>}
+  </button>
 </ng-template>

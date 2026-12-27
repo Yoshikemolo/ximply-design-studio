@@ -1,5 +1,6 @@
 import type { Layer, Point } from "./document";
 import type { Outline3D } from "./scene3d";
+import { type CurvePath, flatten, worldPoint } from "./curves";
 import { layerContours } from "./selection-area";
 
 /** Drawings of the page as the start of 3D pieces: outlines to thicken, profiles to turn and paths to follow (ADR-0043). */
@@ -13,8 +14,28 @@ export interface DrawingScale {
 interface Contour { points: Point[]; closed: boolean }
 const CLOSE = 0.01;
 
-function contoursOf(layers: readonly Layer[]): Contour[] {
-  return layers.filter((layer) => ["rectangle", "ellipse", "path"].includes(layer.kind) && !layer.guide && !layer.dimension && !layer.collapsed).flatMap(layerContours).map(({ points, closed }) => {
+/** Whether a segment runs straight from one anchor to the next: its handles lie on the line between them. */
+function straight(a: Point, out: Point, into: Point, b: Point): boolean {
+  const dx = b.x - a.x, dy = b.y - a.y, size = Math.hypot(dx, dy);
+  if (size <= CLOSE) return false;
+  return [out, into].every((p) => {
+    const along = ((p.x - a.x) * dx + (p.y - a.y) * dy) / size, off = ((p.x - a.x) * dy - (p.y - a.y) * dx) / size;
+    return Math.abs(off) <= CLOSE && along >= -CLOSE && along <= size + CLOSE;
+  });
+}
+/** The points of a path: those of its curves, and only the anchors where it runs straight, so that a piece gets no faces it does not need. */
+function sampled(path: CurvePath): Point[] {
+  const { nodes, closed } = path, points: Point[] = nodes.length ? [nodes[0].point] : [];
+  for (let i = 0; i < (closed ? nodes.length : nodes.length - 1); i++) {
+    const a = nodes[i], b = nodes[(i + 1) % nodes.length];
+    if (straight(a.point, a.outgoing, b.incoming, b.point)) points.push(b.point); else points.push(...flatten({ nodes: [a, b], closed: false }).slice(1));
+  }
+  return points;
+}
+/** `dense` keeps points along straight stretches too, for the paths of tubes, which are rounded between their points. */
+function contoursOf(layers: readonly Layer[], dense = false): Contour[] {
+  const contours = (layer: Layer): Contour[] => layer.curves && !dense ? layer.curves.map((path) => ({ points: sampled(path).map((p) => worldPoint(layer, p)), closed: path.closed })) : layerContours(layer);
+  return layers.filter((layer) => ["rectangle", "ellipse", "path"].includes(layer.kind) && !layer.guide && !layer.dimension && !layer.collapsed).flatMap(contours).map(({ points, closed }) => {
     const clean = points.filter((point, index) => !index || Math.hypot(point.x - points[index - 1].x, point.y - points[index - 1].y) > CLOSE);
     const first = clean[0], last = clean.at(-1);
     const meets = clean.length > 3 && Math.hypot(first.x - last!.x, first.y - last!.y) <= CLOSE;
@@ -83,7 +104,7 @@ function rightHalf(points: readonly Point[], closed: boolean): Point[] {
 }
 /** The first contour as a path in space, standing as it is drawn. */
 export function drawingPath(layers: readonly Layer[], place: DrawingScale, limit = 400): { path: number[]; closed: boolean } | null {
-  const [contour] = contoursOf(layers);
+  const [contour] = contoursOf(layers, true);
   if (!contour) return null;
   const points = placed(contour.points, place), step = Math.max(1, Math.ceil(points.length / limit));
   const kept = points.filter((_, index) => index % step === 0 || (!contour.closed && index === points.length - 1));

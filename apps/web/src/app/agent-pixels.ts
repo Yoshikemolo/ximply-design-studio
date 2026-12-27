@@ -24,6 +24,11 @@ export class AgentPixelsService {
     const compact = canvas.toDataURL("image/webp", 0.95);
     return compact.startsWith("data:image/webp") ? compact : png;
   }
+  /** A picture without transparency that stays in the document, as light as a photograph. */
+  photo(picture: Pixels): string {
+    const { canvas } = this.draw(picture), light = canvas.toDataURL("image/webp", 0.9);
+    return light.startsWith("data:image/webp") ? light : canvas.toDataURL("image/png");
+  }
   /** A region of a picture at another size; what lies past its edges is see-through. */
   resize(picture: Pixels, width: number, height: number, from: Box = { x: 0, y: 0, width: picture.width, height: picture.height }): Pixels {
     const context = this.canvas(width, height);

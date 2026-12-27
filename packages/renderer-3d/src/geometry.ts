@@ -1,6 +1,10 @@
 import { Lattice3D, deformPoints, subdivide } from '../../domain/src/ffd3d';
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import type { ModifierOptions } from '../../domain/src/modifiers3d';
+import type { PolyMesh } from '../../domain/src/polymesh3d';
+import { modifiedGeometry, modifiedMesh } from './modified';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as THREE from 'three';
+import { mendCaps } from '../../domain/src/cap-repair3d';
 import { Mesh3D, Node3D, Outline3D, Shape3D } from '../../domain/src/scene3d';
 import { packNumbers, unpackFloats, unpackIndices } from '../../domain/src/space3d';
 
@@ -26,6 +30,24 @@ function drawnUvs(outlines: readonly Outline3D[], depth: number): THREE.UVGenera
     },
   };
 }
+/**
+ * A drawing given depth. A bevel larger than a corner or a tip allows makes the outline run back over
+ * itself and leaves gaps in the flat caps: such an outline is untangled and closed again (SC-0175).
+ */
+function extruded(outline: Outline3D, options: THREE.ExtrudeGeometryOptions): THREE.BufferGeometry {
+  const geometry = new THREE.ExtrudeGeometry(outlineShape(outline), options), position = geometry.getAttribute('position'), uv = geometry.getAttribute('uv');
+  const mended = options.bevelEnabled ? mendCaps(position.array, Uint32Array.from({ length: position.count }, (_, i) => i)) : null;
+  if (!mended) return geometry;
+  const { indices, from } = mended, points = Float32Array.from({ length: indices.length * 3 }, (_, i) => mended.positions[indices[Math.floor(i / 3)] * 3 + (i % 3)]), uvs = new Float32Array(indices.length * 2);
+  from.forEach((was, triangle) => {
+    const at = triangle * 3, top = was < 0 ? options.UVGenerator!.generateTopUV(geometry, Array.from(points.subarray(at * 3, at * 3 + 9)), 0, 1, 2) : null;
+    for (let k = 0; k < 3; k++) { uvs[(at + k) * 2] = top ? top[k].x : uv.getX(was * 3 + k); uvs[(at + k) * 2 + 1] = top ? top[k].y : uv.getY(was * 3 + k); }
+  });
+  geometry.dispose();
+  const closed = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(points, 3)).setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  closed.computeVertexNormals();
+  return closed;
+}
 /** A box whose corners are pushed onto a sphere: even faces all over, the best start for sculpting. */
 function quadSphere(radius: number, segments: number): THREE.BufferGeometry {
   const geometry = new THREE.BoxGeometry(2, 2, 2, segments, segments, segments), at = geometry.getAttribute('position'), p = new THREE.Vector3();
@@ -39,10 +61,29 @@ function quadSphere(radius: number, segments: number): THREE.BufferGeometry {
   }
   return geometry;
 }
+/** A disc over one end of a tube, on the corners of the ring there; way says whether it faces along the path or back. */
+function tubeEnd(tube: THREE.TubeGeometry, sides: number, ring: number, way: 1 | -1): THREE.BufferGeometry {
+  const at = tube.getAttribute('position'), tangent = tube.tangents[ring], middle = tube.parameters.path.getPointAt(ring / tube.parameters.tubularSegments);
+  const positions = [middle.x, middle.y, middle.z], uvs = [0.5, 0.5], index: number[] = [];
+  for (let i = 0; i <= sides; i++) {
+    const corner = ring * (sides + 1) + i, angle = (i / sides) * 2 * Math.PI;
+    positions.push(at.getX(corner), at.getY(corner), at.getZ(corner));
+    uvs.push(0.5 + Math.cos(angle) / 2, 0.5 + Math.sin(angle) / 2);
+    if (i < sides) index.push(0, ...(way > 0 ? [i + 2, i + 1] : [i + 1, i + 2]));
+  }
+  const normals = Array.from({ length: sides + 2 }, () => [tangent.x * way, tangent.y * way, tangent.z * way]).flat();
+  const float = (values: number[], width: number) => new THREE.Float32BufferAttribute(values, width);
+  return new THREE.BufferGeometry().setAttribute('position', float(positions, 3)).setAttribute('normal', float(normals, 3)).setAttribute('uv', float(uvs, 2)).setIndex(index);
+}
 function sweep(shape: Extract<Shape3D, { type: 'sweep' }>): THREE.BufferGeometry {
   const points = Array.from({ length: shape.path.length / 3 }, (_, i) => new THREE.Vector3(shape.path[i * 3], shape.path[i * 3 + 1], shape.path[i * 3 + 2]));
   const curve = points.length === 2 ? new THREE.LineCurve3(points[0], points[1]) : new THREE.CatmullRomCurve3(points, shape.closed, 'centripetal');
-  if (shape.section.length < 6) return new THREE.TubeGeometry(curve, shape.segments, shape.radius, shape.sides, shape.closed && points.length > 2);
+  if (shape.section.length < 6) {
+    const closed = shape.closed && points.length > 2, tube = new THREE.TubeGeometry(curve, shape.segments, shape.radius, shape.sides, closed);
+    if (closed) return tube;
+    // Three.js leaves the ends of a tube open; a disc closes each, so that it is solid.
+    return mergeGeometries([tube, tubeEnd(tube, shape.sides, 0, -1), tubeEnd(tube, shape.sides, shape.segments, 1)]);
+  }
   return new THREE.ExtrudeGeometry(outlineShape({ points: shape.section, holes: [] }), { steps: shape.segments, extrudePath: curve, bevelEnabled: false });
 }
 /** A profile in the direction that leaves the outside of the turned body out, whichever way it was drawn. */
@@ -75,10 +116,13 @@ export function buildShape(shape: Shape3D, meshes: readonly Mesh3D[]): THREE.Buf
     case 'plane': return new THREE.PlaneGeometry(shape.width, shape.height, shape.segments, shape.segments);
     case 'extrude': {
       const bevel = Math.min(shape.bevel, shape.depth / 2), depth = shape.depth - bevel * 2;
-      const geometry = new THREE.ExtrudeGeometry(shape.outlines.map(outlineShape), {
+      const options: THREE.ExtrudeGeometryOptions = {
         depth, steps: 1, curveSegments: 1, bevelEnabled: bevel > 0 && shape.bevelSegments > 0, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: shape.bevelSegments,
         UVGenerator: drawnUvs(shape.outlines, shape.depth),
-      });
+      };
+      // Each outline on its own, so that one beyond repair does not keep the others from it.
+      const pieces = shape.outlines.map((outline) => extruded(outline, options)), geometry = pieces.length === 1 ? pieces[0] : pieces.length ? mergeGeometries(pieces) : new THREE.ExtrudeGeometry([], options);
+      if (pieces.length > 1) for (const piece of pieces) piece.dispose();
       // The middle of the thickness is where the drawing was.
       return geometry.translate(0, 0, -depth / 2);
     }
@@ -116,14 +160,18 @@ export function bendGeometry(source: THREE.BufferGeometry, lattice: Lattice3D): 
   geometry.computeVertexNormals();
   return geometry;
 }
-/** The geometry of a shape, bent by its deformation if it has one, in the coordinates of the shape. */
-export function shapeGeometry(node: Pick<Node3D, 'shape' | 'deform'>, meshes: readonly Mesh3D[]): THREE.BufferGeometry {
-  const geometry = buildShape(node.shape!, meshes);
-  return node.deform ? bendGeometry(geometry, node.deform) : geometry;
+/** The geometry of a shape, bent by its deformation and changed by its modifiers if it has them, in the coordinates of the shape. */
+export function shapeGeometry(node: Pick<Node3D, 'shape' | 'deform' | 'modifiers'>, meshes: readonly Mesh3D[], final = false): THREE.BufferGeometry {
+  const bent = () => { const geometry = buildShape(node.shape!, meshes); return node.deform ? bendGeometry(geometry, node.deform) : geometry; };
+  return modifiedGeometry(node, meshes, final, bent) ?? bent();
+}
+/** A piece as points and faces, with its deformation and as many of its modifiers as asked, and why the last one could not act. */
+export function shapePolygons(node: Pick<Node3D, 'shape' | 'deform' | 'modifiers'>, meshes: readonly Mesh3D[], options: readonly ModifierOptions[]): { mesh: PolyMesh; why: string } {
+  return modifiedMesh(node, meshes, options, () => shapeGeometry({ shape: node.shape, deform: node.deform }, meshes));
 }
 /** The geometry of a piece about its insertion point. */
-export function nodeGeometry(node: Pick<Node3D, 'shape' | 'pivot' | 'smooth' | 'deform'>, meshes: readonly Mesh3D[]): THREE.BufferGeometry {
-  let geometry = shapeGeometry(node, meshes);
+export function nodeGeometry(node: Pick<Node3D, 'shape' | 'pivot' | 'smooth' | 'deform' | 'modifiers'>, meshes: readonly Mesh3D[], final = false): THREE.BufferGeometry {
+  let geometry = shapeGeometry(node, meshes, final);
   if (node.smooth === false) {
     const flat = geometry.index ? geometry.toNonIndexed() : geometry;
     if (flat !== geometry) geometry.dispose();

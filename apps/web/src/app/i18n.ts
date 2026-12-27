@@ -1503,6 +1503,7 @@ const ES: Record<string, string> = {
   "Vector results are not available when the context holds pictures.": "Los resultados vectoriales no están disponibles cuando el contexto contiene imágenes.",
   "Vector results are not available when the context holds pictures": "Los resultados vectoriales no están disponibles cuando el contexto contiene imágenes",
   "Recolour the drawing": "Recolorear el dibujo",
+  "Image to 3D generation": "Generación de imagen a 3D",
   "Search prompts": "Buscar prompts",
   "No prompt matches these words.": "Ningún prompt coincide con estas palabras.",
   "No saved prompts.": "No hay prompts guardados.",
@@ -1591,6 +1592,12 @@ const ES: Record<string, string> = {
   "This provider has no data option to choose": "Este proveedor no tiene una opción de datos que elegir",
   "OpenRouter has no company for this result under the private option, so it was not passed on. You can change the option in Settings > External tokens.": "OpenRouter no tiene ninguna empresa para este resultado con la opción privada, así que no se ha reenviado. Puedes cambiar la opción en Ajustes > Tokens externos.",
 };
-export function translate(key: string, locale: string) {
+/** Between a text of the catalogs and the name that takes the place of {name} in it. */
+const NAMED = "\u0001";
+/** A text that says a name given by the person: the text is translated where it is shown, the name never is. */
+export const withName = (key: string, name: string): string => `${key}${NAMED}${name}`;
+export function translate(key: string, locale: string): string {
+  const cut = key.indexOf(NAMED);
+  if (cut >= 0) return translate(key.slice(0, cut), locale).replace("{name}", () => key.slice(cut + 1));
   return locale === "es" ? (ES[key] ?? ES_3D[key] ?? ES_GENERATE_3D[key] ?? key) : key;
 }

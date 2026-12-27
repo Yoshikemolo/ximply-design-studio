@@ -8,9 +8,11 @@ import binascii
 import math
 import re
 import struct
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
+
+from .material_graph import valid_graph
 
 MAX_VERTICES = 2_000_000
 
@@ -238,7 +240,18 @@ class MeshBody(Strict):
     mesh: Identity
 
 
-BodyShape = Annotated[BoxBody | SphereBody | CylinderBody | ConeBody | TorusBody | MeshBody, Field(discriminator='type')]
+class PartBody(Strict):
+    """The exact solid of a list of features of its own, built apart and then placed."""
+    type: Literal['part']
+    features: Annotated[list['Feature'], Field(min_length=1, max_length=200)]
+
+    @model_validator(mode='after')
+    def in_order(self):
+        check_features(self.features)
+        return self
+
+
+BodyShape = Annotated[BoxBody | SphereBody | CylinderBody | ConeBody | TorusBody | MeshBody | PartBody, Field(discriminator='type')]
 
 
 class FeatureBase(Strict):
@@ -341,6 +354,37 @@ Feature = Annotated[
     Field(discriminator='type'),
 ]
 MAX_FEATURES = 200
+# How deep parts may be used inside parts, and how many features a part may hold with all of those.
+MAX_PART_DEPTH = 8
+MAX_PART_FEATURES = 1000
+PartBody.model_rebuild()
+BodyFeature.model_rebuild()
+
+
+def check_features(features) -> None:
+    """Distinct features, and an edge query that names an earlier one."""
+    seen: set[str] = set()
+    for feature in features:
+        if feature.id in seen:
+            raise ValueError('Identities of features must be unique')
+        if isinstance(feature, (FilletFeature, ChamferFeature)) and isinstance(feature.edges, FeatureEdges) and feature.edges.feature not in seen:
+            raise ValueError('An edge query names a feature that does not come before it')
+        seen.add(feature.id)
+
+
+def inner_parts(features) -> list[PartBody]:
+    return [feature.shape for feature in features if isinstance(feature, BodyFeature) and isinstance(feature.shape, PartBody)]
+
+
+def part_size(features) -> tuple[int, int]:
+    """How many lists of features lie one inside another, and how many features they hold in all."""
+    inner = [part_size(shape.features) for shape in inner_parts(features)]
+    return 1 + max((depth for depth, _ in inner), default=0), len(features) + sum(count for _, count in inner)
+
+
+def feature_meshes(features) -> list[str]:
+    own = [feature.shape.mesh for feature in features if isinstance(feature, BodyFeature) and isinstance(feature.shape, MeshBody)]
+    return own + [mesh for shape in inner_parts(features) for mesh in feature_meshes(shape.features)]
 
 
 class Part(Strict):
@@ -354,17 +398,14 @@ class Part(Strict):
         """Distinct features, an edge query that names an earlier one, and a rollback inside the list."""
         if self.rollback > len(self.features):
             raise ValueError('The rollback mark is past the last feature')
-        seen: set[str] = set()
-        for feature in self.features:
-            if feature.id in seen:
-                raise ValueError('Identities of features must be unique')
-            if isinstance(feature, (FilletFeature, ChamferFeature)) and isinstance(feature.edges, FeatureEdges) and feature.edges.feature not in seen:
-                raise ValueError('An edge query names a feature that does not come before it')
-            seen.add(feature.id)
+        check_features(self.features)
+        depth, count = part_size(self.features)
+        if depth > MAX_PART_DEPTH or count > MAX_PART_FEATURES:
+            raise ValueError('The part holds too many parts inside it')
         return self
 
     def meshes(self) -> list[str]:
-        return [self.mesh, *(feature.shape.mesh for feature in self.features if isinstance(feature, BodyFeature) and isinstance(feature.shape, MeshBody))]
+        return [self.mesh, *feature_meshes(self.features)]
 
 
 Shape = Annotated[Box | Sphere | QuadSphere | IcoSphere | Cylinder | Torus | Capsule | Plane | Extrude | Lathe | Sweep | MeshShape | Part, Field(discriminator='type')]
@@ -394,6 +435,69 @@ class Camera(Strict):
     far: Annotated[Real, Field(ge=1e-3, le=1e7)]
 
 
+class Lattice(Strict):
+    """A free-form deformation kept apart from the shape (SC-0186), mirrored from packages/domain/src/ffd3d.ts."""
+    kind: Literal['ffd2', 'ffd3', 'ffd4', 'box']
+    count: Annotated[list[whole(2, 10)], Field(min_length=3, max_length=3)]
+    min: Vector
+    max: Vector
+    points: Annotated[list[Coordinate], Field(min_length=24, max_length=3000)]
+    subdivide: whole(0, 3)
+    on: Flag
+
+    @model_validator(mode='after')
+    def holds_together(self):
+        if any(high <= low for low, high in zip(self.min, self.max)) or len(self.points) != math.prod(self.count) * 3:
+            raise ValueError('A deformation needs a box with room and one point for each of its counts')
+        if self.kind != 'box' and any(count != int(self.kind[3:]) for count in self.count):
+            raise ValueError('The counts are not those of the kind of deformation')
+        return self
+
+
+class Subdivide(Strict):
+    how: Literal['subdivide']
+    levels: whole(0, 6)
+    smooth: Flag
+    angle: Annotated[Real, Field(ge=0, le=180)] | None = Field(...)
+    corners: Flag
+    limit: Flag
+
+
+class Collapse(Strict):
+    how: Literal['simplify']
+    by: Literal['collapse']
+    ratio: Annotated[Real, Field(gt=0, le=1)]
+    symmetry: Literal['x', 'y', 'z'] | None = Field(...)
+    triangulate: Flag
+
+
+class Unsubdivide(Strict):
+    how: Literal['simplify']
+    by: Literal['unsubdivide']
+    iterations: whole(1, 20)
+
+
+class Planar(Strict):
+    how: Literal['simplify']
+    by: Literal['planar']
+    angle: Annotated[Real, Field(ge=0, lt=90)]
+    all: Flag
+
+
+class Modifier(Strict):
+    """A change of the mesh kept apart from the shape (SC-0193), mirrored from packages/domain/src/modifiers3d.ts."""
+    id: Identity
+    on: Flag
+    options: Subdivide | Annotated[Collapse | Unsubdivide | Planar, Field(discriminator='by')]
+    render: whole(0, 6) | None = None
+
+    @model_validator(mode='after')
+    def only_a_subdivision_has_levels(self):
+        if self.render is not None and not isinstance(self.options, Subdivide):
+            raise ValueError('Only a subdivision has levels for the render')
+        return self
+
+
 class Node(Strict):
     id: Identity
     name: Label
@@ -409,6 +513,21 @@ class Node(Strict):
     smooth: Flag | None = None
     light: Light | None = None
     camera: Camera | None = None
+    deform: Lattice | None = None
+    modifiers: Annotated[list[Modifier], Field(min_length=1, max_length=8)] | None = None
+
+    @field_validator('modifiers')
+    @classmethod
+    def one_name_each(cls, value: list[Modifier] | None) -> list[Modifier] | None:
+        if value and len({item.id for item in value}) != len(value):
+            raise ValueError('Two modifiers have the same name')
+        return value
+
+    @model_validator(mode='after')
+    def modifiers_need_a_shape(self):
+        if self.modifiers and self.shape is None:
+            raise ValueError('Only a piece with a shape has modifiers')
+        return self
 
     @field_validator('rotation')
     @classmethod
@@ -452,6 +571,9 @@ class Material(Strict):
     repeat: Annotated[list[Annotated[Real, Field(ge=0.001, le=1000)]], Field(min_length=2, max_length=2)]
     offset: Annotated[list[Annotated[Real, Field(ge=-1000, le=1000)]], Field(min_length=2, max_length=2)]
     turn: Annotated[Real, Field(ge=-360, le=360)]
+    thickness: Annotated[Real, Field(ge=0, le=100)] | None = None
+    unlit: Flag = False
+    graph: Annotated[dict[str, Any], BeforeValidator(valid_graph)] | None = None
 
 
 class Texture(Strict):
@@ -477,6 +599,39 @@ def packed(text: str) -> bytes:
     return data
 
 
+def numbers(text: str) -> tuple[int, ...]:
+    data = packed(text)
+    return struct.unpack(f'<{len(data) // 4}I', data)
+
+
+class Polygons(Strict):
+    """The faces a person edits, beside the triangles that draw them (ADR-0045)."""
+    points: str
+    sizes: str
+    corners: str
+    edges: str
+
+    @model_validator(mode='after')
+    def holds_together(self):
+        points = packed(self.points)
+        count, rest = divmod(len(points), 12)
+        if rest or count < 1 or count > MAX_VERTICES or not all(math.isfinite(value) for value, in struct.iter_unpack('<f', points)):
+            raise ValueError('Invalid points of a mesh')
+        sizes, corners, edges = (numbers(values) for values in (self.sizes, self.corners, self.edges))
+        if len(corners) > MAX_VERTICES * 6 or sum(sizes) != len(corners) or len(edges) % 2 or len(edges) // 2 > MAX_VERTICES:
+            raise ValueError('The faces and edges of a mesh do not form whole lists')
+        if max(corners, default=0) >= count or max(edges, default=0) >= count:
+            raise ValueError('A face or an edge names a point the mesh does not have')
+        start = 0
+        for size in sizes:
+            if size < 3 or len(set(corners[start:start + size])) != size:
+                raise ValueError('A face needs three different points or more')
+            start += size
+        if any(first == second for first, second in zip(edges[::2], edges[1::2])):
+            raise ValueError('An edge needs two different points')
+        return self
+
+
 class Mesh(Strict):
     id: Identity
     positions: str
@@ -485,14 +640,17 @@ class Mesh(Strict):
     uvs: str | None = None
     colors: str | None = None
     lines: str | None = None
+    polygons: Polygons | None = None
 
     @model_validator(mode='after')
     def holds_together(self):
         corners, rest = divmod(len(packed(self.positions)), 12)
         faces = packed(self.indices)
-        if rest or corners < 3 or corners > MAX_VERTICES or not faces or len(faces) % 12:
+        # Only a mesh of loose points or edges has nothing to draw as a surface.
+        bare = self.polygons is not None and not self.polygons.sizes and not rest and not corners and not faces
+        if not bare and (rest or corners < 3 or corners > MAX_VERTICES or not faces or len(faces) % 12):
             raise ValueError('Invalid stored geometry')
-        if max(index for index, in struct.iter_unpack('<I', faces)) >= corners:
+        if faces and max(index for index, in struct.iter_unpack('<I', faces)) >= corners:
             raise ValueError('A face names a corner the mesh does not have')
         for values, width in ((self.positions, 3), (self.normals, 3), (self.uvs, 2), (self.colors, 3)):
             if values is None:
