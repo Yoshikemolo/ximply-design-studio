@@ -1,4 +1,7 @@
 import { Lattice3D, deformPoints, subdivide } from '../../domain/src/ffd3d';
+import type { ModifierOptions } from '../../domain/src/modifiers3d';
+import type { PolyMesh } from '../../domain/src/polymesh3d';
+import { modifiedGeometry, modifiedMesh } from './modified';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as THREE from 'three';
 import { mendCaps } from '../../domain/src/cap-repair3d';
@@ -157,14 +160,18 @@ export function bendGeometry(source: THREE.BufferGeometry, lattice: Lattice3D): 
   geometry.computeVertexNormals();
   return geometry;
 }
-/** The geometry of a shape, bent by its deformation if it has one, in the coordinates of the shape. */
-export function shapeGeometry(node: Pick<Node3D, 'shape' | 'deform'>, meshes: readonly Mesh3D[]): THREE.BufferGeometry {
-  const geometry = buildShape(node.shape!, meshes);
-  return node.deform ? bendGeometry(geometry, node.deform) : geometry;
+/** The geometry of a shape, bent by its deformation and changed by its modifiers if it has them, in the coordinates of the shape. */
+export function shapeGeometry(node: Pick<Node3D, 'shape' | 'deform' | 'modifiers'>, meshes: readonly Mesh3D[], final = false): THREE.BufferGeometry {
+  const bent = () => { const geometry = buildShape(node.shape!, meshes); return node.deform ? bendGeometry(geometry, node.deform) : geometry; };
+  return modifiedGeometry(node, meshes, final, bent) ?? bent();
+}
+/** A piece as points and faces, with its deformation and as many of its modifiers as asked, and why the last one could not act. */
+export function shapePolygons(node: Pick<Node3D, 'shape' | 'deform' | 'modifiers'>, meshes: readonly Mesh3D[], options: readonly ModifierOptions[]): { mesh: PolyMesh; why: string } {
+  return modifiedMesh(node, meshes, options, () => shapeGeometry({ shape: node.shape, deform: node.deform }, meshes));
 }
 /** The geometry of a piece about its insertion point. */
-export function nodeGeometry(node: Pick<Node3D, 'shape' | 'pivot' | 'smooth' | 'deform'>, meshes: readonly Mesh3D[]): THREE.BufferGeometry {
-  let geometry = shapeGeometry(node, meshes);
+export function nodeGeometry(node: Pick<Node3D, 'shape' | 'pivot' | 'smooth' | 'deform' | 'modifiers'>, meshes: readonly Mesh3D[], final = false): THREE.BufferGeometry {
+  let geometry = shapeGeometry(node, meshes, final);
   if (node.smooth === false) {
     const flat = geometry.index ? geometry.toNonIndexed() : geometry;
     if (flat !== geometry) geometry.dispose();

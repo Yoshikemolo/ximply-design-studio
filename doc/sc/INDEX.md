@@ -195,3 +195,4 @@
 | [SC-0190 — Delete removes what is chosen in every workspace](SC-0190.md) |
 | [SC-0191 — Polylines drawn point by point in space](SC-0191.md) |
 | [SC-0192 — Remesh, retopology, subdivision surface and Decimate](SC-0192.md) |
+| [SC-0193 — Subdivision surface and Decimate as modifiers of a piece](SC-0193.md) |

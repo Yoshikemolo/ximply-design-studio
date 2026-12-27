@@ -8,6 +8,7 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { Camera3D, MapSlot, Material3D, Mesh3D, Node3D, Scene3D, Texture3D, View3D } from '../../domain/src/scene3d';
+import { acting } from '../../domain/src/modifiers3d';
 import { nodeGeometry } from './geometry';
 
 /**
@@ -18,7 +19,7 @@ import { nodeGeometry } from './geometry';
 const MAP_FIELDS: Record<MapSlot, keyof THREE.MeshPhysicalMaterial> = {
   color: 'map', normal: 'normalMap', roughness: 'roughnessMap', metalness: 'metalnessMap', occlusion: 'aoMap', emissive: 'emissiveMap', displacement: 'displacementMap', opacity: 'alphaMap',
 };
-interface Piece { object: THREE.Object3D; node: Node3D; mesh?: Mesh3D }
+interface Piece { object: THREE.Object3D; node: Node3D; mesh?: Mesh3D; modifiers: string }
 
 export class Stage {
   readonly scene = new THREE.Scene();
@@ -84,10 +85,15 @@ export class Stage {
     this.caster.shadow.bias = -0.0004;
     this.scene.add(this.catcher, this.caster, this.caster.target);
   }
+  /** Shows the levels of the final picture, as the page, files and the Rendered view do (SC-0193). */
+  final = false;
+  /** A piece shown without its modifiers while its mesh is edited, when they are too heavy to follow a drag. */
+  bare: string | null = null;
+  private modifiersOf(node: Node3D): string { return node.id === this.bare ? '' : JSON.stringify(acting(node.modifiers, this.final)); }
   private place(node: Node3D, mesh: Mesh3D | undefined, scene: Scene3D, piece?: Piece): void {
-    const before = piece?.node;
+    const before = piece?.node, modifiers = node.modifiers ? this.modifiersOf(node) : '';
     let object = piece?.object;
-    const same = before && before.shape === node.shape && before.light === node.light && before.camera === node.camera && before.pivot === node.pivot && before.smooth === node.smooth && before.deform === node.deform && piece!.mesh === mesh;
+    const same = before && before.shape === node.shape && before.light === node.light && before.camera === node.camera && before.pivot === node.pivot && before.smooth === node.smooth && before.deform === node.deform && piece!.mesh === mesh && piece!.modifiers === modifiers;
     if (!same) {
       const children = object ? object.children.filter((child) => child.userData['piece']) : [];
       const fresh = this.make(node, scene);
@@ -104,11 +110,11 @@ export class Stage {
     this.dress(object!, node);
     const parent = (node.parent && this.object(node.parent)) || this.root;
     if (object!.parent !== parent) parent.add(object!);
-    this.pieces.set(node.id, { object: object!, node, mesh });
+    this.pieces.set(node.id, { object: object!, node, mesh, modifiers });
   }
   private make(node: Node3D, scene: Scene3D): THREE.Object3D {
     if (node.shape) {
-      const mesh = new THREE.Mesh(nodeGeometry(node, scene.meshes), this.plain);
+      const mesh = new THREE.Mesh(nodeGeometry(node.id === this.bare ? { ...node, modifiers: undefined } : node, scene.meshes, this.final), this.plain);
       mesh.castShadow = mesh.receiveShadow = true;
       return mesh;
     }
@@ -324,6 +330,7 @@ export class SceneCamera {
   /** A PNG by default; a quick WebP while the picture changes many times a second. */
   async picture(scene: Scene3D, width: number, height: number, quick = false, ink?: PageInk): Promise<string> {
     const renderer = (this.renderer ??= makeRenderer()), stage = (this.stage ??= new Stage());
+    stage.final = true;
     stage.update(scene);
     await stage.ready();
     this.draw(scene, width, height, ink);
@@ -336,7 +343,9 @@ export class SceneCamera {
    * encoded or decoded between frames. Textures still loading appear on a later frame.
    */
   live(scene: Scene3D, width: number, height: number, ink?: PageInk): HTMLCanvasElement {
-    (this.stage ??= new Stage()).update(scene);
+    const stage = (this.stage ??= new Stage());
+    stage.final = true;
+    stage.update(scene);
     const source = this.draw(scene, width, height, ink), copy = (this.copy ??= document.createElement('canvas'));
     if (copy.width !== source.width || copy.height !== source.height) { copy.width = source.width; copy.height = source.height; }
     const context = copy.getContext('2d')!;

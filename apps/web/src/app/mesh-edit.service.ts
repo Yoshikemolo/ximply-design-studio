@@ -6,6 +6,7 @@ import { Mesh3D, Node3D, Scene3D, Shape3D, Vec3, freeName, nodeOf, pruneScene, r
 import { Matrix4, unpackFloats, unpackIndices } from "../../../../packages/domain/src/space3d";
 import type { PickMode } from "../../../../packages/domain/src/select3d";
 import { DrawTarget, drawTo, faceAround } from "../../../../packages/domain/src/poly-draw3d";
+import { acting } from "../../../../packages/domain/src/modifiers3d";
 import type { MeshEdit3D } from "../../../../packages/renderer-3d/src/edit-view";
 import type { PenTarget } from "../../../../packages/renderer-3d/src/viewport";
 import { ModelingService } from "./modeling.service";
@@ -93,16 +94,6 @@ export class MeshEditService {
   }
 
   // ---- Going in and out ---------------------------------------------------------------------------
-  /** The active piece as points and faces, or a message that says why its mesh cannot be changed. */
-  async meshToChange(): Promise<{ node: Node3D; mesh: PolyMesh; loses: boolean } | null> {
-    const node = this.modeling.active(), scene = this.modeling.layer()?.scene3d, stop = (why: string) => { this.modeling.message.set(why); return null; };
-    if (!node?.shape || !scene) return stop("Choose a piece with a shape to edit its mesh.");
-    if (node.locked) return stop("Unlock the piece to edit its mesh.");
-    if (node.deform) return stop("Apply or remove the free-form deformation to edit the mesh.");
-    await this.load(node.shape);
-    const now = this.modeling.layer()?.scene3d, mesh = this.modeling.active()?.id === node.id && now && this.meshOf(now, node.shape);
-    return mesh ? { node, mesh, loses: this.loses(scene, node) } : null;
-  }
   /** Starts to edit the active piece, or asks first when its colours or its texture would be lost. */
   async enter(sure = false): Promise<boolean> {
     const node = this.modeling.active(), scene = this.modeling.layer()?.scene3d;
@@ -130,7 +121,7 @@ export class MeshEditService {
   }
   toggle(): void { this.drawing.set(false); if (this.modeling.editId() && this.node()) this.leave(); else void this.enter(); }
   /** The model of points and faces has no texture coordinates nor colours of points yet (ADR-0045). */
-  private loses(scene: Scene3D, node: Node3D): boolean {
+  loses(scene: Scene3D, node: Node3D): boolean {
     const shape = node.shape!, mesh = shape.type === "mesh" ? scene.meshes.find((item) => item.id === shape.mesh) : undefined, material = scene.materials.find((item) => item.id === node.material);
     if (mesh?.polygons) return false;
     return !!mesh?.uvs || !!mesh?.colors || Object.values(material?.maps ?? {}).some(Boolean);
@@ -168,12 +159,13 @@ export class MeshEditService {
   // ---- Changing -----------------------------------------------------------------------------------
   /** The scene with a mesh in the place of the shape being edited. */
   private withMesh(mesh: PolyMesh): { scene: Scene3D; stored: Mesh3D } | null { const id = this.modeling.editId(); return id ? this.sceneWith(id, mesh) : null; }
-  sceneWith(id: string, mesh: PolyMesh): { scene: Scene3D; stored: Mesh3D } | null {
+  /** The same for any piece. When `alone`, its deformation and its modifiers are in the mesh already. */
+  sceneWith(id: string, mesh: PolyMesh, alone = false): { scene: Scene3D; stored: Mesh3D } | null {
     const scene = this.modeling.layer()?.scene3d;
     if (!scene) return null;
     const stored = packPolyMesh(crypto.randomUUID(), mesh);
     this.remember(stored.id, mesh);
-    return { stored, scene: { ...scene, meshes: [...scene.meshes, stored], nodes: scene.nodes.map((node) => (node.id === id ? { ...node, shape: { type: "mesh", mesh: stored.id } } : node)) } };
+    return { stored, scene: { ...scene, meshes: [...scene.meshes, stored], nodes: scene.nodes.map((node) => { if (node.id !== id) return node; const next: Node3D = { ...node, shape: { type: "mesh", mesh: stored.id } }; if (alone) { delete next.deform; delete next.modifiers; } return next; }) } };
   }
   private keep(mesh: PolyMesh, choice: EditChoice): boolean {
     this.stopFrame();
@@ -357,6 +349,7 @@ export class MeshEditService {
       if (!node?.shape) return false;
       if (node.locked) return say("Unlock the piece to edit its mesh.");
       if (node.deform) return say("Apply or remove the free-form deformation to edit the mesh.");
+      if (acting(node.modifiers, false).length) return say("Apply or turn off the modifiers of the piece first.");
       if (this.loses(start, node)) return say("Deleting parts of this piece would lose its texture or its colours. Open Edit the mesh to accept it first.");
       await this.load(node.shape);
       const mesh = this.meshOf(start, node.shape);

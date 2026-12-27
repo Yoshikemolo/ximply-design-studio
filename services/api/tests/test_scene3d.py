@@ -186,6 +186,26 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(stored['layers'][0]['scene3d']['meshes'][0]['indices'], FIXTURE['meshes'][0]['indices'])
         self.assertEqual(restore_resources(stored, lambda name: resources[name]), document)
 
+    def test_a_deformation_and_modifiers_are_checked_as_in_the_editor(self):
+        at = next(i for i, node in enumerate(FIXTURE['nodes']) if node.get('shape'))
+        bare = next(i for i, node in enumerate(FIXTURE['nodes']) if not node.get('shape'))
+        lattice = {'kind': 'ffd2', 'count': [2, 2, 2], 'min': [0, 0, 0], 'max': [1, 1, 1], 'points': [0.5] * 24, 'subdivide': 0, 'on': True}
+        divide = {'id': 'a', 'on': True, 'render': 2, 'options': {'how': 'subdivide', 'levels': 1, 'smooth': True, 'angle': None, 'corners': False, 'limit': True}}
+        collapse = {'id': 'b', 'on': False, 'options': {'how': 'simplify', 'by': 'collapse', 'ratio': 0.5, 'symmetry': None, 'triangulate': False}}
+        planar = {'id': 'c', 'on': True, 'options': {'how': 'simplify', 'by': 'planar', 'angle': 5, 'all': False}}
+        back = {'id': 'd', 'on': True, 'options': {'how': 'simplify', 'by': 'unsubdivide', 'iterations': 2}}
+        scene = Scene.model_validate(changed(lambda s: s['nodes'][at].update(deform=lattice, modifiers=[divide, collapse, planar, back])))
+        kept = scene.model_dump(exclude_unset=True)['nodes'][at]
+        self.assertEqual((kept['deform'], kept['modifiers']), (lattice, [divide, collapse, planar, back]))
+        wrong = [{'deform': {**lattice, 'points': [0.5] * 27}}, {'deform': {**lattice, 'max': [1, 0, 1]}}, {'deform': {**lattice, 'kind': 'ffd3'}}, {'modifiers': []}, {'modifiers': [divide, divide]},
+                 {'modifiers': [{**planar, 'render': 1}]}, {'modifiers': [{**divide, 'render': 7}]}, {'modifiers': [{**divide, 'other': 1}]}, {'modifiers': [{**collapse, 'options': {**collapse['options'], 'ratio': 0}}]},
+                 {'modifiers': [{**planar, 'options': {**planar['options'], 'angle': 90}}]}, {'modifiers': [{**planar, 'id': f'm{i}'} for i in range(9)]}]
+        for fields in wrong:
+            with self.subTest(fields=fields), self.assertRaises(ValidationError):
+                Scene.model_validate(changed(lambda s, fields=fields: s['nodes'][at].update(fields)))
+        with self.assertRaises(ValidationError):
+            Scene.model_validate(changed(lambda s: s['nodes'][bare].update(modifiers=[divide])))
+
     def test_polygons_of_a_mesh_are_checked_as_in_the_editor(self):
         def pack(kind, *values):
             return base64.b64encode(struct.pack(f'<{len(values)}{kind}', *values)).decode()

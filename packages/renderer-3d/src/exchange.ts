@@ -23,6 +23,7 @@ export const MAX_IMPORT = 100_000_000;
 async function readied(scene: Scene3D, ids?: readonly string[]): Promise<{ root: THREE.Group; done: () => void }> {
   const stage = new Stage(), hidden = new Set(scene.nodes.filter((node) => !node.visible).map((node) => node.id));
   for (const node of scene.nodes) if (node.parent && hidden.has(node.parent)) hidden.add(node.id);
+  stage.final = true;
   stage.update(scene);
   await stage.ready();
   stage.scene.updateMatrixWorld(true);

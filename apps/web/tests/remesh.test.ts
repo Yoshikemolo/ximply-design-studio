@@ -65,6 +65,67 @@ describe('Remesh tools', () => {
     expect([again.tool()?.why, again.tool()?.result, shape(modeling).type, again.apply()]).toEqual(['The size must be more than zero.', null, 'box', false]);
     again.simplifyBy('planar');
   });
+  it('stay as modifiers that are adjusted, turned off, moved, applied and removed', async () => {
+    const { editor, modeling, edit, again } = workspace(), node = () => modeling.layer()!.scene3d!.nodes[0];
+    await again.open('subdivide');
+    await rest();
+    again.setRender(3);
+    expect(again.keep()).toBe(true);
+    expect([node().shape!.type, node().modifiers, validScene(modeling.scene())]).toMatchObject(['box', [{ on: true, render: 3, options: { how: 'subdivide', levels: 1 } }], true]);
+    // Adjusting begins from the shape, not from what the modifier made of it.
+    const id = node().modifiers![0].id;
+    await again.adjust(id);
+    await rest();
+    expect([again.tool()!.before.faces.length, again.tool()!.result!.faces.length]).toEqual([6, 24]);
+    again.patch({ levels: 2 });
+    await rest();
+    expect(again.keep()).toBe(true);
+    expect(node().modifiers).toMatchObject([{ id, options: { levels: 2 } }]);
+    // The next one acts on what the first leaves.
+    await again.open('simplify');
+    await rest();
+    expect(again.tool()!.before.faces.length).toBe(96);
+    again.keep();
+    expect(node().modifiers!.map((item) => item.options.how)).toEqual(['subdivide', 'simplify']);
+    modeling.changeModifiers('cube', (list) => [...list].reverse());
+    expect(node().modifiers!.map((item) => item.options.how)).toEqual(['simplify', 'subdivide']);
+    editor.undo();
+    expect(await modeling.applyModifier('cube', id)).toBe(true);
+    expect([node().shape!.type, node().modifiers!.length]).toEqual(['mesh', 1]);
+    modeling.changeModifiers('cube', () => []);
+    expect(node().modifiers).toBeUndefined();
+    await edit.enter();
+    expect(edit.mesh()!.faces.length).toBe(96);
+  });
+  it('leave the mesh free to be edited under its modifiers', async () => {
+    const { modeling, edit, again } = workspace();
+    await again.open('subdivide');
+    await rest();
+    again.keep();
+    await edit.enter();
+    edit.setKind('face');
+    edit.pickAll();
+    expect([edit.mesh()!.faces.length, edit.run('subdivide'), edit.mesh()!.faces.length]).toEqual([6, true, 24]);
+    expect(modeling.scene().nodes[0].modifiers).toHaveLength(1);
+  });
+  it('become part of the mesh when the piece is converted, and refuse booleans until then', async () => {
+    const { modeling, again } = workspace();
+    await again.open('subdivide');
+    await rest();
+    again.keep();
+    modeling.commit({ ...modeling.scene(), nodes: [...modeling.scene().nodes, newNode('other', 'Other', { shape: PRIMITIVES.sphere })] }, ['cube', 'other']);
+    await modeling.combine('union');
+    expect(modeling.message()).toBe('Apply or turn off the modifiers of the pieces first.');
+    expect(await modeling.convertToMesh(['cube'])).toBe(true);
+    expect([modeling.scene().nodes[0].modifiers, modeling.scene().nodes[0].shape!.type, modeling.scene().meshes.length]).toEqual([undefined, 'mesh', 1]);
+  });
+  it('do not keep levels that would be too many for the render', async () => {
+    const { again } = workspace({ shape: { ...PRIMITIVES.torus } });
+    await again.open('subdivide');
+    await rest();
+    again.setRender(6);
+    expect([again.keep(), again.tool()!.why]).toEqual([false, 'The levels of the render would make too many faces. Choose fewer.']);
+  });
   it('do not open on a locked piece', async () => {
     const { modeling, again } = workspace({ locked: true });
     expect([await again.open('simplify'), again.tool(), modeling.message()]).toEqual([false, null, 'Unlock the piece to edit its mesh.']);

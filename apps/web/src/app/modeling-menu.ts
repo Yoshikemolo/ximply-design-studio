@@ -31,15 +31,20 @@ export interface ModelingMenuState {
 const LATTICES: readonly { id: LatticeKind; label: string }[] = [{ id: "ffd2", label: "FFD 2×2×2" }, { id: "ffd3", label: "FFD 3×3×3" }, { id: "ffd4", label: "FFD 4×4×4" }, { id: "box", label: "FFD Box" }];
 
 /** Whether a piece still has something to give up to become a plain mesh. */
-export const canBecomeMesh = (node: Node3D): boolean => !!node.shape && (node.shape.type !== "mesh" || !!node.deform);
+export const canBecomeMesh = (node: Node3D): boolean => !!node.shape && (node.shape.type !== "mesh" || !!node.deform || !!node.modifiers);
 
-/** The modifiers a piece has, in the order they act: the features of a part, then its deformation. */
+/** The modifiers a piece has, in the order they act: the features of a part, its deformation, and then the changes of its mesh. */
 function applied(node: Node3D | undefined, state: ModelingMenuState): ModelingEntry[] {
   if (!node?.shape) return [];
   const features = node.shape.type === "part" ? node.shape.features.map((feature, index): ModelingEntry => ({
     id: `feature:${index}`, label: feature.name, named: true, section: "features", disabled: state.busy || feature.type === "body" || feature.type === "loft", checked: !feature.suppressed,
   })) : [];
-  if (!node.deform) return features;
+  const changes = (node.modifiers ?? []).map((item): ModelingEntry => ({
+    id: `modifier:${item.id}`, label: item.options.how === "subdivide" ? "Subdivision surface" : "Simplify (Decimate)", section: "changes", disabled: state.busy || node.locked, children: [
+      { id: `modifier-on:${item.id}`, label: "Modifier on", section: "on", checked: item.on }, { id: `modifier-adjust:${item.id}`, label: "Adjust", section: "on" }, { id: `modifier-remove:${item.id}`, label: "Remove", section: "remove", destructive: true },
+    ],
+  }));
+  if (!node.deform) return [...features, ...changes];
   const editing = state.lattice === node.id;
   return [...features,
     { id: "ffd-on", label: "Deformation on", section: "ffd", checked: node.deform.on },
@@ -47,6 +52,7 @@ function applied(node: Node3D | undefined, state: ModelingMenuState): ModelingEn
     { id: "ffd-reset", label: "Reset the deformation", section: "ffd" },
     { id: "ffd-apply", label: "Apply the deformation", section: "ffd" },
     { id: "ffd-remove", label: "Remove the deformation", section: "ffd", destructive: true },
+    ...changes,
   ];
 }
 export function modelingMenu(state: ModelingMenuState): ModelingEntry[] {
@@ -58,6 +64,7 @@ export function modelingMenu(state: ModelingMenuState): ModelingEntry[] {
     { id: "add-modifier", label: "Add a modifier", section: "modify", disabled: !shaped || busy, children: [
       // A second box of points would take the place of the first one, and its work with it.
       ...(active?.deform ? [] : LATTICES.map((kind): ModelingEntry => ({ id: `ffd:${kind.id}`, label: kind.label, section: "deform" }))),
+      ...(active?.locked ? [] : [{ id: "remesh:subdivide", label: "Subdivision surface", section: "changes" }, { id: "remesh:simplify", label: "Simplify (Decimate)", section: "changes" }]),
       { id: "fillet", label: "Round the edges", section: "edges" }, { id: "chamfer", label: "Bevel the edges", section: "edges" },
       { id: "shell", label: "Hollow out", section: "solid" }, { id: "mirror", label: "Mirror", section: "solid" }, { id: "pattern", label: "Repeat", section: "solid" }, { id: "thread", label: "Thread", section: "solid" },
     ] },
@@ -65,7 +72,7 @@ export function modelingMenu(state: ModelingMenuState): ModelingEntry[] {
       { id: "union", label: "Union", section: "boolean" }, { id: "subtract", label: "Subtract", section: "boolean" }, { id: "intersect", label: "Intersect", section: "boolean" },
     ] },
     { id: "edit-mesh", label: state.editing ? "Leave Edit mode" : "Edit the mesh", section: "convert", shortcut: "Tab", disabled: busy || !shaped || !!active?.deform || !!active?.locked },
-    { id: "remesh", label: "Remesh", section: "convert", disabled: busy || !shaped || !!active?.deform || !!active?.locked, children: [
+    { id: "remesh", label: "Remesh", section: "convert", disabled: busy || !shaped || !!active?.locked, children: [
       { id: "remesh:voxel", label: "Even remesh (voxels)", section: "remesh" }, { id: "remesh:retopology", label: "Automatic retopology", section: "remesh" }, { id: "remesh:draw", label: "Draw a retopology on the surface", section: "remesh" },
       { id: "remesh:subdivide", label: "Subdivision surface", section: "refine" }, { id: "remesh:simplify", label: "Simplify (Decimate)", section: "refine" },
     ] },

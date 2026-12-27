@@ -433,6 +433,69 @@ class Camera(Strict):
     far: Annotated[Real, Field(ge=1e-3, le=1e7)]
 
 
+class Lattice(Strict):
+    """A free-form deformation kept apart from the shape (SC-0186), mirrored from packages/domain/src/ffd3d.ts."""
+    kind: Literal['ffd2', 'ffd3', 'ffd4', 'box']
+    count: Annotated[list[whole(2, 10)], Field(min_length=3, max_length=3)]
+    min: Vector
+    max: Vector
+    points: Annotated[list[Coordinate], Field(min_length=24, max_length=3000)]
+    subdivide: whole(0, 3)
+    on: Flag
+
+    @model_validator(mode='after')
+    def holds_together(self):
+        if any(high <= low for low, high in zip(self.min, self.max)) or len(self.points) != math.prod(self.count) * 3:
+            raise ValueError('A deformation needs a box with room and one point for each of its counts')
+        if self.kind != 'box' and any(count != int(self.kind[3:]) for count in self.count):
+            raise ValueError('The counts are not those of the kind of deformation')
+        return self
+
+
+class Subdivide(Strict):
+    how: Literal['subdivide']
+    levels: whole(0, 6)
+    smooth: Flag
+    angle: Annotated[Real, Field(ge=0, le=180)] | None = Field(...)
+    corners: Flag
+    limit: Flag
+
+
+class Collapse(Strict):
+    how: Literal['simplify']
+    by: Literal['collapse']
+    ratio: Annotated[Real, Field(gt=0, le=1)]
+    symmetry: Literal['x', 'y', 'z'] | None = Field(...)
+    triangulate: Flag
+
+
+class Unsubdivide(Strict):
+    how: Literal['simplify']
+    by: Literal['unsubdivide']
+    iterations: whole(1, 20)
+
+
+class Planar(Strict):
+    how: Literal['simplify']
+    by: Literal['planar']
+    angle: Annotated[Real, Field(ge=0, lt=90)]
+    all: Flag
+
+
+class Modifier(Strict):
+    """A change of the mesh kept apart from the shape (SC-0193), mirrored from packages/domain/src/modifiers3d.ts."""
+    id: Identity
+    on: Flag
+    options: Subdivide | Annotated[Collapse | Unsubdivide | Planar, Field(discriminator='by')]
+    render: whole(0, 6) | None = None
+
+    @model_validator(mode='after')
+    def only_a_subdivision_has_levels(self):
+        if self.render is not None and not isinstance(self.options, Subdivide):
+            raise ValueError('Only a subdivision has levels for the render')
+        return self
+
+
 class Node(Strict):
     id: Identity
     name: Label
@@ -448,6 +511,21 @@ class Node(Strict):
     smooth: Flag | None = None
     light: Light | None = None
     camera: Camera | None = None
+    deform: Lattice | None = None
+    modifiers: Annotated[list[Modifier], Field(min_length=1, max_length=8)] | None = None
+
+    @field_validator('modifiers')
+    @classmethod
+    def one_name_each(cls, value: list[Modifier] | None) -> list[Modifier] | None:
+        if value and len({item.id for item in value}) != len(value):
+            raise ValueError('Two modifiers have the same name')
+        return value
+
+    @model_validator(mode='after')
+    def modifiers_need_a_shape(self):
+        if self.modifiers and self.shape is None:
+            raise ValueError('Only a piece with a shape has modifiers')
+        return self
 
     @field_validator('rotation')
     @classmethod

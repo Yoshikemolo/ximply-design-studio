@@ -22,6 +22,7 @@ import type { EdgeQuery, Feature3D, Operation, SketchPlane } from "../../../../p
 import { RingSize, resizeRing, ringSize, sizeLabels, Ring, SNAP_KINDS, Segment, SnapKind, circle, facePlane, fromPlane, moveRing, polygon, rectangle, ringAt, ringSides, sketchOutlines, snapTargets, snapTo, tangentRadius, toPlane, usable, addPathPoint, closePath, constrain45 } from "../../../../packages/domain/src/sketch3d";
 import { EDIT_TOOLS, EditTool, MeshEditService } from "./mesh-edit.service";
 import { REMESH_TOOLS, RemeshService } from "./remesh.service";
+import { Modifier3D, acting } from "../../../../packages/domain/src/modifiers3d";
 import type { EditKind } from "../../../../packages/domain/src/mesh-edit3d";
 import { LIGHT_NAMES, MATERIAL_PRESETS, ModelingService, PRIMITIVE_NAMES } from "./modeling.service";
 
@@ -265,6 +266,17 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   });
   /** A number of the panel, taken only when it is one. */
   remeshNumber(name: string, event: Event, scale = 1) { const text = this.text(event), value = Number(text); if (text !== "" && Number.isFinite(value)) this.remesh.patch({ [name]: value / scale }); }
+  // ---- Modifiers (SC-0193) ------------------------------------------------------------------------
+  modifierLabel(item: Modifier3D) { return item.options.how === "subdivide" ? "Subdivision surface" : "Simplify (Decimate)"; }
+  /** The options that matter most, to tell modifiers of one kind apart. */
+  modifierNote({ options: o, render }: Modifier3D): string {
+    if (o.how === "subdivide") return `${this.t(o.smooth ? "Catmull-Clark" : "Simple")} · ${this.t("Levels")} ${o.levels} / ${render ?? o.levels}`;
+    return o.by === "collapse" ? `${this.t("Collapse")} · ${Math.round(o.ratio * 100)}%` : o.by === "planar" ? `${this.t("Planar")} · ${o.angle}°` : `${this.t("Un-subdivide")} · ${o.iterations}`;
+  }
+  toggleModifier(node: string, id: string) { this.modeling.changeModifiers(node, (list) => list.map((item) => (item.id === id ? { ...item, on: !item.on } : item))); }
+  removeModifier(node: string, id: string) { this.modeling.changeModifiers(node, (list) => list.filter((item) => item.id !== id)); }
+  raiseModifier(node: string, at: number) { this.modeling.changeModifiers(node, (list) => list.map((item, i) => (i === at - 1 ? list[at] : i === at ? list[at - 1] : item))); }
+  adjustModifier(id: string) { this.closeTools(); this.sceneChosen.set(false); if (this.edit.editing()) this.edit.toggle(); void this.remesh.adjust(id); }
   // ---- Edit mode (SC-0188) ------------------------------------------------------------------------
   readonly editTools = EDIT_TOOLS;
   /** The last thing used was the pointer, not Tab to go from one control to the next. */
@@ -389,6 +401,9 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     const [kind, value] = id.split(":");
     switch (kind) {
       case "feature": if (node) { this.sceneChosen.set(false); this.editFeature(node.id, Number(value)); } break;
+      case "modifier-on": this.toggleModifier(node!.id, value); break;
+      case "modifier-adjust": this.adjustModifier(value); break;
+      case "modifier-remove": this.removeModifier(node!.id, value); break;
       case "ffd": this.addLattice(value as LatticeKind); break;
       case "ffd-on": this.latticeOn(node!.id, !node!.deform!.on); break;
       case "ffd-edit": modeling.editLattice(modeling.latticeId() === node!.id ? null : node!.id); break;
@@ -429,7 +444,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     if (this.remesh.tool() && !(event.key === "Tab")) {
       const pressed = (event.target as HTMLElement | null)?.closest?.("button, select");
       if (event.key === "Escape") { this.remesh.cancel(); return true; }
-      if (event.key === "Enter" && !pressed) { this.remesh.apply(); return true; }
+      if (event.key === "Enter" && !pressed) { if (this.remesh.modifies()) this.remesh.keep(); else this.remesh.apply(); return true; }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") { this.remesh.cancel(); return true; }
       // The keys that look at the scene go on working; the others would act on what is only being tried.
       if (!/^(Shift|Control|Alt|Meta|f|F|Home|[0-9.])$/.test(event.key)) return !(event.target as HTMLElement | null)?.closest?.("input, select, textarea");
@@ -699,6 +714,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   readonly extrudeKinds: readonly { id: "add" | "cut" | "intersect" | "new"; label: string; icon: string }[] = [{ id: "add", label: "Add", icon: "union" }, { id: "cut", label: "Cut", icon: "subtract" }, { id: "intersect", label: "Intersect", icon: "intersect" }, { id: "new", label: "New part", icon: "part-3d" }];
   /** A bent piece shows a shape its features do not have: tools that pick on it wait until the deformation is applied or off (SC-0186). */
   private bentNow(node: Node3D): boolean {
+    if (acting(node.modifiers, false).length) { this.modeling.message.set("Apply or turn off the modifiers of the piece first."); return true; }
     if (!node.deform?.on) return false;
     this.modeling.message.set("Apply or turn off the free-form deformation of the piece first.");
     return true;

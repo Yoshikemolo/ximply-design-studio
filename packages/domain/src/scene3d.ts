@@ -1,4 +1,5 @@
 import { Lattice3D, validLattice } from "./ffd3d";
+import { Modifier3D, validModifiers } from "./modifiers3d";
 import { Polygons3D, validPolygons } from "./polymesh-store3d";
 import { Feature3D, MAX_FEATURES, MAX_PART_DEPTH, MAX_PART_FEATURES, Part3D, partMeshes } from "./part3d";
 import { Matrix4, decompose4, invert4, localMatrix, multiply4, packedLength, unpackFloats, unpackIndices } from "./space3d";
@@ -74,6 +75,8 @@ export interface Node3D {
   camera?: Camera3D;
   /** A free-form deformation over the shape, kept apart from it until it is applied (SC-0186). */
   deform?: Lattice3D;
+  /** Subdivision surfaces and simplifications over the shape, in the order they act (SC-0193). */
+  modifiers?: Modifier3D[];
 }
 
 export const MAP_SLOTS = ["color", "normal", "roughness", "metalness", "occlusion", "emissive", "displacement", "opacity"] as const;
@@ -393,7 +396,7 @@ const camera = record({ type: oneOf("perspective", "orthographic"), fov: number(
 const unitLength = (q: readonly number[]) => Math.abs(Math.hypot(...q) - 1) <= 1e-3;
 const node = record({
   id: identity, name: text(150), parent: orNull(identity), position: tuple(coordinate, 3), rotation: (value) => tuple(number(-1.0001, 1.0001), 4)(value) && unitLength(value as number[]), scale: tuple(coordinate, 3), pivot: tuple(coordinate, 3),
-  visible: flag, locked: flag, shape: maybe(shape), material: maybe(identity), smooth: maybe(flag), light: maybe(light), camera: maybe(camera), deform: maybe(validLattice),
+  visible: flag, locked: flag, shape: maybe(shape), material: maybe(identity), smooth: maybe(flag), light: maybe(light), camera: maybe(camera), deform: maybe(validLattice), modifiers: maybe(validModifiers),
 });
 const maps = record(Object.fromEntries(MAP_SLOTS.map((slot) => [slot, maybe(identity)])));
 const material = record({
@@ -434,7 +437,7 @@ export function validScene(value: unknown): value is Scene3D {
   const materials = names(scene.materials), textures = names(scene.textures), meshes = names(scene.meshes);
   for (const item of scene.nodes) {
     if ((item.parent && !seen.has(item.parent)) || (item.material && !materials.has(item.material)) || shapeMeshes(item.shape).some((id) => !meshes.has(id))) return false;
-    if ([item.shape, item.light, item.camera].filter(Boolean).length > 1) return false;
+    if ([item.shape, item.light, item.camera].filter(Boolean).length > 1 || (item.modifiers && !item.shape)) return false;
     seen.add(item.id);
   }
   if (scene.materials.some((item) => Object.values(item.maps).some((map) => !textures.has(map)))) return false;

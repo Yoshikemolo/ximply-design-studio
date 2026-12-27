@@ -1,3 +1,5 @@
+import { Modifier3D, acting } from "../../../../packages/domain/src/modifiers3d";
+import { packPolyMesh } from "../../../../packages/domain/src/polymesh-store3d";
 import { Injectable, computed, effect, signal, untracked } from "@angular/core";
 import type { Layer, StudioDocument } from "../../../../packages/domain/src/document";
 import { DrawingScale, TurnAxis, drawingOutlines, drawingPath, drawingProfile, drawingScale } from "../../../../packages/domain/src/drawing3d";
@@ -500,6 +502,28 @@ export class ModelingService {
     if (box.isEmpty()) { this.message.set("This piece has no size to deform."); return; }
     if (this.setDeform(node.id, newLattice(kind, box.min.toArray(), box.max.toArray(), kind === "box" ? node.deform?.count : undefined))) this.editLattice(node.id);
   }
+  // ---- Modifiers (SC-0193) ---------------------------------------------------------------------
+  /** Changes the list of modifiers of a piece, in one step of the history. */
+  changeModifiers(id: string, update: (list: readonly Modifier3D[]) => readonly Modifier3D[]): boolean {
+    const scene = this.layer()?.scene3d, node = scene && nodeOf(scene, id);
+    if (!scene || !node?.modifiers || node.locked) return false;
+    const list = update(node.modifiers), { modifiers: _old, ...rest } = node;
+    return this.commit({ ...scene, nodes: scene.nodes.map((item) => (item.id === id ? (list.length ? { ...rest, modifiers: [...list] } : rest) : item)) });
+  }
+  /** A modifier and those before it, with the deformation they act on, become the mesh of the piece; those after it stay. */
+  async applyModifier(id: string, modifier: string): Promise<boolean> {
+    const scene = this.layer()?.scene3d, node = scene && nodeOf(scene, id), at = node?.modifiers?.findIndex((item) => item.id === modifier) ?? -1;
+    if (!scene || !node?.shape || node.locked || at < 0) return false;
+    const { shapePolygons } = await import("../../../../packages/renderer-3d/src/geometry");
+    if (this.layer()?.scene3d !== scene) return false;
+    const { mesh, why } = shapePolygons(node, scene.meshes, acting(node.modifiers!.slice(0, at + 1).map((item, i) => (i === at ? { ...item, on: true } : item)), false));
+    if (why) { this.message.set(why); return false; }
+    const stored = packPolyMesh(newId(), mesh), next: Node3D = { ...node, shape: { type: "mesh", mesh: stored.id }, modifiers: node.modifiers!.slice(at + 1) };
+    delete next.deform;
+    if (!next.modifiers!.length) delete next.modifiers;
+    if (this.latticeId() === id) this.editLattice(null);
+    return this.commit(pruneScene({ ...scene, meshes: [...scene.meshes, stored], nodes: scene.nodes.map((item) => (item.id === id ? next : item)) }));
+  }
   editLattice(id: string | null): void { this.latticeId.set(id); this.latticePoints.set([]); }
   pickLattice(points: readonly number[], mode: PickMode): void { this.latticePoints.set(combine(this.latticeChosen(), points, mode)); }
   /** The chosen points where a drag of the handles leaves them; the change is one step when it ends. */
@@ -531,10 +555,12 @@ export class ModelingService {
   async convertToMesh(ids: readonly string[] = this.selection()): Promise<boolean> {
     const scene = this.layer()?.scene3d, wanted = scene?.nodes.filter((node) => ids.includes(node.id) && canBecomeMesh(node)) ?? [];
     if (!scene || !wanted.length) { this.message.set("Choose a piece that is not a mesh yet."); return false; }
-    const { shapeGeometry, storedMesh } = await import("../../../../packages/renderer-3d/src/geometry");
+    const { shapeGeometry, shapePolygons, storedMesh } = await import("../../../../packages/renderer-3d/src/geometry");
     const made: Mesh3D[] = [], shapes = new Map<string, Shape3D>();
     for (const node of wanted) {
       const shape = node.shape!;
+      const changed = acting(node.modifiers, false);
+      if (changed.length) { const mesh = packPolyMesh(newId(), shapePolygons(node, scene.meshes, changed).mesh); made.push(mesh); shapes.set(node.id, { type: "mesh", mesh: mesh.id }); continue; }
       // The result of a part is a mesh already: it stays as it is, with the lines of its edges.
       if (shape.type === "part" && !node.deform?.on) { shapes.set(node.id, { type: "mesh", mesh: shape.mesh }); continue; }
       if (shape.type === "mesh" && !node.deform?.on) { shapes.set(node.id, shape); continue; }
@@ -548,7 +574,7 @@ export class ModelingService {
     const next = pruneScene({ ...scene, meshes: [...scene.meshes, ...made], nodes: scene.nodes.map((node) => {
       const shape = shapes.get(node.id);
       if (!shape) return node;
-      const { deform: _old, ...rest } = node;
+      const { deform: _old, modifiers: _list, ...rest } = node;
       return { ...rest, shape };
     }) });
     if (!this.commit(next)) return false;
@@ -567,6 +593,7 @@ export class ModelingService {
     if (problem) { this.message.set(problem.name === undefined ? problem.text : withName(problem.text, problem.name)); return; }
     // The solid kernel builds shapes unbent: a deformation is applied first, or it would be lost.
     if (ids.some((id) => nodeOf(scene!, id)?.deform?.on)) { this.message.set("Apply or turn off the free-form deformation of the pieces first."); return; }
+    if (ids.some((id) => acting(nodeOf(scene!, id)?.modifiers, false).length)) { this.message.set("Apply or turn off the modifiers of the pieces first."); return; }
     const { meshes, meshOf } = await this.meshesFor(scene!, ids), settled = settleScale(scene!, ids[0], newId, meshOf), part = combinedPart(settled, ids, how, newId, meshOf, "pending");
     if (!part) { this.message.set("A piece placed with no size cannot be combined."); return; }
     const [target] = ids, own = new Set(partFeatures(nodeOf(scene!, target)).map((feature) => feature.id));

@@ -234,7 +234,8 @@
           }
           @case ("subdivide") {
             <div class="segmented" role="radiogroup" [attr.aria-label]="t('Kind')"><button type="button" role="radio" [attr.aria-checked]="o.smooth" [class.active]="o.smooth" [title]="t('Divides the faces and rounds the shape.')" (click)="remesh.patch({ smooth: true })">{{ t("Catmull-Clark") }}</button><button type="button" role="radio" [attr.aria-checked]="!o.smooth" [class.active]="!o.smooth" [title]="t('Divides the faces and keeps the shape.')" (click)="remesh.patch({ smooth: false })">{{ t("Simple") }}</button></div>
-            <label class="slider-row">{{ t("Levels") }}<input type="range" min="1" max="6" step="1" [value]="o.levels" (input)="remeshNumber('levels', $event)" /><small>{{ o.levels }}</small></label>
+            <label class="slider-row">{{ t("Levels in the view") }}<input type="range" min="1" max="6" step="1" [value]="o.levels" (input)="remeshNumber('levels', $event)" /><small>{{ o.levels }}</small></label>
+            <label class="slider-row" [title]="t('For the page, the Rendered view and files, when it is kept as a modifier.')">{{ t("Levels in the render") }}<input type="range" min="0" max="6" step="1" [value]="job.render" (input)="remesh.setRender(+text($event))" /><small>{{ job.render }}</small></label>
             @if (o.smooth) {
               <label class="wide-label toggle-row" [title]="t('Puts the points where they would end after dividing for ever.')">{{ t("Limit surface") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="o.limit" (change)="remesh.patch({ limit: checked($event) })" /></label>
               <label class="wide-label toggle-row" [title]="t('Edges sharper than an angle stay sharp.')">{{ t("Keep creases") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="o.angle !== null" (change)="remesh.patch({ angle: checked($event) ? 30 : null })" /></label>
@@ -263,7 +264,10 @@
         <p class="feature-count" aria-live="polite">{{ t("Faces") }}: {{ remeshCounts().before.faces }} → {{ job.working ? "…" : (remeshCounts().after?.faces ?? "–") }}<br />{{ t("Triangles") }}: {{ remeshCounts().before.triangles }} → {{ job.working ? "…" : (remeshCounts().after?.triangles ?? "–") }}</p>
         @if (job.why) {<p class="panel-tip" role="alert"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t(job.why) }}</span></p>}
         @if (job.loses) {<p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("The texture or the colours of the points of this piece will be lost.") }}</span></p>}
-        <div class="panel-buttons"><button type="button" (click)="remesh.cancel()">{{ t("Cancel") }}</button><button type="button" class="primary" [disabled]="job.working || !job.result" (click)="remesh.apply()">{{ t("Apply") }}</button></div>
+        @if (remesh.modifies()) {
+          <div class="panel-buttons"><button type="button" (click)="remesh.cancel()">{{ t("Cancel") }}</button><button type="button" class="primary" [title]="t('The shape stays as it is, and this can be adjusted, turned off or removed at any time.')" [disabled]="job.working || !job.result" (click)="remesh.keep()">{{ t(job.modifier ? "Keep the changes" : "Add as a modifier") }}</button></div>
+          @if (!job.modifier) {<div class="panel-buttons one"><button type="button" [title]="t('The mesh changes for good, with the deformation and the modifiers the piece has.')" [disabled]="job.working || !job.result" (click)="remesh.apply()">{{ t("Apply to the mesh") }}</button></div>}
+        } @else {<div class="panel-buttons"><button type="button" (click)="remesh.cancel()">{{ t("Cancel") }}</button><button type="button" class="primary" [disabled]="job.working || !job.result" (click)="remesh.apply()">{{ t("Apply") }}</button></div>}
       </section>
     } @else if (featureTool(); as tl) {
       <section class="feature-tool" [attr.aria-label]="t(tl.kind === 'shell' ? 'Hollow out' : tl.kind === 'mirror' ? 'Mirror' : 'Repeat')">
@@ -391,6 +395,23 @@
                   <button type="button" class="destructive" (click)="modeling.removeLattice(node.id)">{{ t("Remove") }}</button>
                 </div>
                 @if (modeling.latticeId() === node.id) {<p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t("Press a point, or drag an area with the Select tools; Shift adds. Move the chosen points with the handles: G, R and S. Escape stops.") }}</span></p>}
+              }
+              @if (node.modifiers; as list) {
+                <div class="section-label">{{ t("Modifiers") }}</div>
+                @for (item of list; track item.id; let at = $index) {
+                  <div class="modifier-block">
+                    <label class="wide-label toggle-row"><span>{{ t(modifierLabel(item)) }}<small>{{ modifierNote(item) }}</small></span><input class="toggle-switch" type="checkbox" role="switch" [attr.aria-label]="t('Modifier on') + ': ' + t(modifierLabel(item))" [checked]="item.on" (change)="toggleModifier(node.id, item.id)" /></label>
+                    @if (remesh.problems()[item.id]; as why) {<p class="panel-tip" role="alert"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t(why) }}</span></p>}
+                    <div class="panel-buttons">
+                      <button type="button" (click)="adjustModifier(item.id)">{{ t("Adjust") }}</button>
+                      <button type="button" [disabled]="at === 0" [title]="t('Modifiers act from the first to the last.')" (click)="raiseModifier(node.id, at)">{{ t("Move up") }}</button>
+                    </div>
+                    <div class="panel-buttons">
+                      <button type="button" [title]="t('This modifier and those before it become the mesh of the piece.')" (click)="modeling.applyModifier(node.id, item.id)">{{ t("Apply") }}</button>
+                      <button type="button" class="destructive" (click)="removeModifier(node.id, item.id)">{{ t("Remove") }}</button>
+                    </div>
+                  </div>
+                }
               }
               @if (shape.type === "part") {
                 <div class="section-label">{{ t("Features") }}</div>

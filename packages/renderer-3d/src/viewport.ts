@@ -12,6 +12,7 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { Node3D, Scene3D, Vec3, View3D, nodeOf, withDescendants, worldMatrix } from '../../domain/src/scene3d';
 import { unpackFloats, unpackIndices } from '../../domain/src/space3d';
+import { acting } from '../../domain/src/modifiers3d';
 import { Lattice3D, deformPoints, movePoints } from '../../domain/src/ffd3d';
 import { SHIFT_TURN, constrainMove, constrainScale } from '../../domain/src/constrain3d';
 import type { Matrix4 } from '../../domain/src/space3d';
@@ -835,10 +836,10 @@ export class Viewport {
     if (!(object instanceof THREE.Mesh) || !node?.shape) return null;
     const cached = object.userData['segments'] as { key: unknown; values: Float32Array } | undefined, shape = node.shape;
     // A bent part draws its lines bent too, so they change with its geometry.
-    const key = shape.type === 'part' && !node.deform?.on ? shape.mesh : object.geometry;
+    const changed = acting(node.modifiers, this.stage.final).length > 0, key = shape.type === 'part' && !node.deform?.on && !changed ? shape.mesh : object.geometry;
     if (cached && cached.key === key) return cached.values;
     let values: Float32Array;
-    if (shape.type === 'part') {
+    if (shape.type === 'part' && !changed) {
       const lines = this.scene!.meshes.find((mesh) => mesh.id === shape.mesh)?.lines;
       if (!lines) return null;
       // Faceted curves (a sampled flank, an ellipse from the page) come as many edges between
@@ -1382,12 +1383,17 @@ export class Viewport {
     return point ? point.toArray() : null;
   }
 
+  private working: string | null = null;
   show(scene: Scene3D, chosen: readonly string[], options: ViewportOptions): void {
     const old = this.scene, oldOptions = this.options;
     this.scene = scene;
     this.options = options;
     if (!options.edit?.pull) this.pullFrom = undefined;
     this.chosen = [...chosen];
+    const working = options.edit && !options.edit.still ? options.edit.id : options.lattice?.id ?? null;
+    // Told once, when the work begins: without its modifiers the piece would look light.
+    if (working !== this.working) { this.working = working; const body = working && this.stage.object(working); this.stage.bare = body instanceof THREE.Mesh && (body.geometry.index?.count ?? 0) > 60_000 && nodeOf(scene, working!)?.modifiers ? working : null; }
+    this.stage.final = options.shading === 'rendered';
     this.stage.update(scene);
     if (!old || old.view !== scene.view) this.look(scene.view);
     // Areas take the left button; the middle one turns the view then, and the right one moves it, as in Blender.

@@ -1,11 +1,54 @@
 {
-  "currentVersion": "0.35.0",
+  "currentVersion": "0.36.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.36.0",
+      "date": "2026-12-27",
+      "summary": "Subdivision surface and Decimate stay as modifiers of a piece, to be adjusted, turned off, moved, applied or removed at any time",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Subdivision surface and Simplify can be added to a piece as modifiers: the shape keeps its sizes, its steps and its points, and the panel lists the modifiers to adjust, turn off, move up, apply or remove (SC-0193)."
+        },
+        {
+          "type": "Feature",
+          "description": "A subdivision has levels for the view and others for the render: the page, the Rendered view and files."
+        },
+        {
+          "type": "Feature",
+          "description": "A mesh can be edited under its modifiers: the points and faces of the simple mesh are moved, and the smooth surface follows."
+        },
+        {
+          "type": "Feature",
+          "description": "They work together with the free-form deformation, which acts first. Documents whose pieces have modifiers do not open in earlier versions, and a server needs this version to keep them."
+        },
+        {
+          "type": "Improvement",
+          "description": "The Remesh tools work on pieces with a free-form deformation, as they are seen."
+        },
+        {
+          "type": "Improvement",
+          "description": "The menu of a piece lists its modifiers, and adds them from Add a modifier."
+        },
+        {
+          "type": "Fix",
+          "description": "The server refused documents with a free-form deformation (FFD), so they could not be kept there. It takes them now."
+        },
+        {
+          "type": "Engineering",
+          "description": "What each modifier makes is kept while its source lives, so that moving a piece or changing the last modifier does not work the others out again."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.36.0.md",
+      "source": "doc/changelog/0.36.0.md"
+    },
     {
       "version": "0.35.0",
       "date": "2026-12-27",
