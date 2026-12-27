@@ -5,6 +5,7 @@ Application data and bundled Markdown are generated; do not edit them.
 
 [Unreleased](doc/changelog/Unreleased.md)
 
+- [0.37.0 — Pictures and bitmaps of the clipboard are pasted, and files of the desktop dropped, on the canvas of Drawing, Retouching and 3D Modeling](doc/changelog/0.37.0.md)
 - [0.36.0 — Subdivision surface and Decimate stay as modifiers of a piece, to be adjusted, turned off, moved, applied or removed at any time](doc/changelog/0.36.0.md)
 - [0.35.0 — A Remesh menu: even quads, retopology by itself or by hand, subdivision surface and Decimate, seen before they are applied](doc/changelog/0.35.0.md)
 - [0.34.0 — Draw lines point by point in 3D, close them into faces, add corners to polygons and part meshes](doc/changelog/0.34.0.md)

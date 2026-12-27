@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { effectPasses, faceGraph, matcap } from './looks';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { setUnlit } from './unlit';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -25,8 +26,10 @@ export class Stage {
   readonly scene = new THREE.Scene();
   /** The pieces, without what the workspace draws to help. */
   readonly root = new THREE.Group();
+  /** The exposure of the view that draws it, which materials without lights undo. */
+  readonly exposure = { value: 1 };
   private readonly pieces = new Map<string, Piece>();
-  private readonly materials = new Map<string, { stored: Material3D; material: THREE.MeshPhysicalMaterial }>();
+  private readonly materials = new Map<string, { stored: Material3D; material: THREE.MeshPhysicalMaterial; sheet: boolean }>();
   private readonly pictures = new Map<string, { stored: Texture3D; image: HTMLImageElement; ready: Promise<void> }>();
   private readonly plain = new THREE.MeshPhysicalMaterial({ color: '#b9c2d0', roughness: 0.55, vertexColors: false });
   private stored: Scene3D | null = null;
@@ -40,7 +43,7 @@ export class Stage {
 
   update(next: Scene3D): void {
     if (next === this.stored) return;
-    if (next.textures !== this.stored?.textures || next.materials !== this.stored?.materials) this.paint(next);
+    if (next.textures !== this.stored?.textures || next.materials !== this.stored?.materials || next.nodes !== this.stored?.nodes) this.paint(next);
     const left = new Set(this.pieces.keys());
     for (const node of next.nodes) {
       left.delete(node.id);
@@ -161,16 +164,19 @@ export class Stage {
     }
     for (const id of this.pictures.keys()) if (!pictures.has(id)) { this.pictures.delete(id); this.panoramas.get(id)?.texture.dispose(); this.panoramas.delete(id); }
     const used = new Set(next.materials.map((material) => material.id));
+    const bodies = new Set(next.nodes.filter((node) => node.shape && node.shape.type !== 'plane').map((node) => node.material));
     for (const stored of next.materials) {
-      const known = this.materials.get(stored.id);
-      if (known?.stored === stored) continue;
+      const known = this.materials.get(stored.id), sheet = !bodies.has(stored.id);
+      if (known?.stored === stored && known.sheet === sheet) continue;
       const material = known?.material ?? new THREE.MeshPhysicalMaterial();
-      this.fill(material, stored);
-      this.materials.set(stored.id, { stored, material });
+      this.fill(material, stored, sheet);
+      this.materials.set(stored.id, { stored, material, sheet });
     }
     for (const [id, { material }] of this.materials) if (!used.has(id)) { this.release(material); material.dispose(); this.materials.delete(id); }
   }
-  private fill(material: THREE.MeshPhysicalMaterial, stored: Material3D): void {
+  private fill(material: THREE.MeshPhysicalMaterial, stored: Material3D, sheet: boolean): void {
+    // On a flat sheet a picture seen once must not show one side at the edge of the other.
+    const once = sheet && stored.repeat[0] <= 1 && stored.repeat[1] <= 1 && !stored.offset[0] && !stored.offset[1] && !stored.turn;
     this.release(material);
     material.name = stored.name;
     material.color.set(stored.color);
@@ -179,13 +185,14 @@ export class Stage {
       metalness: stored.metalness, roughness: stored.roughness, emissiveIntensity: stored.emissiveIntensity, opacity: stored.opacity, transmission: stored.transmission, ior: stored.ior, clearcoat: stored.clearcoat,
       thickness: stored.transmission > 0 ? 0.3 : 0, transparent: stored.opacity < 1 || !!stored.maps.opacity, side: stored.doubleSided ? THREE.DoubleSide : THREE.FrontSide, displacementScale: stored.displacementScale,
     });
+    setUnlit(material, !!stored.unlit, this.exposure);
     material.normalScale.set(stored.normalScale, stored.normalScale);
     for (const [slot, id] of Object.entries(stored.maps) as [MapSlot, string][]) {
       const picture = this.pictures.get(id);
       if (!picture) continue;
       const texture = new THREE.Texture(picture.image);
       texture.colorSpace = slot === 'color' || slot === 'emissive' ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-      texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+      texture.wrapS = texture.wrapT = once ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
       texture.repeat.set(...stored.repeat);
       texture.offset.set(...stored.offset);
       texture.rotation = (stored.turn * Math.PI) / 180;
@@ -371,7 +378,7 @@ export class SceneCamera {
     });
     stage.surround(renderer, look === 'material' ? 'studio' : scene.world.environment, scene.world.picture);
     renderer.toneMapping = full || look === 'material' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
-    renderer.toneMappingExposure = full ? scene.world.exposure : 1;
+    renderer.toneMappingExposure = stage.exposure.value = full ? scene.world.exposure : 1;
     renderer.setPixelRatio(1);
     renderer.setSize(Math.max(1, Math.round(width)), Math.max(1, Math.round(height)), false);
     const world = stage.scene, camera = cameraOf(scene.view, stage, width / height), background = world.background;

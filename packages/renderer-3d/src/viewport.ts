@@ -1,3 +1,5 @@
+import { placePicture, type PicturePlace } from "./picture-place";
+export type { PicturePlace } from "./picture-place";
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
@@ -948,6 +950,14 @@ export class Viewport {
     return out;
   }
   /** How many units of the shape of a piece a pixel of the screen measures near a point of it. */
+  /** Where a picture goes that is dropped on a point of the screen, or pasted in the middle of the view. */
+  picturePlace(at?: { clientX: number; clientY: number }): PicturePlace {
+    const box = this.host.getBoundingClientRect(), camera = this.camera, target = this.orbit.target;
+    camera.updateMatrixWorld();
+    this.cast(at?.clientX ?? box.left + box.width / 2, at?.clientY ?? box.top + box.height / 2, []);
+    const distance = camera.position.distanceTo(target), tall = camera instanceof THREE.OrthographicCamera ? (camera.top - camera.bottom) / camera.zoom : 2 * distance * Math.tan((camera.fov * Math.PI) / 360);
+    return placePicture(this.ray.ray, target, camera.getWorldDirection(new THREE.Vector3()), distance, tall);
+  }
   unitsPerPixel(id: string, point: Vec3): number {
     const place = this.shapeMatrix(id), height = Math.max(1, this.host.clientHeight);
     if (!place) return 0.01;
@@ -1627,7 +1637,7 @@ export class Viewport {
     // colour behind is drawn in the scene; otherwise the page paints it under the picture.
     world.background = full && scene.world.background ? new THREE.Color(scene.world.background) : full && this.effectPassList.length ? new THREE.Color(options.background) : null;
     this.renderer.domElement.style.background = options.background;
-    this.renderer.toneMappingExposure = full ? scene.world.exposure : 1;
+    this.renderer.toneMappingExposure = this.stage.exposure.value = full ? scene.world.exposure : 1;
     // Lines and plain faces keep their very colours: tone belongs to the views that show light.
     this.renderer.toneMapping = full || options.shading === 'material' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
     this.renderer.shadowMap.enabled = full;

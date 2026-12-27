@@ -569,6 +569,7 @@ class Material(Strict):
     repeat: Annotated[list[Annotated[Real, Field(ge=0.001, le=1000)]], Field(min_length=2, max_length=2)]
     offset: Annotated[list[Annotated[Real, Field(ge=-1000, le=1000)]], Field(min_length=2, max_length=2)]
     turn: Annotated[Real, Field(ge=-360, le=360)]
+    unlit: Flag = False
 
 
 class Texture(Strict):

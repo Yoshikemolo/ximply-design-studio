@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { MAX_NODES, MAX_VERTICES, MapSlot, Material3D, Mesh3D, Node3D, Quat, Scene3D, Texture3D, Vec3, freeName, newCamera, newLight, newMaterial, newNode, sortNodes } from '../../domain/src/scene3d';
 import { unitQuat } from '../../domain/src/space3d';
 import { storedMesh } from './geometry';
+import { unlitForFile } from './unlit';
 import { Stage } from './stage';
 
 /** Reading and writing the formats of other programs (ADR-0043). Each reader and writer loads only when it is used. */
@@ -65,6 +66,7 @@ export async function exportScene(scene: Scene3D, format: ExportFormat, options:
         holder.name = options.name ?? 'Scene';
         strip(root);
         holder.add(...root.children);
+        unlitForFile(holder);
         const result = await new GLTFExporter().parseAsync(holder, { binary: format === 'glb', onlyVisible: false, maxTextureSize: 8192 });
         return blob(result instanceof ArrayBuffer ? result : JSON.stringify(result));
       }
@@ -208,7 +210,7 @@ export async function importModel(name: string, data: ArrayBuffer, makeId: () =>
     const repeat = m.map?.repeat, offset = m.map?.offset;
     materials.push(newMaterial(id, (material.name || 'Material').slice(0, 150), {
       color: hex(m.color) ?? '#b9c2d0', metalness: unit(m.metalness, 0), roughness: unit(m.roughness, 0.55), emissive: hex(m.emissive) ?? '#000000', emissiveIntensity: THREE.MathUtils.clamp(m.emissiveIntensity ?? 1, 0, 1000),
-      opacity: unit(m.opacity, 1), transmission: unit(m.transmission, 0), ior: THREE.MathUtils.clamp(m.ior ?? 1.5, 1, 2.5), clearcoat: unit(m.clearcoat, 0), doubleSided: m.side === THREE.DoubleSide, maps,
+      opacity: unit(m.opacity, 1), transmission: unit(m.transmission, 0), ior: THREE.MathUtils.clamp(m.ior ?? 1.5, 1, 2.5), clearcoat: unit(m.clearcoat, 0), doubleSided: m.side === THREE.DoubleSide, maps, ...((material as THREE.MeshBasicMaterial).isMeshBasicMaterial ? { unlit: true } : {}),
       normalScale: THREE.MathUtils.clamp(Math.abs(m.normalScale?.x ?? 1), 0, 10), ...(repeat && repeat.x > 0 && repeat.y > 0 ? { repeat: [repeat.x, repeat.y], offset: [offset!.x, offset!.y] } : {}),
     }));
     knownMaterials.set(material, id);

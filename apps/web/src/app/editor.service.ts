@@ -1,3 +1,4 @@
+import { claimClipboard, pictureName, readPicture } from "./picture-files";
 import { alphaBounds, drawPaintSource, finishPaint, paintFrame } from "./paint-buffer";
 import { aboveOutermostGroup, clipboardLayers, contextPath, detachedCopies } from "../../../../packages/domain/src/group-copy";
 import { GroupPatch, LayerGroup, StackItem, StackPlace, copiedGroups, gatherLayers, groupRecord, groupTitle, inGroup, moveInStack, namedGroups, patchGroup, pruneGroups, resolveGroups, stackMembers } from "../../../../packages/domain/src/groups";
@@ -2097,6 +2098,7 @@ export class EditorService {
     // The clipboard keeps only the groups selected whole: a member copied alone leaves its group.
     this.clipboard = clipboardLayers(this.freeOr(this.document().layers, new Set(layers.map((layer) => layer.id))), layers);
     this.clipboardGroups = structuredClone(this.document().groups ?? []);
+    claimClipboard();
     this.status.set(`Copied ${layers.length} object${layers.length > 1 ? "s" : ""}.`);
     this.revision.update((x) => x + 1);
     return true;
@@ -6466,31 +6468,25 @@ export class EditorService {
       }));
     this.changed();
   }
-  async importImage(file: File) {
-    if (
-      !["image/png", "image/jpeg", "image/webp"].includes(file.type) ||
-      file.size > 20_000_000
-    )
-      throw new Error("Choose a PNG, JPEG or WebP image under 20 MB.");
-    const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height));
-    const canvas = window.document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    canvas
-      .getContext("2d")!
-      .drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    bitmap.close();
-    const layer = newLayer("image", crypto.randomUUID(), { x: 40, y: 40 });
-    layer.name = file.name.slice(0, 150);
-    layer.width = canvas.width;
-    layer.height = canvas.height;
-    layer.source = canvas.toDataURL("image/png");
-    if (this.document().layers.length >= MAX_LAYERS)
-      throw new Error("The document cannot hold more layers.");
-    this.commitStep(this.document());
-    this.document.update((d) => ({ ...d, layers: [...d.layers, layer] }));
-    this.selectedId.set(layer.id);
+  async importImage(file: File) { await this.placePictures([file]); }
+  /**
+   * Puts pictures on the page, each as an object of its own, in one step of the history. With a
+   * place they are centred on it, one a little below the other, and those larger than the page are
+   * shown at the size of the page with all their pixels.
+   */
+  async placePictures(files: readonly File[], at?: Point): Promise<void> {
+    const read = await Promise.all(files.map(readPicture)), page = this.document();
+    if (page.layers.length + read.length > MAX_LAYERS) throw new Error("The document cannot hold more layers.");
+    const layers = read.map((canvas, index) => {
+      const fit = at ? Math.min(1, page.width / canvas.width, page.height / canvas.height) : 1, width = Math.max(1, canvas.width * fit), height = Math.max(1, canvas.height * fit), step = index * 20;
+      const layer = newLayer("image", crypto.randomUUID(), at ? { x: Math.round(at.x - width / 2) + step, y: Math.round(at.y - height / 2) + step } : { x: 40 + step, y: 40 + step });
+      return { ...layer, name: at ? pictureName(files[index]) : files[index].name.slice(0, 150), width, height, source: canvas.toDataURL("image/png") };
+    });
+    if (!layers.length) return;
+    this.commitStep(page);
+    this.document.set({ ...page, layers: [...page.layers, ...layers] });
+    this.selectedIds.set(layers.map((layer) => layer.id));
+    this.selectedId.set(layers[layers.length - 1].id);
     this.tool.set("select");
     this.changed();
   }

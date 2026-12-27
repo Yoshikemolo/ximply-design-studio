@@ -99,6 +99,6 @@ describe('vector import', () => {
 
   it('offers the readable formats in the import dialog', () => {
     const template = readFileSync('apps/web/src/app/app.component.html', 'utf-8');
-    expect(template).toContain('accept="image/png,image/jpeg,image/webp,image/svg+xml,.svg,.dxf,.ai,.pdf,.eps"');
+    expect(template).toContain('accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif,image/svg+xml,.svg,.dxf,.ai,.pdf,.eps"');
   });
 });

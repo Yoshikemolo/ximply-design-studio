@@ -1,11 +1,70 @@
 {
-  "currentVersion": "0.36.0",
+  "currentVersion": "0.37.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.37.0",
+      "date": "2026-12-27",
+      "summary": "Pictures and bitmaps of the clipboard are pasted, and files of the desktop dropped, on the canvas of Drawing, Retouching and 3D Modeling",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Paste a picture of the clipboard on the canvas with Ctrl+V, in Drawing, Retouching and 3D Modeling: a bitmap in memory, such as a screenshot, or copied picture files (SC-0194)."
+        },
+        {
+          "type": "Feature",
+          "description": "Drop picture files from the desktop on the canvas: each becomes an object where it falls. Several come in one step of the history."
+        },
+        {
+          "type": "Feature",
+          "description": "In 3D Modeling they become planes that look at the view and stand on the ground under the pointer. A picture pasted while a mesh is edited stays as a reference, and the edition goes on."
+        },
+        {
+          "type": "Feature",
+          "description": "Materials can be shown without lights, with the exact colours of their picture. The option is kept in GLB and glTF files, and read from them."
+        },
+        {
+          "type": "Improvement",
+          "description": "Pictures of the page placed on a plane of the scene keep the colours they have on the page."
+        },
+        {
+          "type": "Improvement",
+          "description": "GIF, BMP and AVIF pictures can be imported, besides PNG, JPEG and WebP."
+        },
+        {
+          "type": "Improvement",
+          "description": "Paste in the menus and the tool rail also takes the picture of the clipboard; the browser may ask for permission."
+        },
+        {
+          "type": "Improvement",
+          "description": "Copying artwork takes the place of what the clipboard of the system held, so that a paste always brings what was copied last."
+        },
+        {
+          "type": "Fix",
+          "description": "A file dropped beside the canvas made the browser leave the editor and open the file."
+        },
+        {
+          "type": "Fix",
+          "description": "A picture on a plane showed a thin line of its opposite side at its edges."
+        },
+        {
+          "type": "Security",
+          "description": "Pasted and dropped pictures are decoded and drawn again before they are kept, up to 20 MB each and 2048 pixels on their longest side, so nothing else of the file reaches the document. The clipboard is read only when the person pastes."
+        },
+        {
+          "type": "Engineering",
+          "description": "Documents whose materials have no lights do not open in earlier versions, and a server needs this version to keep them."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.37.0.md",
+      "source": "doc/changelog/0.37.0.md"
+    },
     {
       "version": "0.36.0",
       "date": "2026-12-27",

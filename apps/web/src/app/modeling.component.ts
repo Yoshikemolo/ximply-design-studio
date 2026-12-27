@@ -21,6 +21,7 @@ import type { Combine } from "../../../../packages/domain/src/combine3d";
 import type { EdgeQuery, Feature3D, Operation, SketchPlane } from "../../../../packages/domain/src/part3d";
 import { RingSize, resizeRing, ringSize, sizeLabels, Ring, SNAP_KINDS, Segment, SnapKind, circle, facePlane, fromPlane, moveRing, polygon, rectangle, ringAt, ringSides, sketchOutlines, snapTargets, snapTo, tangentRadius, toPlane, usable, addPathPoint, closePath, constrain45 } from "../../../../packages/domain/src/sketch3d";
 import { EDIT_TOOLS, EditTool, MeshEditService } from "./mesh-edit.service";
+import { filesOf, isPicture } from "./picture-files";
 import { REMESH_TOOLS, RemeshService } from "./remesh.service";
 import { Modifier3D, acting } from "../../../../packages/domain/src/modifiers3d";
 import type { EditKind } from "../../../../packages/domain/src/mesh-edit3d";
@@ -308,7 +309,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
       // Undoing or another tool in the middle of a pull would leave it without its mesh.
       return !["shift", "control", "alt", "meta"].includes(letter);
     }
-    if (mod) return letter === "a" ? run(() => edit.pickAll()) : letter === "x" ? run(() => this.editTool("dissolve")) : ["g", "c", "v", "d", "j"].includes(letter);
+    if (mod) return letter === "a" ? run(() => edit.pickAll()) : letter === "x" ? run(() => this.editTool("dissolve")) : ["g", "c", "d", "j"].includes(letter);
     if (event.altKey) return letter === "a" ? run(() => edit.pickAll(false)) : letter === "z" ? run(() => edit.xray.set(!edit.xray())) : false;
     if (event.shiftKey) return letter === "n" ? run(() => this.editTool("outwards")) : letter === "d";
     const digit = /^Digit([1-5])$/.exec(event.code);
@@ -966,7 +967,15 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   }
   pickModel() { this.menu.set(null); this.modelFile?.nativeElement.click(); }
   readModel(event: Event) { const field = event.target as HTMLInputElement, file = field.files?.[0]; field.value = ""; if (file) void this.modeling.importFile(file); }
-  dropModel(event: DragEvent) { event.preventDefault(); const file = event.dataTransfer?.files[0]; if (file) void this.modeling.importFile(file); }
+  dropModel(event: DragEvent) { event.preventDefault(); void this.bring(filesOf(event.dataTransfer), event); }
+  /** Files dropped or pasted: pictures go to planes of the scene, where they fall, and the rest are read as 3D files. */
+  async bring(files: readonly File[], at?: { clientX: number; clientY: number }): Promise<void> {
+    const pictures = files.filter(isPicture), under = at && document.elementFromPoint(at.clientX, at.clientY), pane = under ? (this.paneHosts?.toArray() ?? []).findIndex((host) => host.nativeElement.contains(under)) : -1;
+    const place = (this.views[pane] ?? this.view)?.picturePlace(pane < 0 ? undefined : at);
+    // While a mesh is edited, a picture is a reference: it comes in without ending the edition.
+    if (pictures.length && place) await this.modeling.placePictures(pictures, place, !this.edit.editing());
+    for (const file of files) if (!isPicture(file)) await this.modeling.importFile(file);
+  }
   pickMap(slot: MapSlot) { this.slot = slot; this.mapFile?.nativeElement.click(); }
   readMap(event: Event) {
     const field = event.target as HTMLInputElement, file = field.files?.[0], material = this.modeling.material();

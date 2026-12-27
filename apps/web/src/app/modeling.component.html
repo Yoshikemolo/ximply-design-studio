@@ -468,6 +468,7 @@
             <label class="slider-row">{{ t(item[1]) }}<input type="range" min="0" max="1" step="0.01" [value]="$any(material)[item[0]]" (change)="setMaterial($any(item[0]), $event)" /><small>{{ ($any(material)[item[0]] * 100).toFixed(0) }}%</small></label>
           }
           @if (material.emissive !== "#000000") {<label class="slider-row">{{ t("Strength of the glow") }}<input type="range" min="0" max="10" step="0.1" [value]="material.emissiveIntensity" (change)="setMaterial('emissiveIntensity', $event, 0, 1000)" /><small>{{ material.emissiveIntensity }}</small></label>}
+          <label class="wide-label toggle-row" [title]="t('Its colours are shown as they are on the page, without lights or shadows.')">{{ t("Without lights") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="!!material.unlit" (change)="modeling.patchMaterial(material.id, { unlit: checked($event) })" /></label>
           <label class="wide-label toggle-row">{{ t("Visible from both sides") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="material.doubleSided" (change)="modeling.patchMaterial(material.id, { doubleSided: checked($event) })" /></label>
           <div class="section-label">{{ t("Textures") }}</div>
           <ul class="map-list">

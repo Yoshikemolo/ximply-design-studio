@@ -1,3 +1,5 @@
+import { pictureName, readPicture } from "./picture-files";
+import type { PicturePlace } from "../../../../packages/renderer-3d/src/viewport";
 import { Modifier3D, acting } from "../../../../packages/domain/src/modifiers3d";
 import { packPolyMesh } from "../../../../packages/domain/src/polymesh-store3d";
 import { Injectable, computed, effect, signal, untracked } from "@angular/core";
@@ -734,10 +736,34 @@ export class ModelingService {
       const scene = this.layer()?.scene3d ?? emptyScene(), name = (this.editor.document().layers.find((layer) => layer.id === ids[0])?.name ?? "Picture").slice(0, 140);
       const long = Math.max(width, height), w = width / long, h = height / long, colourId = newId(), alphaId = newId(), materialId = newId(), id = newId();
       const textures = [...scene.textures, { id: colourId, name, source: colour }, ...(alpha ? [{ id: alphaId, name: name + " · opacity", source: alpha }] : [])];
-      const material = newMaterial(materialId, freeName(scene.materials, name), { color: "#ffffff", roughness: 0.85, doubleSided: true, maps: { color: colourId, ...(alpha ? { opacity: alphaId } : {}) } });
+      const material = newMaterial(materialId, freeName(scene.materials, name), { color: "#ffffff", roughness: 0.85, doubleSided: true, unlit: true, maps: { color: colourId, ...(alpha ? { opacity: alphaId } : {}) } });
       const node = newNode(id, freeName(scene.nodes, name), { shape: { type: "plane", width: w, height: h, segments: 1 }, material: materialId, position: [0, h / 2, 0] });
       return this.commit({ ...scene, textures, materials: [...scene.materials, material], nodes: [...scene.nodes, node] }, [id]);
     } catch { this.message.set("The picture cannot be read."); return false; } finally { this.busy.set(""); }
+  }
+
+  /**
+   * Picture files or bitmaps of the clipboard, each on a plane that looks at the view: upright, or
+   * lying on the ground when it is seen from above. One step of the history.
+   */
+  async placePictures(files: readonly File[], place: PicturePlace, pick = true): Promise<boolean> {
+    this.busy.set("Placing the picture…");
+    try {
+      const read = await Promise.all(files.map(async (file) => ({ name: pictureName(file), ...(await splitAlpha((await readPicture(file)).toDataURL("image/png"))) })));
+      const scene = this.layer()?.scene3d ?? emptyScene(), textures = [...scene.textures], materials = [...scene.materials], nodes = [...scene.nodes], made: string[] = [];
+      let along = 0;
+      for (const { name, colour, alpha, width, height } of read) {
+        const long = Math.max(width, height), w = (width / long) * place.size, h = (height / long) * place.size, colourId = newId(), alphaId = newId(), materialId = newId(), id = newId();
+        textures.push({ id: colourId, name, source: colour }, ...(alpha ? [{ id: alphaId, name: name + " · opacity", source: alpha }] : []));
+        materials.push(newMaterial(materialId, freeName(materials, name), { color: "#ffffff", roughness: 0.85, doubleSided: true, unlit: true, maps: { color: colourId, ...(alpha ? { opacity: alphaId } : {}) } }));
+        // On the ground a picture stands on its lower side; elsewhere its middle is at the place.
+        const shift = made.length ? along + w / 2 : 0, up = place.stands ? h / 2 : 0;
+        along = (made.length ? along + w : w / 2) + place.size / 10;
+        nodes.push(newNode(id, freeName(nodes, name), { shape: { type: "plane", width: w, height: h, segments: 1 }, material: materialId, position: [place.point[0] + place.right[0] * shift, place.point[1] + place.right[1] * shift + up, place.point[2] + place.right[2] * shift], rotation: place.rotation }));
+        made.push(id);
+      }
+      return made.length > 0 && this.commit({ ...scene, textures, materials, nodes }, pick ? made : undefined);
+    } catch (error) { this.message.set(error instanceof Error ? error.message : "The picture cannot be read."); return false; } finally { this.busy.set(""); }
   }
 
   // ---- Files -----------------------------------------------------------------------------------
@@ -806,12 +832,7 @@ export class ModelingService {
 
 /** A picture file as a texture no larger than 2048 pixels. */
 async function pictureFile(file: File): Promise<string> {
-  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 20_000_000) throw new Error("Choose a PNG, JPEG or WebP image under 20 MB.");
-  const bitmap = await createImageBitmap(file), scale = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height)), canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
+  const canvas = await readPicture(file);
   const small = canvas.toDataURL("image/webp", 0.92);
   return small.startsWith("data:image/webp") ? small : canvas.toDataURL("image/png");
 }

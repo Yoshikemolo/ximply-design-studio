@@ -55,6 +55,7 @@ const FIELD_COMMANDS = ["undo", "redo", "copy", "cut", "paste", "pasteInFront", 
 /** What the 3D workspace shares with the page. */
 const SHARED_COMMANDS = ["undo", "redo", "save", "saveAs", "open", "new", "settings"];
 import { erases, writes } from "./typing";
+import { bringsFiles, clipboardPictures, filesOf, isPicture } from "./picture-files";
 import { EditorService, ContextAction, ContextTarget } from "./editor.service";
 import { groupTitle, inGroup, stackRows, type LayerGroup, type StackItem, type StackPlace, type StackRow } from "../../../../packages/domain/src/groups";
 import { ContextMenuComponent, ContextMenuEntry } from "./context-menu.component";
@@ -705,7 +706,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     const solid: ContextMenuEntry[] = layer ? [{ id: "edit3d", label: this.t("Edit in 3D"), section: "object3d" }, { id: "mesh3d", label: this.t("Convert to mesh"), section: "object3d", disabled: !this.canConvert3d() }] : [];
     return [...solid, ...this.editor.contextActions(context.target).filter(action => action.id !== "rename" || context.row).map(action => {
       const definition = definitions[action.id];
-      return { id: action.id, label: this.t(definition.label), section: definition.section, disabled: !action.enabled, shortcut: definition.command ? this.shortcut(definition.command) : undefined,
+      return { id: action.id, label: this.t(definition.label), section: definition.section, disabled: !action.enabled && action.id !== "paste", shortcut: definition.command ? this.shortcut(definition.command) : undefined,
         destructive: action.id === "delete" || action.id === "deleteNode" };
     })];
   }
@@ -718,6 +719,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     if (context?.row && enabled && action === "rename") { this.startRename(context.row); return; }
     if (context && enabled && action === "duplicateSeries") { this.openArrayDialog(); return; }
     if (context && enabled && (action === "displacement" || action === "rotation")) { this.openTransformDialog(action); return; }
+    if (enabled && action === "paste") { void this.pasteAny(); return; }
     if (context && enabled) this.editor.runContextAction(context.target, action as ContextAction);
   }
   dismissContext() { this.contextMenu?.set(null); }
@@ -2478,6 +2480,56 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     }
     return false;
   }
+  // ---- Pictures from the clipboard and the desktop (SC-0194) -----------------------------------------
+  /** A drag that brings files is over the canvas. */
+  readonly dropping = signal(false);
+  private get covered(): boolean { return !!(this.confirmation() || this.transformDialog() || this.contextMenu() || this.about() || this.reading() || this.dialog() || this.settings() || this.spatial()); }
+  @HostListener("window:paste", ["$event"]) pasted(event: ClipboardEvent) {
+    if (event.defaultPrevented || this.covered) return;
+    const files = filesOf(event.clipboardData), field = writes(event.target) || !!this.textEditing();
+    // A field keeps the text; a picture alone, which it cannot hold, goes to the canvas.
+    if (field && (!files.length || Array.from(event.clipboardData?.types ?? []).some((type) => type.startsWith("text/plain")))) return;
+    if (!files.length) { if (!this.modelingOpen() && this.editor.paste()) event.preventDefault(); return; }
+    event.preventDefault();
+    if (this.textEditing()) this.finishTextEditing();
+    void this.bring(files);
+  }
+  /** Paste of the menus: the picture the clipboard holds, or else the artwork copied here. */
+  private async pasteAny(): Promise<void> {
+    const files = await clipboardPictures();
+    if (files.length) await this.bring(files);
+    else if (!this.editor.paste()) this.editor.status.set("There is nothing to paste.");
+  }
+  /** Files on the canvas: at a point of the screen, or in the middle of what is seen. */
+  private async bring(files: readonly File[], at?: MouseEvent): Promise<void> {
+    if (this.modelingOpen()) { await this.modelingView?.bring(files, at); return; }
+    const view = this.viewport?.nativeElement.getBoundingClientRect();
+    const middle = this.point(at ?? ({ clientX: view ? view.left + view.width / 2 : 0, clientY: view ? view.top + view.height / 2 : 0 } as MouseEvent)), page = this.editor.document();
+    // Beyond the page it would not be seen, so the middle stays on it.
+    const place = { x: Math.max(0, Math.min(page.width, middle.x)), y: Math.max(0, Math.min(page.height, middle.y)) };
+    try {
+      const pictures = files.filter(isPicture);
+      if (pictures.length) await this.editor.placePictures(pictures, place);
+      for (const file of files) if (!isPicture(file)) await this.editor.importFile(file);
+    } catch (error) { this.notify(error); }
+  }
+  /** Files dropped beside the canvas would make the browser leave the editor, so every one is taken here. */
+  @HostListener("window:dragover", ["$event"]) filesOver(event: DragEvent) {
+    if (!bringsFiles(event)) return;
+    const taken = !this.covered && !!(event.target as Element | null)?.closest?.(".canvas-viewport, .modeling-stage");
+    if (event.target instanceof HTMLInputElement && event.target.type === "file") return;
+    event.preventDefault();
+    event.dataTransfer!.dropEffect = taken ? "copy" : "none";
+    if (this.dropping() !== taken) this.dropping.set(taken);
+  }
+  @HostListener("window:dragleave", ["$event"]) filesGone(event: DragEvent) { if (!event.relatedTarget && this.dropping()) this.dropping.set(false); }
+  @HostListener("window:drop", ["$event"]) filesDropped(event: DragEvent) {
+    if (this.dropping()) this.dropping.set(false);
+    if (!bringsFiles(event) || (event.target instanceof HTMLInputElement && event.target.type === "file")) return;
+    const taken = !event.defaultPrevented && !this.covered && !!(event.target as Element | null)?.closest?.(".canvas-viewport");
+    event.preventDefault();
+    if (taken) void this.bring(filesOf(event.dataTransfer), event);
+  }
   private pinchResidue = false;
   private point(event: MouseEvent) {
     const rect = this.canvas!.nativeElement.getBoundingClientRect();
@@ -2992,7 +3044,9 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     if (["envelopeRelease", "envelopeExpand", "envelopeResetWarp", "envelopeResetMesh"].includes(id)) return this.editor.selectedEnvelope()?.envelope?.editing === "envelope";
     if (["envelopeOptions", "envelopeEdit"].includes(id)) return !!this.editor.selectedEnvelope();
     if (["scaleDialog", "shearDialog", "transformEach"].includes(id)) return this.editor.selectedLayers().some((layer) => !layer.guide && !this.editor.isEffectivelyLocked(layer));
-    if (["paste", "pasteInFront", "pasteInBack"].includes(id)) return this.editor.canPaste();
+    // What the clipboard of the system holds is known only when it is read.
+    if (id === "paste") return true;
+    if (["pasteInFront", "pasteInBack"].includes(id)) return this.editor.canPaste();
     return true;
   }
   /** Edit Contents becomes Edit Envelope while the contents are being edited, as in Illustrator. */
@@ -3046,7 +3100,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       transformEach: () => this.openAffineDialog("each"),
       copy: () => this.editor.copySelection(),
       cut: () => this.editor.cutSelection(),
-      paste: () => this.editor.paste(),
+      paste: () => void this.pasteAny(),
       pasteInFront: () => this.editor.paste("front"),
       pasteInBack: () => this.editor.paste("back"),
       toggleBoundingBox: () => this.editor.toggleBoundingBox(),
@@ -3773,6 +3827,8 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     if (command === "remove" && target?.closest?.("input,select")) target.blur();
     // The tools of the page rest while the 3D workspace is open.
     if (!command || (this.modelingOpen?.() && !SHARED_COMMANDS.includes(command))) return;
+    // The browser follows its own paste key with an event that carries what the clipboard holds.
+    if (command === "paste" && !event.repeat && event.key.toLowerCase() === "v" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) return;
     event.preventDefault();
     if (command === "panHold") {
       // While the Pen is placing an anchor, Space moves the anchor instead of the view.

@@ -186,6 +186,13 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(stored['layers'][0]['scene3d']['meshes'][0]['indices'], FIXTURE['meshes'][0]['indices'])
         self.assertEqual(restore_resources(stored, lambda name: resources[name]), document)
 
+    def test_a_material_without_lights_is_kept(self):
+        scene = Scene.model_validate(changed(lambda s: s['materials'][0].update(unlit=True)))
+        self.assertIs(scene.model_dump(exclude_unset=True)['materials'][0]['unlit'], True)
+        for value in (None, 'yes', 1):
+            with self.subTest(value=value), self.assertRaises(ValidationError):
+                Scene.model_validate(changed(lambda s, value=value: s['materials'][0].update(unlit=value)))
+
     def test_a_deformation_and_modifiers_are_checked_as_in_the_editor(self):
         at = next(i for i, node in enumerate(FIXTURE['nodes']) if node.get('shape'))
         bare = next(i for i, node in enumerate(FIXTURE['nodes']) if not node.get('shape'))
