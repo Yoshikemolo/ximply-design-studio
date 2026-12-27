@@ -49,3 +49,4 @@
 | [3D objects as image layers that carry their scene in the native format](ADR-0043.md) |
 | [OpenCascade through replicad as the solid kernel of parts](ADR-0044.md) |
 | [Polygon meshes stored beside the triangles that draw them](ADR-0045.md) |
+| [Material node graphs stored in the scene and compiled to shaders](ADR-0046.md) |
