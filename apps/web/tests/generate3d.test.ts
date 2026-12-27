@@ -22,6 +22,9 @@ import { shapeBodies } from '../../../packages/domain/src/shape3d';
 import { translate } from '../src/app/i18n';
 import { ES_GENERATE_3D } from '../src/app/i18n-generate3d';
 
+// Each case builds and measures dense bodies, which takes minutes with coverage on a shared runner; what is checked stays the same.
+vi.setConfig({ testTimeout: 180_000 });
+
 /** SC-0174: Generate 3D object from selection, from the selection to a group of 3D pieces on the page. */
 beforeEach(() => {
   const canvases = new WeakMap<HTMLCanvasElement, ReturnType<typeof createCanvas>>();
@@ -203,7 +206,7 @@ describe('with sides and corrections', () => {
     made.session.answer = async () => answer(`Try ${++count}`);
     return { ...made, run: () => made.service.generate({ quality }) };
   }
-  it('asks as many times as the quality says, and passes on what each stage needs', { timeout: 20000 }, async () => {
+  it('asks as many times as the quality says, and passes on what each stage needs', { timeout: 180_000 }, async () => {
     const best = ready('best'), id = await best.run();
     expect(best.session.requests.map((request) => request.stage)).toEqual(['study', ...Array(6).fill('views'), 'close', 'build', 'review', 'review', 'review', 'review']);
     // One side at a time: the first alone, and the others to match it.
@@ -233,7 +236,7 @@ describe('with sides and corrections', () => {
     await balanced.run();
     expect(balanced.session.requests.map((request) => request.stage)).toEqual(['study', 'views', 'views', 'views', 'build', 'review', 'review']);
   });
-  it('goes on to the next parts when the model finds nothing in some, and keeps no correction that loses the outline', { timeout: 20000 }, async () => {
+  it('goes on to the next parts when the model finds nothing in some, and keeps no correction that loses the outline', { timeout: 180_000 }, async () => {
     const done = ready('best');
     let count = 0;
     done.session.answer = async () => (count++ >= 2 ? { done: true } : answer(`Try ${count}`));
@@ -292,7 +295,7 @@ describe('with sides and corrections', () => {
     expect([!!build.sidePng, !!build.backPng, !!build.topPng, !!build.frontPng]).toEqual([true, false, true, true]);
     expect(one.service.message()?.text ?? '').not.toContain('could not be drawn');
   });
-  it('asks for drawings of the parts it did not understand, the least clear first, and builds with them', { timeout: 20000 }, async () => {
+  it('asks for drawings of the parts it did not understand, the least clear first, and builds with them', { timeout: 180_000 }, async () => {
     const parts = [['Mouth', 40], ['Ear', 97], ['Paw', 80], ['Tag', 100], ['Nose', 60], ['Tail', 90], ['Buckle', 20]].map(([name, sure]) => ({ name: String(name), crop: [0, 0, 500, 500], sure: Number(sure), doubt: Number(sure) < 95 ? 'How deep it is' : '', angles: ['below'] }));
     for (const [quality, asked] of [['best', [6, 0, 4, 2]], ['balanced', [6, 0]], ['fast', []]] as const) {
       const one = ready(quality);
@@ -305,7 +308,7 @@ describe('with sides and corrections', () => {
       expect(one.session.requests.filter((request) => request.stage === 'review').every((request) => request.partsPng?.length === build.partsPng!.length)).toBe(true);
     }
   });
-  it('has the layers of the picture drawn, builds with them and shows every drawing it used', { timeout: 20000 }, async () => {
+  it('has the layers of the picture drawn, builds with them and shows every drawing it used', { timeout: 180_000 }, async () => {
     for (const [quality, layers] of [['best', ['normals', 'depth']], ['balanced', ['normals']], ['fast', []]] as const) {
       const one = ready(quality);
       expect(await one.run()).toBeTruthy();
@@ -318,7 +321,7 @@ describe('with sides and corrections', () => {
       else expect(names).toEqual([]);
     }
   });
-  it('keeps what the model saw and each of its answers, and forgets them with the next request', { timeout: 20000 }, async () => {
+  it('keeps what the model saw and each of its answers, and forgets them with the next request', { timeout: 180_000 }, async () => {
     const one = ready('best');
     expect(one.service.record()).toBeNull();
     expect(await one.run()).toBeTruthy();

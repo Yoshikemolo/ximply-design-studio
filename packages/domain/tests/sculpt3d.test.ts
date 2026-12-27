@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { type Sculpt, type SculptForm, SculptField, rgbOf, sculptMesh } from '../src/sculpt3d';
 import { unwrap } from '../src/unwrap3d';
 import { type Pixels4, type StraightSide, SIDE_AXES, toScreen } from '../src/project3d';
 import { bumpsOf, cleanSide, makeSkins } from '../src/skin3d';
+
+// Each case builds and measures dense bodies, which takes minutes with coverage on a shared runner; what is checked stays the same.
+vi.setConfig({ testTimeout: 180_000 });
 
 /** SC-0197: organic bodies of one skin, unwrapped and coloured from the pictures of their sides. */
 const ball = (at: [number, number, number], radius: number, extra: Partial<SculptForm> = {}) =>

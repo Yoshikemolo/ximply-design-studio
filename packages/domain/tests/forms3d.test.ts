@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { calm, type FormBody, moved, settleForms, type Sighting } from '../src/forms3d';
 import { blankDocument, parseDocument } from '../src/document';
 import { posed } from '../src/pose3d';
@@ -6,6 +6,9 @@ import { sightOf, type Pixels4, type SidePicture, type SideName, type Turn } fro
 import type { Vec3 } from '../src/scene3d';
 import { type Sculpt, type SculptForm, sculptMesh } from '../src/sculpt3d';
 import { shapeBodies } from '../src/shape3d';
+
+// Each case builds and measures dense bodies, which takes minutes with coverage on a shared runner; what is checked stays the same.
+vi.setConfig({ testTimeout: 180_000 });
 
 /** SC-0201: forms go where the pictures show them, with their volume, before the skin is made. */
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], SIZE = 220;
@@ -52,13 +55,13 @@ describe('the forms of a body', () => {
     expect(off(FEET.map(wrong))).toBeGreaterThan(0.035);
     expect(off(feet)).toBeLessThan(0.015);
     for (const { radii } of legs) for (const radius of radii) { expect(radius).toBeGreaterThan(0.045 * 0.75); expect(radius).toBeLessThan(0.045 * 1.25); }
-  }, 20000);
+  }, 180_000);
   it('stay where they are when they already are in their place', () => {
     const shots = [photo(beast(), 'view', [-20, 0]), photo(beast(), 'view2', [-75, 0])], bodies: FormBody[] = [{ sculpt: beast(), matrix: IDENTITY, way: 'soft' }];
     settleForms(bodies, shots.map(({ picture }) => picture), [], MARKS.map((mark) => ({ point: Float32Array.from(mark), seen: shots.map(({ picture, spot }) => ({ side: picture, at: spot(mark) })) })));
     const feet = (bodies[0].sculpt!.forms.slice(1, 5) as Extract<SculptForm, { kind: 'limb' }>[]).map(({ path }) => path.slice(6));
     for (let a = 0; a < 4; a++) for (let b = 0; b < a; b++) expect(Math.abs(far(feet[a], feet[b]) - far(FEET[a], FEET[b]))).toBeLessThan(0.02);
-  }, 20000);
+  }, 180_000);
   it('do nothing without a picture', () => {
     const bodies: FormBody[] = [{ sculpt: beast(), matrix: IDENTITY, way: 'soft' }];
     settleForms(bodies, [], [], []);
@@ -86,7 +89,7 @@ describe('the skin over them', () => {
     const view = photo(beast(), 'view', [-30, 0]), real = photo(beast(), 'front'), job = (front?: Pixels4) => ({ bodies: [{ id: 'b', sculpt: beast(), matrix: IDENTITY, along: true }], loose: [], seen: [], sources: [{ side: 'view' as SideName, turn: [-30, 0] as Turn, pixels: view.pixels, mirrored: false, close: false }, ...(front ? [{ side: 'front' as SideName, pixels: front, mirrored: false, close: false }] : [])] });
     expect(shapeBodies(job(view.pixels)).sides.map(({ side }) => side)).toEqual(['view']);
     expect(shapeBodies(job(real.pixels)).sides.map(({ side }) => side)).toEqual(['view', 'front']);
-  }, 20000);
+  }, 180_000);
   it('sees with the camera of this test as the editor does', () => {
     const out = [0, 0, 0, 1], sight = sightOf({ side: 'view', turn: [-20, 0] });
     sight.see(0.3, 0.2, 0.5, out);

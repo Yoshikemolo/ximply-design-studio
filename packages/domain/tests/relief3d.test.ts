@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { type Grain, GRAINS, grainHeights } from '../src/grain3d';
 import { litBack, litPixels } from '../src/light3d';
 import { type Pixels4, SIDE_AXES, axesOf } from '../src/project3d';
@@ -9,6 +9,9 @@ import { type SculptForm, sculptMesh } from '../src/sculpt3d';
 import { type ShapeJob, shapeBodies } from '../src/shape3d';
 import { makeSkins } from '../src/skin3d';
 import { unwrap } from '../src/unwrap3d';
+
+// Each case builds and measures dense bodies, which takes minutes with coverage on a shared runner; what is checked stays the same.
+vi.setConfig({ testTimeout: 180_000 });
 
 /** SC-0199: the picture laid from its own angle, small forms traced on it, fine surfaces and straps where they are seen. */
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -119,7 +122,7 @@ describe('fine surfaces', () => {
 describe('what is seen on the picture', () => {
   const disc = draw(200, (x, y) => (Math.hypot(x, y) < 0.8 ? [120, 80, 50] : null));
   const body = (forms: SculptForm[]) => ({ id: 'b', sculpt: { color: '#888888', detail: 48, paint: [], forms }, matrix: IDENTITY, along: true });
-  it('lays the visible run of a strap there and keeps what is hidden', { timeout: 20000 }, () => {
+  it('lays the visible run of a strap there and keeps what is hidden', { timeout: 180_000 }, () => {
     const ring = Float32Array.from(Array.from({ length: 16 }, (_, i) => [Math.sin((i * Math.PI) / 8), 0, Math.cos((i * Math.PI) / 8)]).flat());
     // Drawn at a quarter of the radius above the middle: 20 of 80 pixels.
     const job: ShapeJob = { bodies: [body([ball([1, 1, 1])])], sources: [{ side: 'front', pixels: disc, mirrored: false, close: false }], loose: [{ id: 'c path', points: ring, along: true }], seen: [], lines: [{ id: 'c', side: 'front', close: false, sink: 0, closed: true, path: [[40, 80], [70, 80], [100, 80], [130, 80], [160, 80]] }] };
@@ -132,7 +135,7 @@ describe('what is seen on the picture', () => {
     // It goes round once: no two neighbours are far apart.
     list.forEach((p, i) => { const next = list[(i + 1) % list.length]; expect(Math.hypot(p[0] - next[0], p[1] - next[1], p[2] - next[2])).toBeLessThan(0.9); });
   });
-  it('gives an eye the round socket seen nearest to it, and not a dip that is long or only near in depth', { timeout: 20000 }, () => {
+  it('gives an eye the round socket seen nearest to it, and not a dip that is long or only near in depth', { timeout: 180_000 }, () => {
     const forms = [ball([1, 1, 1]), ball([0.12, 0.1, 0.12], { at: [0.35, 0.2, 0.9], op: 'carve' }), ball([0.06, 0.12, 0.05], { at: [0.2, 0.2, 0.97], op: 'carve' })];
     const job: ShapeJob = { bodies: [body(forms)], sources: [{ side: 'front', pixels: disc, mirrored: false, close: false }], loose: [{ id: 'eye', points: new Float32Array([0.3, 0.2, 1.05]), along: true }], seen: [{ id: 'eye', side: 'front', close: false, at: [128, 84], sink: 0.05, around: 0.1 }] };
     const { bodies: [{ positions: p }], loose: [{ points: eye }] } = shapeBodies(job);

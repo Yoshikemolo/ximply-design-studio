@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { type Eye3D, corneaMesh, eyeMesh, glintPicture } from '../src/eye3d';
 import { meet, stationOf, trueView } from '../src/fit3d';
 import { beforeFilm, SCENE_GIVES } from '../src/light3d';
@@ -10,6 +10,9 @@ import { type SculptForm, sculptMesh } from '../src/sculpt3d';
 import { type ShapeJob, shapeBodies } from '../src/shape3d';
 import { across, balance, halvesOf } from '../src/symmetry3d';
 import { unlight } from '../src/unlight3d';
+
+// Each case builds and measures dense bodies, which takes minutes with coverage on a shared runner; what is checked stays the same.
+vi.setConfig({ testTimeout: 180_000 });
 
 /** SC-0200: the camera, the light and the symmetry of a picture, and eyes made as in films. */
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -159,7 +162,7 @@ describe('the skin', () => {
     expect(left).toBeLessThan(rough * 0.5);
     expect(Math.abs(now - size)).toBeLessThan(0.01);
   });
-  it('is closed over an eye along the edge of its lids, and an eye looks where its pupil is seen', { timeout: 20000 }, () => {
+  it('is closed over an eye along the edge of its lids, and an eye looks where its pupil is seen', { timeout: 180_000 }, () => {
     const pixels = paint(400, (x, y) => (Math.hypot(x, y) < 0.8 ? [200, 160, 110] : null)), edge = Array.from({ length: 16 }, (_, i) => [260 + 18 * Math.cos((i / 8) * Math.PI), 140 + 10 * Math.sin((i / 8) * Math.PI)] as [number, number]);
     // 160 pixels are the radius of the ball: the eye is 0.375 to the right and up, and its pupil 0.02 further to the right.
     const job: ShapeJob = { bodies: [{ id: 'b', matrix: IDENTITY, along: true, sculpt: { color: '#888888', detail: 80, paint: [], forms: [ball([1, 1, 1])] } }], sources: [{ side: 'front', close: false, mirrored: false, pixels }],

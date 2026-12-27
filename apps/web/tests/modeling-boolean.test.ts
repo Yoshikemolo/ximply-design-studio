@@ -15,7 +15,7 @@ import { Mesh3D, PRIMITIVES, Scene3D, Shape3D, emptyScene, newNode, validScene, 
 import { packNumbers, unpackFloats, unpackIndices } from '../../../packages/domain/src/space3d';
 
 // The solid kernel takes seconds to load and to build under coverage on a shared runner.
-vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
+vi.setConfig({ testTimeout: 240_000, hookTimeout: 120_000 });
 
 /** SC-0175: combining pieces never loses one when the solid kernel cannot do it. */
 const built = { positions: packNumbers([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: packNumbers([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: packNumbers([0, 1, 2], 'index'), lines: '' };

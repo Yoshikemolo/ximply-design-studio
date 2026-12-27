@@ -40,4 +40,4 @@ None.
 
 ## Engineering
 
-None.
+- The tests that build dense 3D bodies have up to three minutes, and the drilled drawing four, since shared runners that measure coverage stopped them for time alone. What they check is the same.

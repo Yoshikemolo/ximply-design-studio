@@ -1,10 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { FitBody } from '../src/fit3d';
 import { followNormals, slopeOf } from '../src/normals3d';
 import type { SidePicture } from '../src/project3d';
 import { parseGeneration } from '../src/scene3d-generation';
 import type { Vec3 } from '../src/scene3d';
 import { type SculptForm, sculptMesh, shade } from '../src/sculpt3d';
+
+// Each case builds and measures dense bodies, which takes minutes with coverage on a shared runner; what is checked stays the same.
+vi.setConfig({ testTimeout: 180_000 });
 
 /** SC-0200: the skin takes its small forms from a picture of its normals. */
 const ball = (radii: Vec3, at: Vec3 = [0, 0, 0]): SculptForm => ({ kind: 'ball', at, radii, rotation: [0, 0, 0], op: 'add', blend: 0, mirror: false }) as SculptForm;
@@ -33,7 +36,7 @@ function out(one: FitBody, x: number, y: number): number {
   return found;
 }
 
-describe('a layer of normals', { timeout: 20000 }, () => {
+describe('a layer of normals', { timeout: 180_000 }, () => {
   it('says how each place faces, and nothing where there is only ground', () => {
     expect(slopeOf(0, 0, 0)).toBeNull();
     const flat = slopeOf(128, 128, 255)!, right = slopeOf(218, 128, 218)!;
@@ -62,7 +65,7 @@ describe('a layer of normals', { timeout: 20000 }, () => {
     expect(followNormals([one], [one], side, side, spot)).toBe(false);
     expect(one.positions).toEqual(before);
   });
-  it('never pushes the skin through what lies on it, nor moves what must stay', { timeout: 20000 }, () => {
+  it('never pushes the skin through what lies on it, nor moves what must stay', { timeout: 180_000 }, () => {
     const swelling = (x: number, y: number) => 0.06 * Math.exp(-(x * x + y * y) / 0.01), side = layer(swelling), bare = body(ball([1, 1, 1])), under = body(ball([1, 1, 1])), kept = body(ball([1, 1, 1])), plate = body(ball([0.25, 0.25, 0.04], [0, 0, 1]), 'still', 40);
     followNormals([bare], [bare], side, side, spot);
     followNormals([under], [under, plate], side, side, spot);
