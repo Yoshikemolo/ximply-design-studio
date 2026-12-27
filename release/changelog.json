@@ -1,11 +1,70 @@
 {
-  "currentVersion": "0.42.0",
+  "currentVersion": "0.43.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.43.0",
+      "date": "2026-12-27",
+      "summary": "3D objects from a picture keep their volume when the answer of the model is a few centimetres off, and the data of a generation can be saved",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Save the generation data keeps in a file the pictures the model saw and each of its answers, to look into a result that went wrong (SC-0201)."
+        },
+        {
+          "type": "Improvement",
+          "description": "The parts a body is made of go where the pictures show them before the skin is made, and keep their thickness."
+        },
+        {
+          "type": "Improvement",
+          "description": "What hangs from one joint, such as a head with its eyes and nose, moves, turns and grows as one."
+        },
+        {
+          "type": "Improvement",
+          "description": "The model is asked for points on every limb and on the head, and for a front that is truly a front."
+        },
+        {
+          "type": "Fix",
+          "description": "Legs were crushed, heads torn and collars split when the answer was some centimetres off: the skin alone was stretched over that distance."
+        },
+        {
+          "type": "Fix",
+          "description": "Each picture is laid by the points seen in it and no longer only by the box around the body, which made bodies wander from their place."
+        },
+        {
+          "type": "Fix",
+          "description": "A drawing of the front that repeats the angle of the picture is left out instead of bending the body."
+        },
+        {
+          "type": "Fix",
+          "description": "A saved project with large 3D objects could be refused when it was opened again: files of up to 200 MB are opened now, and no longer only up to 35 MB."
+        },
+        {
+          "type": "Fix",
+          "description": "The relief taken from the layer of normals no longer cracks beside ears, muzzles and tails."
+        },
+        {
+          "type": "Security",
+          "description": "The saved file is made in the page, only when it is asked for, and is sent nowhere. It holds the picture and the instruction of the user."
+        },
+        {
+          "type": "Engineering",
+          "description": "Skill version 8 and version 4 of the drawing of a side. The format of the answers does not change."
+        },
+        {
+          "type": "Engineering",
+          "description": "Fitting a body takes longer: from 20 to 35 seconds in the trial with the largest body, in a worker."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.43.0.md",
+      "source": "doc/changelog/0.43.0.md"
+    },
     {
       "version": "0.42.0",
       "date": "2026-12-27",

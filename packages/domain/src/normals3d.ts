@@ -26,6 +26,8 @@ export function slopeOf(r: number, g: number, b: number): [number, number] | nul
   return [a * cut, c * cut];
 }
 
+/** How much further one point may move than the next, as a part of the way between them. */
+const ABREAST = 0.75;
 /** Whether the large form of a layer is that of the body, compared over patches so that small forms do not count. */
 function agrees(near: Float32Array, wide: number, unit: number, on: Uint8Array, aim: Float32Array): boolean {
   let sum = 0, all = 0;
@@ -104,14 +106,39 @@ export function followNormals(soft: readonly FitBody[], all: readonly FitBody[],
     return Math.max(Math.abs(at(u + by, v) + at(u - by, v) - 2 * middle), Math.abs(at(u, v + by) + at(u, v - by) - 2 * middle)) > long * 0.08;
   };
   for (const body of soft) { const split = () => densify(body, bent, 2); if (carry) carry(body, split); else split(); }
-  for (const { positions: p, normals: n } of soft) for (let i = 0; i < p.length; i += 3) {
-    if (free(p[i], p[i + 1], p[i + 2])) continue;
-    const way: Vec3 = sight.toward(p[i], p[i + 1], p[i + 2]), facing = way[0] * n[i] + way[1] * n[i + 1] + way[2] * n[i + 2];
-    if (facing < 0.08) continue;
-    sight.see(p[i], p[i + 1], p[i + 2], see);
-    if (!shown(see[2], see[0], see[1], facing)) continue;
-    const step = share * Math.max(-most, Math.min(most, at(see[0], see[1]))) * Math.min(1, (facing - 0.08) * 4);
-    for (let axis = 0; axis < 3; axis++) p[i + axis] += way[axis] * step;
+  for (const { positions: p, normals: n, indices } of soft) {
+    const steps = new Float32Array(p.length / 3), fixed = new Uint8Array(p.length / 3);
+    for (let i = 0; i < p.length; i += 3) {
+      if (free(p[i], p[i + 1], p[i + 2])) { fixed[i / 3] = 1; continue; }
+      const way = sight.toward(p[i], p[i + 1], p[i + 2]), facing = way[0] * n[i] + way[1] * n[i + 1] + way[2] * n[i + 2];
+      if (facing < 0.08) continue;
+      sight.see(p[i], p[i + 1], p[i + 2], see);
+      if (shown(see[2], see[0], see[1], facing)) steps[i / 3] = share * Math.max(-most, Math.min(most, at(see[0], see[1]))) * Math.min(1, (facing - 0.08) * 2.5);
+    }
+    gentle(p, indices, steps, fixed);
+    for (let i = 0; i < p.length; i += 3) if (steps[i / 3]) { const way = sight.toward(p[i], p[i + 1], p[i + 2]); for (let axis = 0; axis < 3; axis++) p[i + axis] += way[axis] * steps[i / 3]; }
   }
   return true;
+}
+/** Beside the edge of an ear or a muzzle one point moves and the next, behind it, does not: neighbours share such a step, so the skin never cracks. */
+function gentle(p: Float32Array, indices: Uint32Array, steps: Float32Array, fixed: Uint8Array): void {
+  const rough = new Float32Array(steps.length);
+  for (let turn = 0; turn < 40; turn++) {
+    let some = 0;
+    for (let i = 0; i < indices.length; i++) {
+      const a = indices[i], b = indices[i - (i % 3) + ((i + 1) % 3)], by = steps[a] - steps[b];
+      if (!by) continue;
+      const over = Math.abs(by) - ABREAST * Math.hypot(p[a * 3] - p[b * 3], p[a * 3 + 1] - p[b * 3 + 1], p[a * 3 + 2] - p[b * 3 + 2]);
+      if (over <= 0 || (fixed[a] && fixed[b])) continue;
+      some++; rough[a] = rough[b] = 1;
+      const part = Math.sign(by) * over * (fixed[a] || fixed[b] ? 1 : 0.5);
+      if (!fixed[a]) steps[a] -= part;
+      if (!fixed[b]) steps[b] += part;
+    }
+    if (!some) break;
+  }
+  // Where a step was shared, and a little around it, it is made even too.
+  const sum = new Float32Array(steps.length), many = new Uint16Array(steps.length), each = (values: Float32Array) => { sum.fill(0); many.fill(0); for (let i = 0; i < indices.length; i++) { const a = indices[i], b = indices[i - (i % 3) + ((i + 1) % 3)]; sum[a] += values[b]; sum[b] += values[a]; many[a]++; many[b]++; } };
+  for (let turn = 0; turn < 3; turn++) { each(rough); for (let k = 0; k < rough.length; k++) if (many[k]) rough[k] = Math.max(rough[k], Math.min(1, (sum[k] / many[k]) * 1.5)); }
+  for (let turn = 0; turn < 12; turn++) { each(steps); for (let k = 0; k < steps.length; k++) if (many[k] && rough[k] > 0.05 && !fixed[k]) steps[k] += (sum[k] / many[k] - steps[k]) * rough[k] * 0.6; }
 }

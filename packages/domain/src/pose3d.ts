@@ -8,7 +8,8 @@ import { degreesFromQuat, decompose4, localMatrix, multiply4, quatFromDegrees } 
  */
 export interface SculptJoint { id: string; /** Where it is, and how it turns, in the axes of the joint it hangs from. */ at: Vec3; rotation: Vec3; on: string | null }
 type Held<T> = T & { joint?: string };
-const flip = <T extends SculptForm | SculptPaint>(item: T): T => {
+/** A form on the other side of X = 0. */
+export const flip = <T extends SculptForm | SculptPaint>(item: T): T => {
   const over = ([x, y, z]: Vec3): Vec3 => [-x, y, z], base = { ...item, mirror: false };
   // A turn seen in a mirror keeps its part about X and changes the others.
   if ("path" in base) return { ...base, path: base.path.map((value, i) => (i % 3 ? value : -value)), facing: over(base.facing) };
@@ -29,6 +30,7 @@ export function posed(joints: readonly SculptJoint[], forms: readonly Held<Sculp
   // What is written once for both sides of a middle, or lies on it, has a pair there (SC-0200).
   const middles = [undefined, ...joints.map(({ id }) => id)].filter((joint) => forms.some((form) => form.joint === joint && form.mirror));
   const twinOf = (form: Held<SculptForm>) => { const group = middles.indexOf(form.joint); return group >= 0 && (form.mirror || centred(form)) ? { twin: group } : {}; };
+  const partOf = ({ joint }: { joint?: string }) => { const part = joints.findIndex(({ id }) => id === joint); return part < 0 ? {} : { part }; };
   const place = <T extends SculptForm | SculptPaint>({ joint, ...item }: Held<T>): T[] => {
     const plain = item as unknown as T, m = joint === undefined ? undefined : matrices.get(joint);
     if (!m) return [plain];
@@ -39,5 +41,5 @@ export function posed(joints: readonly SculptJoint[], forms: readonly Held<Sculp
     });
   };
   const whole = localMatrix({ position: [0, 0, 0], rotation: quatFromDegrees([0, 0, 0]), scale: [1, 1, 1] });
-  return { ...(middles.length ? { planes: middles.map((joint) => (joint === undefined ? whole : matrices.get(joint)!)) } : {}), forms: forms.flatMap((form) => place({ ...form, ...twinOf(form) })), paint: paint.flatMap((spot) => place(spot)) };
+  return { ...(middles.length ? { planes: middles.map((joint) => (joint === undefined ? whole : matrices.get(joint)!)) } : {}), forms: forms.flatMap((form) => place({ ...form, ...twinOf(form), ...partOf(form) })), paint: paint.flatMap((spot) => place({ ...spot, ...partOf(spot) })) };
 }

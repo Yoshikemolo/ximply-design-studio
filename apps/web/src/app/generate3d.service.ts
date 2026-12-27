@@ -39,6 +39,8 @@ const DETAIL_SIDE = 4096, DETAIL_CELL = 512;
 const WORSE = 0.03;
 /** The longest side of the picture of an eye. */
 const EYE_SIDE = 512;
+/** The file of a generation: the pictures by name, as the answers name them, and each answer as it came. */
+export interface GenerationRecord { format: "xds-scene3d-record"; version: 1; prompt: string; quality: AgentQuality; study?: Generation3dStudy; pictures: Record<string, string>; answers: { stage: string; focus?: GenerationFocus | GenerationFocus[]; generation: unknown }[] }
 /** What an answer became: `generation` is the answer with its pieces where they were found to go. */
 interface Built { generation: Generation; /** From where the picture given was taken. */ camera?: { from: [number, number, number]; station?: Station }; lights?: Shaped["lights"]; likeness: number; /** Where in the object each kind of part is, to be seen from close. */ regions: Partial<Record<GenerationFocus, Region[]>>; textures: Record<string, string>; parts: Record<string, BuiltPart>; bodies: Record<string, Omit<Mesh3D, "id">>; skins: Record<string, GeneratedSkin>; sizes: Record<string, number>; failed: number; empty: number }
 /** A box given in thousandths, with some room around it, since a model measures only nearly. */
@@ -164,6 +166,11 @@ export class Generate3dService {
   readonly pass = signal<{ done: number; total: number } | null>(null);
   /** The pictures the model drew for itself in the last request, to be looked at and kept: they are not stored anywhere else. */
   readonly drawings = signal<{ name: string; image: string }[]>([]);
+  /**
+   * Everything the last request sent for the model to see and all it answered, so that a result that went
+   * wrong can be kept and looked into. It stays in the page until the user saves it to a file.
+   */
+  readonly record = signal<GenerationRecord | null>(null);
   readonly busy = computed(() => this.phase() !== "idle");
   /** Whether the command is offered at all: the user has at least one provider token saved. */
   readonly available = computed(() => this.providers.configured().length > 0);
@@ -198,6 +205,7 @@ export class Generate3dService {
     this.elapsed.set(0);
     this.pass.set(null);
     this.drawings.set([]);
+    this.record.set(null);
     this.phase.set("capturing");
     const controller = (this.controller = new AbortController());
     const clock = setInterval(() => this.elapsed.update((seconds) => seconds + 1), 1000);
@@ -257,9 +265,11 @@ export class Generate3dService {
       this.phase.set("sending");
       this.tried.set([]);
       const sheets: Record<string, string> = { selection: picture.source, ...drawn, ...(close ? { close } : {}) }, given = { ...known, ...Object.fromEntries(Object.entries(drawn).map(([side, image]) => [`${side}Png`, image])), ...(close ? { closePng: close } : {}), ...(unclear.length ? { partsPng: unclear } : {}) };
+      this.record.set({ format: "xds-scene3d-record", version: 1, prompt: common.prompt, quality, ...(study ? { study } : {}), pictures: { ...sheets, ...(details ? { details } : {}), ...Object.fromEntries(unclear.map(({ part, png }) => [`part ${part}`, png])) }, answers: [] });
       // The service checked the answer; it is checked again, since it came from a model.
       const answered = async (request: Generation3dRequest) => {
         const { generation } = (await this.session.generate3d(request, controller.signal, heard)) as Generation3dResult;
+        this.record.update((record) => record && { ...record, answers: [...record.answers, { stage: request.stage ?? "build", ...(request.stage === "review" ? { focus: request.focus } : {}), generation }] });
         // Only a review may answer that nothing is left to correct.
         if (request.stage === "review" && (generation as { done?: unknown } | null)?.done === true) return null;
         const parsed = await this.letters(parseGeneration(generation)), read = seated(parsed);

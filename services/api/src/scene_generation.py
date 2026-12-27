@@ -18,11 +18,11 @@ from .identity import IdentityError
 from .scene3d import Real
 
 LOG = logging.getLogger('xds.agent_tools')
-SKILL_VERSION = 7
+SKILL_VERSION = 8
 FORMAT_VERSION = 4
 SKILL_PATH = Path(__file__).resolve().parent / 'skills' / f'scene3d-from-drawing.v{SKILL_VERSION}.md'
 STUDY_PATH = SKILL_PATH.with_name('scene3d-study.v3.md')
-VIEWS_PATH = SKILL_PATH.with_name('scene3d-views.v3.md')
+VIEWS_PATH = SKILL_PATH.with_name('scene3d-views.v4.md')
 CLOSE_PATH = SKILL_PATH.with_name('scene3d-close.v2.md')
 LAYER_PATH = SKILL_PATH.with_name('scene3d-layer.v1.md')
 PART_PATH = SKILL_PATH.with_name('scene3d-part.v1.md')

@@ -894,6 +894,9 @@
                     </div>
                   }
                 }
+                @if (!generate3d.busy() && generate3d.record()?.answers?.length) {
+                  <div class="panel-buttons one"><button type="button" (click)="saveGeneration()" [title]="t('A file with the pictures and the answers of the model, to look into a result that went wrong')">{{ t("Save the generation data") }}</button></div>
+                }
                 @if (generate3d.busy()) {
                   <div class="agent-progress" role="progressbar" [attr.aria-valuetext]="t(generate3dPhases[generate3d.phase()])"><span></span></div>
                   <p class="agent-status" aria-live="polite">{{ t(generate3dPhases[generate3d.phase()]) }}{{ generate3dPassNote() }}@if (generate3d.elapsed() > 2) { · {{ generate3d.elapsed() }} s}</p>

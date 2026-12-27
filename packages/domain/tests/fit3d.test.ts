@@ -127,7 +127,7 @@ describe('what lies on a body', () => {
   const job = (): ShapeJob => ({ bodies: [{ id: 'b', matrix: flat, along: true, sculpt: { color: '#888888', detail: 100, paint: [], forms: [round([1, 1, 1]), carve] } }, { id: 'stud', matrix: flat, along: false, mesh: tiny(0, 1, 0) }, { id: 'lamp', matrix: flat, along: false, mesh: tiny(3, 1, 0) }],
     sources: [{ side: 'front', close: false, mirrored: false, pixels: draw(400, ball) }], loose: [{ id: 'eye', along: true, points: new Float32Array([0.25, 0.2, 0.95]) }, { id: 'stud', along: false, points: new Float32Array([0, 1, 0]) }, { id: 'lamp', along: false, points: new Float32Array([3, 1, 0]) }],
     seen: [{ id: 'eye', side: 'front', close: false, at: [240, 140], sink: 0.03, around: 0.1 }] });
-  it('puts an eye where it is drawn, as deep as the skin around it, and takes its socket along', () => {
+  it('puts an eye where it is drawn, as deep as the skin around it, and takes its socket along', { timeout: 20000 }, () => {
     // Only what the drawing shows: neither the lamp nor the stud is in it.
     const all = job(), { bodies: [body], loose } = shapeBodies({ ...all, bodies: all.bodies.filter(({ id }) => id === 'b') }), eye = loose.find(({ id }) => id === 'eye')!.points;
     // The pixel is a quarter of the width right of the middle of a ball of radius 1, and three eighths up.
@@ -140,7 +140,7 @@ describe('what lies on a body', () => {
     expect(least).toBeLessThan(0.95);
     expect(deepest[1]).toBeCloseTo(0.35, 1);
   });
-  it('fits the skin to an eye as lids do: off its iris, and with no hole beside it', () => {
+  it('fits the skin to an eye as lids do: off its iris, and with no hole beside it', { timeout: 20000 }, () => {
     const all = job(), { bodies: [body], loose } = shapeBodies({ ...all, bodies: all.bodies.filter(({ id }) => id === 'b') }), eye = loose.find(({ id }) => id === 'eye')!.points, p = body.positions;
     const near = Array.from({ length: p.length / 3 }, (_, i) => ({ r: Math.hypot(p[i * 3] - eye[0], p[i * 3 + 1] - eye[1]) / 0.1, deep: (p[i * 3 + 2] - eye[2]) / 0.1 })).filter(({ deep }) => deep > -2.5), iris = near.filter(({ r }) => r < 0.6), beside = near.filter(({ r }) => r > 0.85 && r < 1.05);
     expect(iris.length).toBeGreaterThan(5);

@@ -68,7 +68,7 @@ import { SmartTableComponent } from "./smart-table.component";
 import { TOOLS, ToolId, TOOL_FAMILIES, ToolFamily } from "./tools";
 import { translate } from "./i18n";
 import { GUIDE_PAGES, LEGAL_PAGES, READING_PAGES, ReadingDocument, ReadingPage, readingPage, readingParts } from "./reading";
-import { BLENDS, Layer, StrokeStyle, blankDocument, defaultStrokeStyle, pick, svgExport } from "../../../../packages/domain/src/document";
+import { BLENDS, Layer, MAX_PROJECT, StrokeStyle, blankDocument, defaultStrokeStyle, pick, svgExport } from "../../../../packages/domain/src/document";
 import { LIQUIFY_DEFAULTS, LiquifyOptions, LiquifyTool } from "../../../../packages/domain/src/liquify";
 import { ZOOM_MAX, ZOOM_MIN, detailRegion, stepZoom } from "../../../../packages/domain/src/zoom";
 import type { CanvasRenderer } from "../../../../packages/renderer/src/canvas-renderer";
@@ -1589,6 +1589,8 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   };
   /** The name a drawing of the model is downloaded with. */
   drawingFile(name: string, index: number): string { return `reference-${index + 1}-${name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 40) || "part"}.png`; }
+  /** Keeps what the model saw and answered in a file, only when the user asks for it. */
+  saveGeneration(): void { this.editor.download(new Blob([JSON.stringify(this.generate3d.record())], { type: "application/json" }), "generation-3d.json"); }
   /** Which correction of how many at most is being made. */
   generate3dPassNote(): string {
     const pass = this.generate3d.pass();
@@ -3453,7 +3455,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     try {
       const file = input.files?.[0];
       if (file) {
-        if (file.size > 35_000_000) throw new Error("Project exceeds 35 MB.");
+        if (file.size > MAX_PROJECT) throw new Error("Project exceeds 200 MB.");
         this.editor.importSymbols(await file.text());
       }
     } catch (error) {
@@ -3647,7 +3649,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     try {
       const file = input.files?.[0];
       if (file) {
-        if (file.size > 35_000_000) throw new Error("Project exceeds 35 MB.");
+        if (file.size > MAX_PROJECT) throw new Error("Project exceeds 200 MB.");
         this.editor.openDocument(await file.text());
         this.fit();
       }

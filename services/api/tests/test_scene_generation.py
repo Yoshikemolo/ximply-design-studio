@@ -67,7 +67,7 @@ class FormatTests(unittest.TestCase):
         text = skill_text()
         self.assertIn('xds-scene3d-generation', text)
         self.assertIn('version 4', text)
-        self.assertIn('skill version 7', text)
+        self.assertIn('skill version 8', text)
         self.assertIn('one flat list of plain numbers', text)
         for limit in ('At most 200 pieces, 40 of them sculpts and 24 parts, 64 materials and 16 textures', 'at most 16 levels of links', 'at most 50000', '1 to 160 forms and at most 60 tones'):
             self.assertIn(limit, text)
@@ -436,7 +436,7 @@ class RouteTests(unittest.TestCase):
         answer = self.call({'provider': 'openai', 'prompt': 'make it oak', 'selectionPng': DATA_URL})
         self.assertEqual(200, answer.status_code, answer.text)
         result = answer.json()
-        self.assertEqual(('scene3d', 7, 'openai', 'text-model', 'Round table'), (result['kind'], result['skill'], result['provider'], result['model'], result['generation']['name']))
+        self.assertEqual(('scene3d', 8, 'openai', 'text-model', 'Round table'), (result['kind'], result['skill'], result['provider'], result['model'], result['generation']['name']))
         [(used, images, prompt)] = self.provider.calls
         self.assertEqual((SECRET, [PNG]), (used, images))
         self.assertIn('xds-scene3d-generation', prompt)

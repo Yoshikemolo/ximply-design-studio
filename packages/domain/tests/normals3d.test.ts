@@ -62,7 +62,7 @@ describe('a layer of normals', { timeout: 20000 }, () => {
     expect(followNormals([one], [one], side, side, spot)).toBe(false);
     expect(one.positions).toEqual(before);
   });
-  it('never pushes the skin through what lies on it, nor moves what must stay', () => {
+  it('never pushes the skin through what lies on it, nor moves what must stay', { timeout: 20000 }, () => {
     const swelling = (x: number, y: number) => 0.06 * Math.exp(-(x * x + y * y) / 0.01), side = layer(swelling), bare = body(ball([1, 1, 1])), under = body(ball([1, 1, 1])), kept = body(ball([1, 1, 1])), plate = body(ball([0.25, 0.25, 0.04], [0, 0, 1]), 'still', 40);
     followNormals([bare], [bare], side, side, spot);
     followNormals([under], [under, plate], side, side, spot);

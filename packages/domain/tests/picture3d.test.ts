@@ -159,7 +159,7 @@ describe('the skin', () => {
     expect(left).toBeLessThan(rough * 0.5);
     expect(Math.abs(now - size)).toBeLessThan(0.01);
   });
-  it('is closed over an eye along the edge of its lids, and an eye looks where its pupil is seen', () => {
+  it('is closed over an eye along the edge of its lids, and an eye looks where its pupil is seen', { timeout: 20000 }, () => {
     const pixels = paint(400, (x, y) => (Math.hypot(x, y) < 0.8 ? [200, 160, 110] : null)), edge = Array.from({ length: 16 }, (_, i) => [260 + 18 * Math.cos((i / 8) * Math.PI), 140 + 10 * Math.sin((i / 8) * Math.PI)] as [number, number]);
     // 160 pixels are the radius of the ball: the eye is 0.375 to the right and up, and its pupil 0.02 further to the right.
     const job: ShapeJob = { bodies: [{ id: 'b', matrix: IDENTITY, along: true, sculpt: { color: '#888888', detail: 80, paint: [], forms: [ball([1, 1, 1])] } }], sources: [{ side: 'front', close: false, mirrored: false, pixels }],

@@ -152,7 +152,7 @@ export function trueView(side: SidePicture, bodies: readonly Body[]): { turn: Tu
   const said = side.turn ?? [0, 0], near = side.lens ?? 0, outline = outlineOf(side), first = stationOf(side, bodies, near);
   const station = (lens: number): Station | undefined => first && { ...first, far: first.reach / 2 / Math.tan((lens * Math.PI) / 360) };
   if (!outline) return { turn: said, lens: near, station: first };
-  const alike = (a: number, b: number, lens: number) => likeness({ ...outline, side: { ...side, turn: [a, b], station: station(lens) } }, bodies) - 0.0004 * Math.hypot(a - said[0], b - said[1]) - 0.0004 * Math.abs(lens - near);
+  const alike = (a: number, b: number, lens: number) => likeness({ ...outline, side: { ...side, turn: [a, b], station: station(lens) } }, bodies) - 0.003 * Math.hypot(a - said[0], 2 * (b - said[1])) - 0.003 * Math.abs(lens - near);
   let best = [said[0], said[1], near], most = alike(said[0], said[1], near);
   for (const step of [8, 4, 2, 1]) for (let moved = true; moved;) {
     moved = false;
@@ -214,7 +214,7 @@ export interface FitBody { positions: Float32Array; normals: Float32Array; indic
  * points that move along, such as where the eyes are. Says how alike each side was and is now, and
  * where a point of a drawing lies: across and up, in the axes of its side.
  */
-export function fitToSides(bodies: readonly FitBody[], sides: readonly SidePicture[], loose: readonly Float32Array[] = []): { before: number[]; after: number[]; at: (side: SidePicture, across: number, down: number) => [number, number] | null } {
+export function fitToSides(bodies: readonly FitBody[], sides: readonly SidePicture[], loose: readonly Float32Array[] = [], most = MOST): { before: number[]; after: number[]; at: (side: SidePicture, across: number, down: number) => [number, number] | null } {
   const filled = bodies.filter((body) => body.indices.length), all = [...filled.map((body) => body.positions), ...loose], whole = filled.map((body) => body.way !== "soft"), sideways = (): number | null => {
     const from = outlines.find(({ side }) => side.side === "right" || side.side === "left");
     if (!from) return null;
@@ -232,7 +232,7 @@ export function fitToSides(bodies: readonly FitBody[], sides: readonly SidePictu
   for (const [round, cells] of ROUNDS.entries()) {
     const field = new StepField(origin, span, cells), depth = sideways(), pace = 0.8;
     for (const outline of outlines) {
-      const { side, wide, tall, mask, nearest, out } = outline, sight = sightOf(side), { right, up } = sight, spot = [0, 0, 0, 0], laid = lay(outline, filled, depth), { u0, v0, unit } = laid, reach = (size * MOST * (round < 4 ? 1 : 0.5)) / unit;
+      const { side, wide, tall, mask, nearest, out } = outline, sight = sightOf(side), { right, up } = sight, spot = [0, 0, 0, 0], laid = lay(outline, filled, depth), { u0, v0, unit } = laid, reach = (size * most * (round < 4 ? 1 : 0.5)) / unit;
       const own = maskOf(outline, filled, laid), edge = rim(own, wide, tall), near = nearestOf(edge, wide, tall), way = outward(own, edge, wide, tall), pull = new Float32Array(own.length * 3), drawn = rim(mask, wide, tall);
       // Each cell of the drawn edge calls the nearest cell of the edge of the body that looks the same way.
       for (let at = 0; at < drawn.length; at++) if (drawn[at] && near[at] >= 0) {
@@ -267,7 +267,7 @@ export function fitToSides(bodies: readonly FitBody[], sides: readonly SidePictu
       for (let i = 0; i < p.length; i++) p[i] += step[i % 3] * pace;
     } else for (let i = 0; i < p.length; i += 3) {
       field.at(p[i], p[i + 1], p[i + 2], step);
-      const moved = [0, 1, 2].map((axis) => p[i + axis] + step[axis] * pace - start[index][i + axis]), long = Math.hypot(...moved), cut = long > size * MOST ? (size * MOST) / long : 1;
+      const moved = [0, 1, 2].map((axis) => p[i + axis] + step[axis] * pace - start[index][i + axis]), long = Math.hypot(...moved), cut = long > size * most ? (size * most) / long : 1;
       for (let axis = 0; axis < 3; axis++) p[i + axis] = start[index][i + axis] + moved[axis] * cut;
     }
     for (const { positions, normals, indices, way: kind } of filled) if (kind === "soft") shade(positions, indices, normals);

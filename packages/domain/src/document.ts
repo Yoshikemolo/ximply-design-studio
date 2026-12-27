@@ -422,9 +422,11 @@ function paint(value: unknown, version: unknown): boolean {
   return color(value) || (version === 2 && typeof value === "string" &&
     (value === "none" || /^#[0-9a-f]{8}$/i.test(value)));
 }
+/** The largest project file that is opened. Saving has no limit, so this leaves room for the 3D objects that are made here. */
+export const MAX_PROJECT = 200_000_000;
 export function parseDocument(text: string): StudioDocument {
-  if (text.length > 35_000_000)
-    throw new Error("Project exceeds the 35 MB preview limit.");
+  if (text.length > MAX_PROJECT)
+    throw new Error("Project exceeds 200 MB.");
   const value: unknown = JSON.parse(text);
   if (
     !record(value) ||

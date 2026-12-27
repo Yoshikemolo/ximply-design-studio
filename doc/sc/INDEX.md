@@ -203,3 +203,4 @@
 | [SC-0198 — Likeness, pose, eyes, straps and lettering of generated 3D objects](SC-0198.md) |
 | [SC-0199 — Generated 3D objects seen from the angle of their picture](SC-0199.md) |
 | [SC-0200 — Generated 3D objects that hold from every side](SC-0200.md) |
+| [SC-0201 — Generated bodies that keep their volume](SC-0201.md) |

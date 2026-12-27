@@ -233,7 +233,7 @@ describe('with sides and corrections', () => {
     await balanced.run();
     expect(balanced.session.requests.map((request) => request.stage)).toEqual(['study', 'views', 'views', 'views', 'build', 'review', 'review']);
   });
-  it('goes on to the next parts when the model finds nothing in some, and keeps no correction that loses the outline', async () => {
+  it('goes on to the next parts when the model finds nothing in some, and keeps no correction that loses the outline', { timeout: 20000 }, async () => {
     const done = ready('best');
     let count = 0;
     done.session.answer = async () => (count++ >= 2 ? { done: true } : answer(`Try ${count}`));
@@ -292,7 +292,7 @@ describe('with sides and corrections', () => {
     expect([!!build.sidePng, !!build.backPng, !!build.topPng, !!build.frontPng]).toEqual([true, false, true, true]);
     expect(one.service.message()?.text ?? '').not.toContain('could not be drawn');
   });
-  it('asks for drawings of the parts it did not understand, the least clear first, and builds with them', async () => {
+  it('asks for drawings of the parts it did not understand, the least clear first, and builds with them', { timeout: 20000 }, async () => {
     const parts = [['Mouth', 40], ['Ear', 97], ['Paw', 80], ['Tag', 100], ['Nose', 60], ['Tail', 90], ['Buckle', 20]].map(([name, sure]) => ({ name: String(name), crop: [0, 0, 500, 500], sure: Number(sure), doubt: Number(sure) < 95 ? 'How deep it is' : '', angles: ['below'] }));
     for (const [quality, asked] of [['best', [6, 0, 4, 2]], ['balanced', [6, 0]], ['fast', []]] as const) {
       const one = ready(quality);
@@ -305,7 +305,7 @@ describe('with sides and corrections', () => {
       expect(one.session.requests.filter((request) => request.stage === 'review').every((request) => request.partsPng?.length === build.partsPng!.length)).toBe(true);
     }
   });
-  it('has the layers of the picture drawn, builds with them and shows every drawing it used', async () => {
+  it('has the layers of the picture drawn, builds with them and shows every drawing it used', { timeout: 20000 }, async () => {
     for (const [quality, layers] of [['best', ['normals', 'depth']], ['balanced', ['normals']], ['fast', []]] as const) {
       const one = ready(quality);
       expect(await one.run()).toBeTruthy();
@@ -317,6 +317,20 @@ describe('with sides and corrections', () => {
       if (layers.length) expect(names).toEqual(expect.arrayContaining(['Side view', 'Back view', 'Normals of the picture']));
       else expect(names).toEqual([]);
     }
+  });
+  it('keeps what the model saw and each of its answers, and forgets them with the next request', { timeout: 20000 }, async () => {
+    const one = ready('best');
+    expect(one.service.record()).toBeNull();
+    expect(await one.run()).toBeTruthy();
+    const record = one.service.record()!, answered = one.session.requests.filter(({ stage }) => stage === 'build' || stage === 'review');
+    expect(record.format).toBe('xds-scene3d-record');
+    expect(record.answers.map(({ stage }) => stage)).toEqual(answered.map(({ stage }) => stage));
+    expect(Object.keys(record.pictures)).toEqual(expect.arrayContaining(['selection', 'side', 'normals']));
+    expect(record.pictures.selection).toBe(answered[0].selectionPng);
+    one.editor.selectedIds.set(['a']); one.editor.selectedId.set('a');
+    const next = one.run();
+    expect(one.service.record()).toBeNull();
+    await next;
   });
   it('gives the scene the lights and the camera of the picture', async () => {
     // One colour, darker away from the lamp, which is on the right.

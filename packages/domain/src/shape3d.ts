@@ -1,3 +1,4 @@
+import { calm, settleForms } from "./forms3d";
 import { followNormals } from "./normals3d";
 import { findPart, joinPart, type Place } from "./detail3d";
 import { type FitBody, fitToSides, meet, spotsOn, trueView } from "./fit3d";
@@ -42,9 +43,12 @@ export interface Shaped {
 const BESIDE = 0.05;
 /** A piece is only moved to where it is seen if that is near where it was described, as a part of the object. */
 const NEAR = 0.15;
+/** How far the skin itself may go to its outline once its forms are in their place. */
+const SKIN = 0.05;
 
 type ViewSide = Sighted;
-export function shapeBodies(job: ShapeJob): Shaped {
+export function shapeBodies(given: ShapeJob): Shaped {
+  const job = { ...given, bodies: given.bodies.map((body) => ({ ...body })), loose: given.loose.map((item) => ({ ...item, points: item.points.slice() })), marks: given.marks?.map((mark) => ({ ...mark, at: [...mark.at] as Vec3 })) };
   const wholes: { side: SidePicture; place: Place | null; close: SidePicture | null; source: ShapeSource; closer: ShapeSource | null }[] = [];
   for (const source of job.sources) if (!source.close) {
     const side = cleanSide(source);
@@ -52,8 +56,11 @@ export function shapeBodies(job: ShapeJob): Shaped {
     const closer = wholes.some((item) => item.side.side === side.side) ? null : job.sources.find((other) => other.close && other.side === source.side) ?? null, close = closer && cleanSide(closer), place = close && findPart(side, close);
     wholes.push({ side, place, close, source, closer });
   }
+  for (let k = wholes.length - 1; k >= 0; k--) if (sameAsView(wholes[k].side)) wholes.splice(k, 1);
   const sides = wholes.map(({ side, close, place }) => (close && place ? joinPart(side, close, place) : side));
   const axes = (side: SideName): ViewSide => sides.find((item) => item.side === side) ?? { side };
+  const said = new Map(sides.map((side) => [side, { turn: side.turn, lens: side.lens }]));
+  formsFirst();
   const made = job.bodies.map((body) => {
     const mesh = body.sculpt ? sculptMesh(body.sculpt) : { ...body.mesh!, normals: new Float32Array(body.mesh!.positions.length) };
     return { body, fit: { positions: through(body.matrix, mesh.positions), normals: mesh.normals.slice(), indices: mesh.indices, way: body.sculpt ? "soft" : body.along ? "along" : "still" } as FitBody };
@@ -72,11 +79,12 @@ export function shapeBodies(job: ShapeJob): Shaped {
   const loose = job.loose.filter((item) => item.along || beside.includes(item.id)).map(({ id, points }) => ({ id, points: socketOf(job, id) ?? points.slice() })), soft = made.filter(({ body }) => body.sculpt).map(({ fit }) => fit);
   const size = Math.max(...soft.map(({ positions }) => spanOf(positions)), 1e-9);
   // The pictures from other angles are turned to where the body as made looks most like them.
-  for (const [index, side] of sides.entries()) if (isView(side.side) && soft.length) { const found = trueView(side, made.map(({ fit }) => fit)); Object.assign(side, found); Object.assign(wholes[index].side, found); }
+  for (const [index, side] of sides.entries()) if (isView(side.side) && soft.length) { const found = trueView({ ...side, ...said.get(side) }, made.map(({ fit }) => fit)); Object.assign(side, found); Object.assign(wholes[index].side, found); }
+  const first = soft.map(({ positions }) => positions.slice());
   const told = (job.marks ?? []).map((mark) => ({ mark, point: Float32Array.from(mark.at) }));
   // What two pictures show of the same point says how deep it lies: the skin goes there before its outline is made, and again after.
   for (let turn = 0; turn < 3; turn++) settle(spotsOn(made.map(({ fit }) => fit)));
-  const { before, after, at } = fitToSides(made.map(({ fit }) => fit), sides, [...loose, ...told.map(({ point }) => ({ points: point }))].map(({ points }) => points));
+  const { before, after, at } = fitToSides(made.map(({ fit }) => fit), sides, [...loose, ...told.map(({ point }) => ({ points: point }))].map(({ points }) => points), SKIN);
   settle(at);
   const marks: { piece: { id: string; points: Float32Array }; seen: Seen; flat: [number, number]; by: Vec3; from: Vec3 }[] = [];
   for (const seen of job.seen) {
@@ -88,7 +96,9 @@ export function shapeBodies(job: ShapeJob): Shaped {
     if (Math.hypot(across, rise) <= size * NEAR) marks.push({ piece, seen, flat, by: right.map((value, axis) => value * across + up[axis] * rise) as Vec3, from: [x, y, z] });
   }
   // The skin around a piece goes where the piece is seen, with its socket, its lids and its brow.
-  pull(marks);
+  // What only lies on the skin may be drawn a little apart from it: it moves there itself and takes the skin along no further than that.
+  pull(marks.map(({ from, by, seen }) => { const cut = Math.min(1, (size * (seen.around ? NEAR : SKIN / 3)) / Math.max(1e-12, Math.hypot(...by))); return { from, by: by.map((value) => value * cut) as Vec3 }; }));
+  for (const [k, body] of soft.entries()) calm(first[k], body.positions, body.indices);
   // Each point went to its outline by itself: the skin between them is made even again.
   for (const body of soft) evenOut(body, 24);
   const own = sides.find(({ side }) => side === "view"), camera = own ? sightOf(own) : null;
@@ -169,6 +179,28 @@ export function shapeBodies(job: ShapeJob): Shaped {
     });
     if (laid.length > 1) piece.points = joinLine(piece.points, laid, axesOf(view).from, line.closed);
     if (line.closed) wrap(soft, piece.points, line.sink);
+  }
+  /** A drawing asked for as the front that repeats the angle of the picture would bend the body to it. */
+  function sameAsView(side: SidePicture): boolean {
+    const view = wholes.find((item) => isView(item.side.side))?.side;
+    if (isView(side.side) || side.side !== "front" || !view?.turn || Math.hypot(...view.turn) < 8) return false;
+    const inside = ({ mask, box, pixels }: SidePicture, u: number, v: number) => (mask?.[Math.floor(box.y + v * box.height) * pixels.width + Math.floor(box.x + u * box.width)] ? 1 : 0);
+    let both = 0, any = 0;
+    for (let j = 0; j < 100; j++) for (let i = 0; i < 100; i++) { const a = inside(side, (i + 0.5) / 100, (j + 0.5) / 100), b = inside(view, (i + 0.5) / 100, (j + 0.5) / 100); both += a & b; any += a | b; }
+    return any > 0 && both / any > 0.8 && Math.abs(Math.log((side.box.width / side.box.height) * (view.box.height / view.box.width))) < 0.12;
+  }
+  /** The forms go where the pictures show them before there is any skin. */
+  function formsFirst(): void {
+    const bodies = job.bodies.map((body) => ({ ...body, way: (body.sculpt ? "soft" : body.along ? "along" : "still") as FitBody["way"] })), marks = (job.marks ?? []).map((mark) => ({ mark, point: Float32Array.from(mark.at) }));
+    const spot = (name: SideName, pixel: [number, number], close: boolean) => { const item = wholes.find(({ side }) => side.side === name), at = item && partOf(item, pixel, close); return at ? [{ side: sides[wholes.indexOf(item!)], at }] : []; };
+    // An eye is wherever its socket is, whatever place was written for it.
+    for (const { id, points } of job.loose) { const socket = socketOf(job, id); if (socket) points.set(socket); }
+    settleForms(bodies, sides, job.loose.filter(({ along }) => along).map(({ points }) => points), [
+      ...marks.map(({ mark, point }) => ({ point, seen: mark.seen.flatMap((one) => spot(one.side, one.at, one.close)) })),
+      ...job.seen.flatMap((one) => { const piece = job.loose.find(({ id }) => id === one.id); return piece?.points.length === 3 ? [{ point: piece.points, seen: spot(one.side, one.at, one.close) }] : []; }),
+    ]);
+    for (const [k, { sculpt, matrix }] of bodies.entries()) Object.assign(job.bodies[k], { matrix, ...(sculpt ? { sculpt } : {}) });
+    for (const { mark, point } of marks) mark.at = [point[0], point[1], point[2]];
   }
   /** Where a pixel of a picture lies in the whole of its side, from 0 to 1 across and down. */
   function partOf(item: (typeof wholes)[number], [x, y]: readonly [number, number], close: boolean): [number, number] | null {

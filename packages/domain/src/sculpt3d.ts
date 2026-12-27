@@ -17,6 +17,8 @@ export type SculptForm = {
   color?: string;
   /** It is alike on both sides of this one of the planes of its body. */
   twin?: number;
+  /** The joint it was made in, counted from 0: what hangs from one joint keeps together. */
+  part?: number;
 } & (
   | { kind: "ball"; at: Vec3; radii: Vec3; rotation: Vec3 }
   | { kind: "box"; at: Vec3; size: Vec3; round: number; rotation: Vec3 }
@@ -24,7 +26,7 @@ export type SculptForm = {
   | { kind: "limb"; path: number[]; radii: number[]; flat: number; facing: Vec3 }
 );
 /** A tone laid on the skin inside an ellipsoid, fading at its edge. */
-export interface SculptPaint { at: Vec3; radii: Vec3; rotation: Vec3; color: string; soft: number; mirror: boolean }
+export interface SculptPaint { at: Vec3; radii: Vec3; rotation: Vec3; color: string; soft: number; mirror: boolean; /** The joint it was made in. */ part?: number }
 export interface Sculpt { forms: SculptForm[]; paint: SculptPaint[]; color: string; detail: number; /** Places whose X = 0 is the middle of parts alike on both sides. */ planes?: number[][] }
 export interface SculptMesh { positions: Float32Array; normals: Float32Array; indices: Uint32Array }
 

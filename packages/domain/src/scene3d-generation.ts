@@ -15,7 +15,7 @@ import { READY_MATERIALS } from "./material-library";
 
 /**
  * Generate 3D object from selection (SC-0174): the format a model answers in, as the versioned
- * skill services/api/src/skills/scene3d-from-drawing.v7.md describes it, and how an answer
+ * skill services/api/src/skills/scene3d-from-drawing.v8.md describes it, and how an answer
  * becomes pieces of a scene. The service checks the same rules (services/api/src/scene_generation.py);
  * the editor checks them again, since an answer is untrusted data: it is read as JSON only,
  * nothing in it is run or fetched, and words inside it are only names.
