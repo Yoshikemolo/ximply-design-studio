@@ -1,11 +1,50 @@
 {
-  "currentVersion": "0.33.2",
+  "currentVersion": "0.34.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.34.0",
+      "date": "2026-12-27",
+      "summary": "Draw lines point by point in 3D, close them into faces, add corners to polygons and part meshes",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Draw a polyline in space, in the toolbar of 3D Modeling: each press adds a point on the ground, on the plane of a face, or on the plane a side view looks at. Pressing the first point closes the line into a face (SC-0191)."
+        },
+        {
+          "type": "Feature",
+          "description": "With Make a face from the third point on, a line is a face as soon as it has three points, and each new point makes it larger. The same adds a corner to a polygon from one of its points."
+        },
+        {
+          "type": "Feature",
+          "description": "In Edit mode, Ctrl with a right press adds a point joined to the one chosen, as in Blender, with the tool or without it."
+        },
+        {
+          "type": "Feature",
+          "description": "A line between two points of a face divides the face, and a press on an edge puts a point there."
+        },
+        {
+          "type": "Feature",
+          "description": "Part the mesh (V) separates a line or a mesh at the chosen points or along the chosen edges."
+        },
+        {
+          "type": "Improvement",
+          "description": "Lines and lone points of a mesh are seen, lit, chosen and framed outside Edit mode too."
+        },
+        {
+          "type": "Engineering",
+          "description": "The geometry of drawing and parting has no view in it and is tested on its own."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.34.0.md",
+      "source": "doc/changelog/0.34.0.md"
+    },
     {
       "version": "0.33.2",
       "date": "2026-12-27",

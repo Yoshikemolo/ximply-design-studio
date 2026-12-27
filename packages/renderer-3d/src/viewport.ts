@@ -11,7 +11,7 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { Node3D, Scene3D, Vec3, View3D, nodeOf, withDescendants, worldMatrix } from '../../domain/src/scene3d';
-import { unpackFloats } from '../../domain/src/space3d';
+import { unpackFloats, unpackIndices } from '../../domain/src/space3d';
 import { Lattice3D, deformPoints, movePoints } from '../../domain/src/ffd3d';
 import { SHIFT_TURN, constrainMove, constrainScale } from '../../domain/src/constrain3d';
 import type { Matrix4 } from '../../domain/src/space3d';
@@ -62,8 +62,17 @@ export interface ViewportOptions {
   lattice?: { id: string; lattice: Lattice3D; chosen: readonly number[] } | null;
   /** The mesh being edited: it takes the presses, the areas and the handles (SC-0188). */
   edit?: MeshEdit3D | null;
+  /**
+   * Presses draw lines point by point (SC-0191): the point to go on from, in the coordinates of the
+   * mesh being edited, and the way the plane they are drawn on looks in the world, when a face set it.
+   */
+  pen?: { from: Vec3 | null; normal: Vec3 | null } | null;
 }
+/** Where a press of the pen falls: in the world and in the coordinates of the mesh being edited (or of the world), on a point or an edge of it or free; the way its plane looks, and the way to the eye. */
+export interface PenTarget { world: Vec3; at: Vec3; point?: number; edge?: [number, number]; normal: Vec3; eye: Vec3 }
 export interface ViewportEvents {
+  /** A press of the pen. */
+  pen?(target: PenTarget): void;
   /** A press on a piece, or on nothing. */
   pick(id: string | null, add: boolean): void;
   /** A drag of the handles: how far what is chosen has gone since it began, and whether it leaves a copy (Alt). */
@@ -382,6 +391,7 @@ export class Viewport {
     const area = this.endArea();
     if (area?.moved) { this.chooseIn(area); return; }
     if (!press || this.dragging || this.handles.axis || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) return;
+    if (this.options?.pen) { const target = this.penAt(event.clientX, event.clientY, event.shiftKey); if (target) this.events.pen?.(target); return; }
     if (this.options?.facePick) { const face = this.faceAt(event.clientX, event.clientY); if (face) this.events.face?.(face.point, face.normal); return; }
     // Choosing edges takes the presses: one on an edge of the piece chooses it, others do nothing.
     if (this.options?.edgePick) { const point = this.edgeAt(event.clientX, event.clientY); if (point) this.events.edge?.(point); return; }
@@ -396,8 +406,8 @@ export class Viewport {
   private area?: { start: Point; end: Point; points: Point[]; mode: PickMode; moved: boolean };
   private readonly areaMark: SVGSVGElement;
   /** Whether the view is choosing pieces or parts: no tool of a part is taking the presses. */
-  private choosing(): boolean { const o = this.options; return !!o && !o.edgePick && !o.facePick && !o.sketch && !o.extrude && !o.edit; }
-  private areaPicking(): boolean { return (this.choosing() || !!this.options?.lattice || (!!this.options?.edit && !this.options.edit.pull)) && !!this.options?.pickArea && this.options.pickArea !== 'click'; }
+  private choosing(): boolean { const o = this.options; return !!o && !o.edgePick && !o.facePick && !o.sketch && !o.extrude && !o.edit && !o.pen; }
+  private areaPicking(): boolean { return !this.options?.pen && (this.choosing() || !!this.options?.lattice || (!!this.options?.edit && !this.options.edit.pull)) && !!this.options?.pickArea && this.options.pickArea !== 'click'; }
   private choosingParts(): boolean { return this.choosing() && this.options?.pickWhat === 'part'; }
   /** A point of the screen in pixels of the view. */
   private local(clientX: number, clientY: number): Point {
@@ -445,7 +455,8 @@ export class Viewport {
   private light(): void {
     const o = this.options, area = this.area?.moved ? this.area : undefined, region = area && new Region(this.areaOutline(area));
     const rest = this.rest && !this.dragging && !this.handles.axis && !this.sketching && !this.depthDrag ? this.rest : null, live = !!o && !!this.scene && (region ? !region.empty : !!rest);
-    const at = rest ?? { x: -1e6, y: -1e6 }, away = !live || !!o?.sketch || !!o?.extrude || !!o?.edit?.pull;
+    const at = rest ?? { x: -1e6, y: -1e6 }, away = !live || !!o?.sketch || !!o?.extrude || !!o?.edit?.pull || !!o?.pen;
+    this.drawPen(live && !region && o?.pen ? this.penAt(at.x, at.y, this.keys.shift) : null);
     this.hover(o?.edgePick && !away && !region ? at.x : -1e6, at.y);
     const face = o?.facePick && !away && !region && !o.edgePick, own = !away && !o?.edgePick && !o?.facePick;
     this.hoverParts(face ? this.faceUnder(at.x, at.y) : own && this.choosingParts() && !o!.edit && !o!.lattice ? (region ? this.partsIn(region) : [this.partAt(at.x, at.y)].flatMap((part) => part ?? [])) : []);
@@ -460,6 +471,7 @@ export class Viewport {
     if (ids.join() === this.hoverPieces.join()) return;
     const marked = [...ids, ...this.hoverPieces].some((id) => { const node = nodeOf(this.scene!, id); return node?.light || node?.camera; });
     this.hoverPieces = ids;
+    this.drawLoose();
     if (marked && this.options) this.mark(this.options);
     this.draw();
   }
@@ -616,6 +628,10 @@ export class Viewport {
       if (inside) { if (this.inside(object, region)) met.add(node.id); continue; }
       let hit = false; this.touching(object, region, () => { hit = true; }); if (hit) met.add(node.id);
     }
+    const out = new Set<string>(), lines = new Set<string>();
+    for (const { id, p, q } of this.looseOnScreen()) { if (!inside) { if (region.touchesSegment(p, q)) met.add(id); } else { lines.add(id); if (!region.contains(p) || !region.contains(q)) out.add(id); } }
+    // What has only lines lies inside when they all do; the rest is told by its surface.
+    for (const id of lines) if (!out.has(id) && !(this.stage.object(id) as THREE.Mesh).geometry.getAttribute('position').count) met.add(id);
     if (this.options?.helpers) for (const node of this.scene!.nodes) {
       const object = this.stage.object(node.id);
       if (!(node.light || node.camera) || node.locked || !object || !shown(object)) continue;
@@ -1215,8 +1231,132 @@ export class Viewport {
     }
     this.draw();
   }
+  // ---- Lines in space (SC-0191) -------------------------------------------------------------------
+  /**
+   * Where a press falls. A point or an edge of the mesh being edited comes first. The first point may
+   * lie on a piece, and the line goes on along the plane of that face; otherwise it is drawn on a level
+   * through the last point (the ground at first), or on the plane a view from a side looks at.
+   */
+  penAt(clientX: number, clientY: number, shift = false, facing = false): PenTarget | null {
+    const o = this.options, edit = o?.edit ?? null, place = edit && this.shapeMatrix(edit.id);
+    if (!o || !this.scene) return null;
+    const back = place?.clone().invert(), local = (p: THREE.Vector3) => (back ? p.clone().applyMatrix4(back) : p).toArray() as Vec3;
+    const ahead = this.camera.getWorldDirection(new THREE.Vector3()), flat = this.camera instanceof THREE.OrthographicCamera;
+    const target = (world: THREE.Vector3, normal: THREE.Vector3, extra: Partial<PenTarget> = {}): PenTarget => {
+      const eye = flat ? ahead.clone().negate() : this.camera.position.clone().sub(world);
+      return { world: world.toArray() as Vec3, at: local(world), normal: normal.toArray() as Vec3, eye: (back ? eye.transformDirection(back) : eye.normalize()).toArray() as Vec3, ...extra };
+    };
+    const from = o.pen?.from ? new THREE.Vector3(...o.pen.from).applyMatrix4(place ?? new THREE.Matrix4()) : null, origin = from ?? new THREE.Vector3();
+    const axis = ahead.toArray().map(Math.abs), most = axis.indexOf(Math.max(...axis)), straight = new THREE.Vector3().setComponent(most, -Math.sign(ahead.getComponent(most)));
+    // Seen from its edge a level cannot be pressed: the plane that faces the view takes its place.
+    let normal = facing ? ahead.clone().negate() : (flat && axis[most] > 0.999) || axis[1] < 0.17 ? straight : new THREE.Vector3(0, 1, 0);
+    if (!facing && o.pen?.normal && from) { const kept = new THREE.Vector3(...o.pen.normal); if (Math.abs(kept.dot(ahead)) > 0.17) normal = kept; }
+    this.cast(clientX, clientY, []);
+    const ray = this.ray.ray.clone();
+    if (edit && place) {
+      const mouse = this.local(clientX, clientY), view = this.viewOfEdit(), point = view.at({ ...edit, kind: 'vertex' }, mouse.x, mouse.y).points[0], world = (i: number) => new THREE.Vector3(...edit.mesh.points[i]).applyMatrix4(place);
+      if (point !== undefined) return target(world(point), normal, { point });
+      const key = view.at({ ...edit, kind: 'edge' }, mouse.x, mouse.y).edges[0];
+      if (key) { const edge = key.split(',').map(Number) as [number, number], on = new THREE.Vector3(); ray.distanceSqToSegment(world(edge[0]), world(edge[1]), undefined, on); return target(on, normal, { edge }); }
+    }
+    let world: THREE.Vector3 | null = null, base = origin;
+    if (!from && !facing) {
+      const hit = this.cast(clientX, clientY, this.candidates().map(({ object }) => object)).find((item) => item.face && item.object.userData['piece']);
+      if (hit) { world = hit.point.clone(); base = world.clone(); normal = hit.face!.normal.clone().transformDirection(hit.object.matrixWorld); if (normal.dot(ray.direction) > 0) normal.negate(); }
+    }
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, base);
+    world ??= ray.intersectPlane(plane, new THREE.Vector3());
+    // Near the horizon a pixel is worth a street.
+    if (!world || (!flat && world.distanceTo(ray.origin) > 1e3 * Math.max(1, this.camera.position.distanceTo(this.orbit.target)))) return null;
+    if (shift && from) {
+      // As on the page, Shift keeps the line to steps of 45 degrees on its plane.
+      const across = new THREE.Vector3(Math.abs(normal.x) > 0.9 ? 0 : 1, 0, Math.abs(normal.x) > 0.9 ? 1 : 0).projectOnPlane(normal).normalize(), up = normal.clone().cross(across), way = world.clone().sub(from);
+      const turn = (Math.round(Math.atan2(way.dot(up), way.dot(across)) / (Math.PI / 4)) * Math.PI) / 4, along = across.multiplyScalar(Math.cos(turn)).add(up.multiplyScalar(Math.sin(turn)));
+      world = from.clone().addScaledVector(along, way.dot(along));
+    } else if (o.snap.move) { const step = o.snap.move; world.set(...(world.toArray().map((value) => Math.round(value / step) * step) as Vec3)); world.sub(normal.clone().multiplyScalar(plane.distanceToPoint(world))); }
+    return target(world, normal);
+  }
+  private penMark?: THREE.Group;
+  private penKey = '';
+  /** The line a press would draw, from the last point to the pointer, and a dot where it would end: larger on a point it would meet. */
+  private drawPen(target: PenTarget | null): void {
+    const o = this.options, from = o?.pen?.from ?? null, key = target ? JSON.stringify([target, from]) : '';
+    if (key === this.penKey) return;
+    this.penKey = key;
+    if (this.penMark) { scrap(this.penMark); this.penMark.removeFromParent(); this.penMark = undefined; }
+    if (target) {
+      const group = new THREE.Group(), place = o!.edit && this.shapeMatrix(o!.edit.id), start = from && new THREE.Vector3(...from).applyMatrix4(place ?? new THREE.Matrix4()).toArray(), met = target.point !== undefined || !!target.edge;
+      const add = (item: THREE.Object3D) => { item.raycast = () => undefined; item.frustumCulled = false; item.renderOrder = 11; group.add(item); };
+      if (start) add(new LineSegments2(new LineSegmentsGeometry().setPositions([...start, ...target.world]), this.hoverInk));
+      add(new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(target.world, 3)), met ? this.penMeets : this.penDots));
+      this.overlays.add(group);
+      this.penMark = group;
+    }
+    this.draw();
+  }
+  private readonly penDots = new THREE.PointsMaterial({ color: HOVER, size: 8, sizeAttenuation: false, depthTest: false, transparent: true });
+  private readonly penMeets = new THREE.PointsMaterial({ color: HOVER, size: 14, sizeAttenuation: false, depthTest: false, transparent: true });
+  /** The lines and the lone points of each mesh, which have no surface to be seen by. In Edit mode the mesh draws its own. */
+  private readonly loose = new Map<string, { key: string; mesh: string; item: THREE.Object3D; ends: Float32Array }>();
+  private readonly looseInks = { plain: new LineMaterial({ color: 0xaebfdd, linewidth: 2 }), chosen: new LineMaterial({ color: 0x5b92ff, linewidth: 3 }), hover: new LineMaterial({ color: HOVER, linewidth: 3 }) };
+  private readonly looseDots = { plain: new THREE.PointsMaterial({ color: 0xaebfdd, size: 7, sizeAttenuation: false }), chosen: new THREE.PointsMaterial({ color: 0x5b92ff, size: 9, sizeAttenuation: false }), hover: new THREE.PointsMaterial({ color: HOVER, size: 9, sizeAttenuation: false }) };
+  private drawLoose(): void {
+    const scene = this.scene!, o = this.options!, left = new Set(this.loose.keys()), meshes = new Map(scene.meshes.map((mesh) => [mesh.id, mesh]));
+    const dark = new THREE.Color(o.background).getHSL({ h: 0, s: 0, l: 0 }).l < 0.5;
+    for (const inks of [this.looseInks, this.looseDots]) { inks.plain.color.set(dark ? '#aebfdd' : '#2b3850'); inks.chosen.color.set(o.accent); }
+    for (const node of scene.nodes) {
+      const stored = node.shape?.type === 'mesh' ? meshes.get(node.shape.mesh)?.polygons : undefined, object = this.stage.object(node.id);
+      if (!stored || !object || !shown(object) || o.edit?.id === node.id || node.deform?.on) continue;
+      const known = this.loose.get(node.id), mesh = (node.shape as { mesh: string }).mesh;
+      let ends = known?.mesh === mesh ? known.ends : null;
+      if (!ends) {
+        const lines = unpackIndices(stored.edges), points = unpackFloats(stored.points), used = new Set([...unpackIndices(stored.corners), ...lines]);
+        // A lone point is kept as a line of no length.
+        const pairs = [...lines, ...(used.size * 3 === points.length ? [] : Array.from({ length: points.length / 3 }, (_, i) => i).filter((i) => !used.has(i)).flatMap((i) => [i, i]))];
+        ends = Float32Array.from(pairs.flatMap((i) => [points[i * 3], points[i * 3 + 1], points[i * 3 + 2]]));
+      }
+      if (!ends.length) continue;
+      left.delete(node.id);
+      const look = this.chosen.includes(node.id) ? 'chosen' : this.hoverPieces.includes(node.id) ? 'hover' : 'plain', key = [mesh, look, node.pivot].join();
+      if (known?.key === key) continue;
+      if (known) { scrap(known.item); this.detach(known.item); }
+      const group = new THREE.Group(), long: number[] = [], dots: number[] = [];
+      for (let i = 0; i < ends.length; i += 6) { const pair = Array.from(ends.subarray(i, i + 6), (value, k) => value - node.pivot[k % 3]); if (pair[0] === pair[3] && pair[1] === pair[4] && pair[2] === pair[5]) dots.push(...pair.slice(0, 3)); else long.push(...pair); }
+      if (long.length) group.add(new LineSegments2(new LineSegmentsGeometry().setPositions(long), this.looseInks[look]));
+      if (dots.length) group.add(new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(dots, 3)), this.looseDots[look]));
+      for (const item of group.children) { item.raycast = () => undefined; item.frustumCulled = false; }
+      this.attach(node.id, group);
+      this.loose.set(node.id, { key, mesh, item: group, ends });
+    }
+    for (const id of left) { const { item } = this.loose.get(id)!; scrap(item); this.detach(item); this.loose.delete(id); }
+  }
+  /** The ends of each loose line of the pieces that can be chosen, on the screen and in the world. */
+  private *looseOnScreen(): Generator<{ id: string; p: Point; q: Point; a: THREE.Vector3; b: THREE.Vector3 }> {
+    for (const [id, { ends }] of this.loose) {
+      const place = nodeOf(this.scene!, id)?.locked ? null : this.shapeMatrix(id);
+      if (place) for (let i = 0; i < ends.length; i += 6) {
+        const a = new THREE.Vector3().fromArray(ends, i).applyMatrix4(place), b = new THREE.Vector3().fromArray(ends, i + 3).applyMatrix4(place), p = this.screenOf(a), q = this.screenOf(b);
+        if (p && q) yield { id, p, q, a, b };
+      }
+    }
+  }
+  /** The piece whose line passes within 7 pixels of the pointer, and how far from the eye. */
+  private looseAt(clientX: number, clientY: number): { id: string; far: number } | null {
+    const mouse = this.local(clientX, clientY);
+    let gap = 7, found: { id: string; far: number } | null = null;
+    for (const { id, p, q, a, b } of this.looseOnScreen()) {
+      const dx = q.x - p.x, dy = q.y - p.y, size = dx * dx + dy * dy, t = size > 0 ? Math.max(0, Math.min(1, ((mouse.x - p.x) * dx + (mouse.y - p.y) * dy) / size)) : 0, away = Math.hypot(p.x + dx * t - mouse.x, p.y + dy * t - mouse.y);
+      if (away <= gap) { gap = away; found = { id, far: a.clone().lerp(b, t).distanceTo(this.camera.position) }; }
+    }
+    return found;
+  }
   /** The piece under a point of the screen; a light or a camera is taken by its mark. */
   at(clientX: number, clientY: number): string | null {
+    const line = this.loose.size ? this.looseAt(clientX, clientY) : null;
+    if (line) {
+      const front = this.cast(clientX, clientY, this.candidates().map(({ object }) => object)).find((item) => item.object.userData['piece']);
+      if (!front || front.point.distanceTo(this.camera.position) > line.far * 0.995) return line.id;
+    }
     const hits = this.cast(clientX, clientY, [this.aids, this.stage.root]);
     for (const { object } of hits) {
       const id = (object.userData['marks'] ?? object.userData['piece']) as string | undefined;
@@ -1255,12 +1395,17 @@ export class Viewport {
     this.handles.setScaleSnap(options.snap.size || null);
     if (!this.dragging) this.grasp(options);
     if (old?.nodes !== scene.nodes || oldOptions?.helpers !== options.helpers || oldOptions?.accent !== options.accent || this.marks.userData['for'] !== this.chosen.join()) this.mark(options);
+    this.drawLoose();
+    if (!!oldOptions?.pen !== !!options.pen) this.renderer.domElement.style.cursor = options.pen ? 'crosshair' : '';
+    if (!options.pen) this.drawPen(null);
     this.ruled(options);
     // What lies under a pointer that has not moved may be another thing now.
     if (this.rest) this.lightSoon();
     this.draw();
   }
   private grasp(options: ViewportOptions): void {
+    // The pen presses where the handles would be, on the last point.
+    if (options.pen) { this.handles.detach(); return; }
     if (options.edit) { this.graspEdit(options); return; }
     if (options.lattice) { this.graspLattice(options); return; }
     const free = this.roots().filter((node) => !node.locked && node.visible);
@@ -1350,6 +1495,8 @@ export class Viewport {
       const object = this.stage.object(id);
       // A light or a camera has no surface: where it stands is what has to be seen.
       if (object) box.expandByObject(object).expandByPoint(object.getWorldPosition(new THREE.Vector3()));
+      const ends = this.loose.get(id)?.ends, place = ends && this.shapeMatrix(id);
+      if (ends && place) for (let i = 0; i < ends.length; i += 3) box.expandByPoint(new THREE.Vector3().fromArray(ends, i).applyMatrix4(place));
     }
     if (box.isEmpty()) return null;
     const ball = box.getBoundingSphere(new THREE.Sphere()), direction = from ? new THREE.Vector3(...from) : this.camera.position.clone().sub(this.orbit.target);
@@ -1446,6 +1593,7 @@ export class Viewport {
     this.hoverInk.resolution.set(this.host.clientWidth, this.host.clientHeight);
     if (!this.options?.edgePick && this.hovered) { this.hovered.geometry.dispose(); this.detach(this.hovered); this.hovered = undefined; this.renderer.domElement.style.cursor = ''; }
     if (!options.edit) this.editView.light(null, null);
+    for (const ink of Object.values(this.looseInks)) ink.resolution.set(this.host.clientWidth, this.host.clientHeight);
     this.sketchInk.resolution.set(this.host.clientWidth, this.host.clientHeight);
     this.drawSketch();
     this.drawSnap();
@@ -1535,6 +1683,7 @@ export class Viewport {
     this.hoverInk.dispose();
     this.pickedInk.dispose();
     for (const ink of [this.partInk, this.partHoverInk, this.partFace, this.partHoverFace, this.partDots, this.partHoverDots, this.latticeInk, this.latticeDots, this.latticeHoverDots, this.latticeChosenDots]) ink.dispose();
+    for (const ink of [this.penDots, this.penMeets, ...Object.values(this.looseInks), ...Object.values(this.looseDots)]) ink.dispose();
     this.editView.dispose();
     this.areaMark.remove();
     this.edgeLines.dispose();
@@ -1554,6 +1703,8 @@ function shown(object: THREE.Object3D | null): boolean {
   for (let item = object; item; item = item.parent) if (!item.visible) return false;
   return true;
 }
+/** Lets go of what a drawing is made of; its inks are shared and stay. */
+function scrap(group: THREE.Object3D): void { group.traverse((item) => (item as THREE.Mesh).geometry?.dispose()); }
 function clear(group: THREE.Group): void {
   group.traverse((item) => {
     const drawn = item as THREE.Mesh;

@@ -5,6 +5,7 @@ Application data and bundled Markdown are generated; do not edit them.
 
 [Unreleased](doc/changelog/Unreleased.md)
 
+- [0.34.0 — Draw lines point by point in 3D, close them into faces, add corners to polygons and part meshes](doc/changelog/0.34.0.md)
 - [0.33.2 — Drawings with a bevel larger than their corners have closed caps wherever they are used](doc/changelog/0.33.2.md)
 - [0.33.1 — Delete and Backspace remove what is chosen in Drawing, Retouching and 3D Modeling](doc/changelog/0.33.1.md)
 - [0.33.0 — Selection tools light what they would take, and drawings enter 3D without needless faces](doc/changelog/0.33.0.md)

@@ -222,12 +222,12 @@ export class ModelingService {
   private name(): string { return freeName(this.editor.document().layers, "3D object"); }
   private change(update: (scene: Scene3D) => Scene3D | null, pick?: readonly string[]): boolean { return this.commit(update(this.layer()?.scene3d ?? emptyScene()), pick); }
 
-  add(name: string, extra: Partial<Node3D>, parent: string | null = null): string {
+  add(name: string, extra: Partial<Node3D>, parent: string | null = null, meshes: readonly Mesh3D[] = []): string {
     const id = newId(), scene = this.layer()?.scene3d ?? emptyScene();
     const drawn = !!extra.shape && !extra.material, first = drawn && !scene.materials.length;
     const material = first ? newMaterial(newId(), "Material") : scene.materials.find((item) => item.id === this.material()?.id) ?? scene.materials[0];
     const node = newNode(id, freeName(scene.nodes, name), { parent, ...(drawn && material ? { material: material.id } : {}), ...extra });
-    this.commit({ ...scene, materials: first ? [...scene.materials, material] : scene.materials, nodes: sortNodes([...scene.nodes, node]) }, [id]);
+    this.commit({ ...scene, ...(meshes.length ? { meshes: [...scene.meshes, ...meshes] } : {}), materials: first ? [...scene.materials, material] : scene.materials, nodes: sortNodes([...scene.nodes, node]) }, [id]);
     return id;
   }
   addPrimitive(type: PrimitiveType): void {

@@ -53,6 +53,56 @@ describe('Delete with parts chosen by Direct selection', () => {
     expect(shape(modeling).type).toBe('box');
   });
 });
+describe('lines drawn in space', () => {
+  const press = (x: number, y: number, z: number, extra: object = {}) => ({ world: [x, y, z] as [number, number, number], at: [x, y, z] as [number, number, number], normal: [0, 1, 0] as [number, number, number], eye: [0, 1, 0] as [number, number, number], ...extra });
+  function drawing(faces: boolean) { const made = workspace(); made.edit.drawFaces.set(faces); made.edit.toggleDrawing(); return made; }
+  it('begin as a piece of one point where the pen was pressed, which undo takes away', () => {
+    const { editor, modeling, edit } = drawing(false);
+    expect(edit.draw({ ...press(2, 0, 1), at: [2, 0, 1] })).toBe(true);
+    const node = modeling.active()!;
+    expect([node.name, node.position, edit.mesh(), edit.pen()?.from]).toEqual(['Polyline', [2, 0, 1], { points: [[0, 0, 0]], faces: [], edges: [] }, [0, 0, 0]]);
+    expect(validScene(modeling.scene())).toBe(true);
+    editor.undo();
+    expect([modeling.scene().nodes.length, edit.editing(), edit.drawing()]).toEqual([2, false, true]);
+  });
+  it('take a point with each press, go on from the one before after undo, and close into a face', () => {
+    const { editor, modeling, edit } = drawing(false);
+    for (const p of [press(0, 0, 0), press(0, 0, 2), press(5, 0, 5)]) edit.draw(p);
+    editor.undo();
+    expect([edit.mesh()!.points.length, edit.pen()?.from]).toEqual([2, [0, 0, 2]]);
+    edit.draw(press(2, 0, 2));
+    edit.draw({ ...press(0, 0, 0), point: 0 });
+    expect(edit.mesh()).toMatchObject({ faces: [[0, 1, 2]], edges: [] });
+    expect([edit.lining(), edit.drawing(), edit.count()]).toEqual([false, true, 0]);
+    editor.undo();
+    expect([edit.lining(), edit.pen()?.from]).toEqual([true, [2, 0, 2]]);
+    editor.undo();
+    expect(edit.pen()?.from).toEqual([0, 0, 2]);
+    editor.redo();
+    editor.redo();
+    expect(edit.lining()).toBe(false);
+    // The next press starts another line in the same mesh.
+    edit.draw(press(4, 0, 0));
+    expect([edit.mesh()!.points.length, edit.mesh()!.edges.length, modeling.scene().nodes.length]).toEqual([4, 0, 3]);
+  });
+  it('are a face from the third point when asked, and end with the tool still on', () => {
+    const { edit } = drawing(true);
+    for (const p of [press(0, 0, 0), press(0, 0, 2), press(2, 0, 2), press(2, 0, 0)]) edit.draw(p);
+    expect(edit.mesh()!.faces).toEqual([[0, 1, 2, 3]]);
+    edit.endLine();
+    expect([edit.lining(), edit.drawing()]).toEqual([false, true]);
+    edit.toggleDrawing(false);
+    expect(edit.pen()).toBeNull();
+  });
+  it('part at a point into two lines', () => {
+    const { edit } = drawing(false);
+    for (const p of [press(0, 0, 0), press(1, 0, 0), press(2, 0, 0)]) edit.draw(p);
+    edit.pick({ ...NO_CHOICE, points: [1] }, 'set');
+    expect([edit.can('split'), edit.run('split')]).toEqual([true, true]);
+    expect([edit.mesh()!.points.length, edit.mesh()!.edges.length, edit.count()]).toEqual([4, 2, 2]);
+    for (const text of ['Draw a polyline in space', 'Part the mesh at the points or edges', 'Make a face from the third point on', 'Press to place the first point: on the ground, or on a face to draw on it.']) expect(translate(text, 'es')).not.toBe(text);
+  });
+});
 describe('Edit mode', () => {
   it('opens a cube as six faces without changing the document', async () => {
     const { modeling, edit } = workspace(), before = modeling.layer()!.scene3d;

@@ -5,7 +5,9 @@ import { PolyError, PolyMesh, fromTriangles, movePoints, separate } from "../../
 import { Mesh3D, Node3D, Scene3D, Shape3D, Vec3, freeName, nodeOf, pruneScene, removeNodes } from "../../../../packages/domain/src/scene3d";
 import { Matrix4, unpackFloats, unpackIndices } from "../../../../packages/domain/src/space3d";
 import type { PickMode } from "../../../../packages/domain/src/select3d";
+import { DrawTarget, drawTo } from "../../../../packages/domain/src/poly-draw3d";
 import type { MeshEdit3D } from "../../../../packages/renderer-3d/src/edit-view";
+import type { PenTarget } from "../../../../packages/renderer-3d/src/viewport";
 import { ModelingService } from "./modeling.service";
 
 export type EditTool = EditAction | "extrude" | "inset" | "separate";
@@ -20,6 +22,7 @@ export const EDIT_TOOLS: readonly { id: EditTool; label: string; icon: string; k
   { id: "merge-first", label: "Sew at the first point", icon: "mesh-sew-first", section: "sew" },
   { id: "merge-last", label: "Sew at the last point", icon: "mesh-sew-last", section: "sew" },
   { id: "merge-near", label: "Sew nearby points", icon: "mesh-sew-near", section: "sew" },
+  { id: "split", label: "Part the mesh at the points or edges", icon: "mesh-split", key: "V", section: "take" },
   { id: "separate", label: "Separate the faces", icon: "mesh-separate", key: "P", section: "take" },
   { id: "flip", label: "Turn the faces over", icon: "mesh-flip", section: "take" },
   { id: "outwards", label: "Make the faces look outwards", icon: "mesh-outwards", key: "Shift+N", section: "take" },
@@ -59,6 +62,24 @@ export class MeshEditService {
     return node && mesh ? { id: node.id, mesh, kind: this.kind(), choice: this.choice(), xray: this.xray(), pull: pull && { how: pull.how, along: pull.along } } : null;
   });
 
+  /** Presses in the view draw lines point by point (SC-0191). */
+  readonly drawing = signal(false);
+  /** A line is a face from its third point on. */
+  readonly drawFaces = signal(true);
+  /** The points of the line being drawn, in order. Undo takes the last ones out of the mesh, and the line goes on from the one before. */
+  private readonly trail = signal<readonly number[]>([]);
+  private readonly penNormal = signal<Vec3 | null>(null);
+  /** The mesh as the press that closed the line left it: once that is undone, the line goes on. */
+  private readonly closedAs = signal<PolyMesh | null>(null);
+  private readonly drawn = computed(() => {
+    const mesh = this.mesh();
+    return mesh && mesh !== this.closedAs() ? this.trail().filter((i) => i < mesh.points.length) : [];
+  });
+  /** The point the next one is joined to: the last one drawn, or the only one chosen. */
+  private readonly penFrom = computed<number | null>(() => { const drawn = this.drawn(), { points } = this.choice(); return drawn.at(-1) ?? (points.length === 1 ? points[0] : null); });
+  readonly lining = computed(() => this.drawing() && this.penFrom() !== null);
+  readonly pen = computed(() => { if (!this.drawing()) return null; const from = this.penFrom(); return { from: from === null ? null : this.mesh()!.points[from], normal: this.penNormal() }; });
+
   constructor(private readonly modeling: ModelingService) {
     // Undoing past the first change brings back a shape with sizes, whose faces are worked out again.
     effect(() => {
@@ -89,11 +110,13 @@ export class MeshEditService {
   }
   leave(): void {
     this.cancelPull();
+    this.trail.set([]);
+    this.penNormal.set(null);
     this.asking.set(null);
     this.modeling.editId.set(null);
     this.chosen.set(NO_CHOICE);
   }
-  toggle(): void { if (this.modeling.editId() && this.node()) this.leave(); else void this.enter(); }
+  toggle(): void { this.drawing.set(false); if (this.modeling.editId() && this.node()) this.leave(); else void this.enter(); }
   /** The model of points and faces has no texture coordinates nor colours of points yet (ADR-0045). */
   private loses(scene: Scene3D, node: Node3D): boolean {
     const shape = node.shape!, mesh = shape.type === "mesh" ? scene.meshes.find((item) => item.id === shape.mesh) : undefined, material = scene.materials.find((item) => item.id === node.material);
@@ -120,11 +143,12 @@ export class MeshEditService {
   }
 
   // ---- Choosing -----------------------------------------------------------------------------------
-  pick(met: EditChoice, mode: PickMode): void { const mesh = this.mesh(); if (mesh && !this.pull()) this.chosen.set(choose(mesh, this.kind(), this.choice(), met, mode)); }
-  pickAll(all = true): void { const mesh = this.mesh(); if (mesh && !this.pull()) this.chosen.set(all ? chooseAll(mesh, this.kind()) : NO_CHOICE); }
+  pick(met: EditChoice, mode: PickMode): void { this.trail.set([]); const mesh = this.mesh(); if (mesh && !this.pull()) this.chosen.set(choose(mesh, this.kind(), this.choice(), met, mode)); }
+  pickAll(all = true): void { this.trail.set([]); const mesh = this.mesh(); if (mesh && !this.pull()) this.chosen.set(all ? chooseAll(mesh, this.kind()) : NO_CHOICE); }
   setKind(kind: EditKind): void {
     const mesh = this.mesh();
     if (this.pull()) return;
+    if (kind !== "vertex") { this.drawing.set(false); this.trail.set([]); }
     if (mesh) this.chosen.set(convertChoice(mesh, this.choice(), kind));
     this.kind.set(kind);
   }
@@ -143,6 +167,7 @@ export class MeshEditService {
     const next = this.withMesh(mesh);
     if (!next || !this.modeling.commit(pruneScene(next.scene))) return false;
     this.chosen.set(choice);
+    this.trail.set([]);
     return true;
   }
   private frame = 0;
@@ -175,6 +200,7 @@ export class MeshEditService {
     if (!mesh || this.pull()) return false;
     try {
       if (tool === "extrude" || tool === "inset") {
+        this.drawing.set(false);
         const pull = startPull(mesh, this.kind(), choice, tool);
         this.before = choice;
         this.lastPull = null;
@@ -223,6 +249,53 @@ export class MeshEditService {
     this.modeling.preview(null);
     this.chosen.set(this.before);
   }
+  // ---- Drawing lines (SC-0191) --------------------------------------------------------------------
+  /** Starts or stops the tool that draws lines. Outside Edit mode the first press makes a new piece. */
+  toggleDrawing(on = !this.drawing()): void {
+    this.cancelPull();
+    this.trail.set([]);
+    this.penNormal.set(null);
+    this.drawing.set(on);
+    if (on) { this.setKind("vertex"); if (!this.editing()) this.modeling.message.set("Press to place the first point: on the ground, or on a face to draw on it."); }
+    else if (!this.editing()) this.modeling.message.set("");
+  }
+  /** Ends the line being drawn: the next press starts another one. */
+  endLine(): void { this.trail.set([]); this.penNormal.set(null); this.chosen.set(NO_CHOICE); }
+  /** A press of the pen: the next point of the line, one step of the history. */
+  draw(target: PenTarget): boolean {
+    const mesh = this.mesh(), first = this.penFrom() === null;
+    if (this.pull()) return false;
+    if (!mesh) {
+      // The faces of a shape with sizes are being worked out.
+      if (this.modeling.editId()) return false;
+      return this.newLine(target);
+    }
+    if (this.kind() !== "vertex") this.setKind("vertex");
+    const from = this.penFrom(), before = this.drawn(), to: DrawTarget = target.point !== undefined ? { point: target.point } : target.edge ? { edge: target.edge, at: target.at } : { at: target.at };
+    const step = drawTo(mesh, from, before.at(-2) ?? null, to, this.drawFaces(), target.eye), choice = step.last === null ? NO_CHOICE : { ...NO_CHOICE, points: [step.last] };
+    if (step.mesh !== mesh && !this.keep(step.mesh, choice)) return false;
+    this.chosen.set(choice);
+    this.closedAs.set(step.closed ? step.mesh : null);
+    this.trail.set(step.closed ? before : step.last === null ? [] : [...(before.length || from === null ? before : [from]), step.last]);
+    if (first) this.penNormal.set(target.normal);
+    if (step.last === null && !step.closed) this.penNormal.set(null);
+    return true;
+  }
+  /** A piece that is one point, where the pen was pressed, open in Edit mode. */
+  private newLine(target: PenTarget): boolean {
+    const mesh: PolyMesh = { points: [[0, 0, 0]], faces: [], edges: [] }, stored = packPolyMesh(crypto.randomUUID(), mesh);
+    this.remember(stored.id, mesh);
+    const id = this.modeling.add("Polyline", { shape: { type: "mesh", mesh: stored.id }, position: target.world }, null, [stored]);
+    if (!nodeOf(this.modeling.scene(), id)) return false;
+    this.modeling.editLattice(null);
+    this.modeling.editId.set(id);
+    this.kind.set("vertex");
+    this.chosen.set({ ...NO_CHOICE, points: [0] });
+    this.trail.set([0]);
+    this.penNormal.set(target.normal);
+    return true;
+  }
+
   /**
    * Deletes faces, edges or corners chosen with Direct selection, outside Edit mode: each piece they
    * belong to becomes a mesh without them, all in one step. A piece left without faces goes.
@@ -285,6 +358,7 @@ export class MeshEditService {
       case "connect": return points === 2;
       case "fill": case "merge-centre": case "merge-first": case "merge-last": return points > 1;
       case "merge-near": case "outwards": return true;
+      case "split": return points > 0 && !choice.faces.length;
       default: return points > 0;
     }
   }

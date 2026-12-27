@@ -19,6 +19,7 @@
   </div>
   <div class="tool-section" role="group" [attr.aria-label]="t('Edit the mesh')">
     <button class="family-primary" [class.active]="edit.editing()" [disabled]="!modeling.active()?.shape || !!modeling.busy()" [attr.aria-pressed]="edit.editing()" [title]="t(edit.editing() ? 'Leave Edit mode' : 'Edit the mesh') + ' (Tab)'" [attr.aria-label]="t('Edit the mesh')" (click)="toggleEdit()"><span class="tool-mask" style="--icon-file: url(/assets/icons/mesh-edit.svg)"></span></button>
+    <button class="family-primary" [class.active]="edit.drawing()" [disabled]="!!modeling.busy()" [attr.aria-pressed]="edit.drawing()" [title]="t('Draw a polyline in space')" [attr.aria-label]="t('Draw a polyline in space')" (click)="togglePen()"><span class="tool-mask" style="--icon-file: url(/assets/icons/polyline-3d.svg)"></span></button>
     @if (edit.editing()) {
       @for (item of editTools; track item.id) {
         <button class="family-primary" [class.destructive]="item.destructive" [class.active]="edit.pull()?.how === item.id" [disabled]="!edit.can(item.id) && edit.pull()?.how !== item.id" [title]="t(item.label) + (item.key ? ' (' + item.key + ')' : '')" [attr.aria-label]="t(item.label)" (click)="editTool(item.id)">@if (item.destructive) {<span class="destructive-icon alone" aria-hidden="true"></span>} @else {<span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span>}</button>
@@ -84,6 +85,9 @@
         @for (item of editKinds; track item.id; let index = $index) {<button type="button" [class.active]="edit.kind() === item.id" [attr.aria-pressed]="edit.kind() === item.id" [title]="t(item.label) + ' (' + (index + 1) + ')'" [attr.aria-label]="t(item.label)" (click)="edit.setKind(item.id)"><span class="tool-mask" [style.--icon-file]="'url(/assets/icons/' + item.icon + '.svg)'"></span></button>}
       </div>
       <button type="button" class="bar-toggle" [class.active]="edit.xray()" [attr.aria-pressed]="edit.xray()" [title]="t('See and choose what is behind') + ' (Alt+Z)'" [attr.aria-label]="t('See and choose what is behind')" (click)="edit.xray.set(!edit.xray())"><span class="tool-mask" style="--icon-file: url(/assets/icons/xray.svg)"></span></button>
+    }
+    @if (edit.drawing()) {
+      <button type="button" class="bar-toggle" [class.active]="edit.drawFaces()" [attr.aria-pressed]="edit.drawFaces()" [title]="t('Make a face from the third point on')" [attr.aria-label]="t('Make a face from the third point on')" (click)="edit.drawFaces.set(!edit.drawFaces())"><span class="tool-mask" style="--icon-file: url(/assets/icons/mesh-fill.svg)"></span></button>
     }
     <span class="header-spacer"></span>
     <div class="aid-pair" role="group" [attr.aria-label]="t('Divide the screen')">
@@ -298,7 +302,7 @@
               <p class="hint">{{ editCounts().points }} {{ t("points") }} · {{ editCounts().faces }} {{ t("faces") }} · {{ edit.count() }} {{ t("chosen") }}</p>
               <label class="wide-label">{{ t("Sew points nearer than") }} ({{ modeling.settings().unit }})<input type="number" min="0" step="any" [value]="shown(edit.nearness(), unitScale())" (change)="setNearness($event)" /></label>
               <div class="panel-buttons one"><button type="button" (click)="toggleEdit()">{{ t("Leave Edit mode") }}</button></div>
-              <p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t(edit.pull() ? "Move the pointer to pull and press to keep it. Escape or the right button leaves it." : "Press a point, an edge or a face, or drag an area with the Select tools; Shift adds. The handles move what is chosen: G, R and S.") }}</span></p>
+              <p class="panel-tip"><img src="/assets/icons/tip.svg" alt="" /><span>{{ t(edit.drawing() ? "Each press adds a point; Shift keeps steps of 45 degrees. Press the first point to close, or the last one, Enter or Escape to end the line." : edit.pull() ? "Move the pointer to pull and press to keep it. Escape or the right button leaves it." : "Press a point, an edge or a face, or drag an area with the Select tools; Shift adds. The handles move what is chosen: G, R and S.") }}</span></p>
             }
             <div class="section-label">{{ t("Position") }} · {{ modeling.settings().unit }}</div>
             <div class="property-grid three">@for (axis of [0, 1, 2]; track axis) {<label>{{ 'XYZ'[axis] }}<input type="number" step="any" [value]="shown(node.position[axis], unitScale())" (change)="place('position', axis, $event)" /></label>}</div>

@@ -2,6 +2,7 @@ import {
   PolyEdit, PolyError, PolyMesh, allEdges, connect, deleteEdges, deleteFaces, deletePoints, dissolveEdge, dissolveFaces, dissolvePoint, divideEdges, edgeFaces, edgeKey, element, extrudeEdges, extrudeFaces, extrudePoints, faceNormal, faceOutwards,
   fill, flip, inset, merge, mergeNear, movePoints, subdivideFaces,
 } from "./polymesh3d";
+import { splitEdges, splitPoints } from "./poly-draw3d";
 import type { PickMode } from "./select3d";
 import type { Vec3 } from "./scene3d";
 
@@ -117,7 +118,7 @@ function facing(loop: readonly Vec3[]): Vec3 {
   const size = Math.hypot(...sum) || 1;
   return sum.map((value) => value / size) as Vec3;
 }
-export type EditAction = "fill" | "connect" | "merge-centre" | "merge-first" | "merge-last" | "merge-near" | "subdivide" | "delete" | "dissolve" | "flip" | "outwards";
+export type EditAction = "fill" | "connect" | "merge-centre" | "merge-first" | "merge-last" | "merge-near" | "subdivide" | "delete" | "dissolve" | "flip" | "outwards" | "split";
 export interface EditResult { mesh: PolyMesh; choice: EditChoice }
 /** The parts a tool leaves to go on with, at the level that is being edited. */
 function left(edit: PolyEdit, kind: EditKind): EditResult {
@@ -147,6 +148,9 @@ export function editMesh(mesh: PolyMesh, kind: EditKind, choice: EditChoice, act
       if (!choice.faces.length) throw new PolyError("Choose the faces to turn over first.");
       return { mesh: flip(mesh, choice.faces), choice };
     case "outwards": return { mesh: faceOutwards(mesh), choice };
+    case "split":
+      if (!points.length || list === "faces") throw new PolyError("Choose points or edges to part the mesh at.");
+      return left(list === "points" ? splitPoints(mesh, points) : splitEdges(mesh, edges), kind);
   }
 }
 /** Takes out what is chosen without leaving a hole. Points are named by their place from one step to the next, since each step numbers them again. */
