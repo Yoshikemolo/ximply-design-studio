@@ -74,7 +74,7 @@ export function modelingMenu(state: ModelingMenuState): ModelingEntry[] {
     { id: "visible", label: nodes.some((node) => node.visible) || none ? "Hide" : "Show", section: "view", shortcut: "H", disabled: none },
     { id: "show-all", label: "Show all", section: "view", shortcut: "Alt+H", disabled: scene.nodes.every((node) => node.visible) },
     { id: "locked", label: nodes.some((node) => node.locked) ? "Unlock" : "Lock", section: "view", disabled: none },
-    { id: "delete", label: "Delete", section: "delete", shortcut: "X", destructive: true, disabled: none },
+    { id: "delete", label: "Delete", section: "delete", shortcut: "Delete / X", destructive: true, disabled: none },
   );
   return entries;
 }

@@ -252,10 +252,12 @@ export class ModelingService {
     this.commit(next);
   }
   linkTo(ids: readonly string[], parent: string | null): void { this.picked.set(ids); this.link(parent); }
+  /** Deletes the chosen pieces with what hangs from them, in one step. Locked pieces stay, as on the page. */
   remove(): void {
-    // Parts of a piece cannot be taken away yet: the piece itself must not go instead.
-    if (this.settings().pickWhat === "part") { this.message.set("Parts of a piece cannot be deleted yet: choose the Select tool to delete whole pieces."); return; }
-    const ids = this.selection(); if (ids.length) this.change((scene) => removeNodes(scene, ids), []); }
+    const chosen = this.selection(), ids = chosen.filter((id) => !nodeOf(this.scene(), id)?.locked);
+    if (ids.length) this.change((scene) => removeNodes(scene, ids), chosen.filter((id) => !ids.includes(id)));
+    else if (chosen.length) this.message.set("Unlock the piece to delete it.");
+  }
   duplicate(): void {
     const ids = this.selection();
     if (!ids.length) return;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NO_CHOICE, choose, chooseAll, chosenPoints, convertChoice, editMesh, pulled, settled, startPull } from '../src/mesh-edit3d';
+import { NO_CHOICE, choiceOn, choose, chooseAll, chosenPoints, convertChoice, editMesh, pulled, settled, startPull } from '../src/mesh-edit3d';
 import { packPolyMesh, readPolygons, validPolygons } from '../src/polymesh-store3d';
 import { PolyError, PolyMesh, deleteFaces, edgeFaces, isClosed, volume } from '../src/polymesh3d';
 import { MAX_VERTICES, Mesh3D, validMesh } from '../src/scene3d';
@@ -125,4 +125,15 @@ describe('stored polygons', () => {
     ['no point', { points: '' }],
     ['a size beyond the list', { sizes: packNumbers([4294967295], 'index') }],
   ])('are refused with %s', (_name, part) => { expect(validPolygons(change(part).polygons!, MAX_VERTICES)).toBe(false); expect(validMesh(change(part))).toBe(false); });
+});
+
+describe('parts of the surface found on the mesh', () => {
+  it('tells a cap whose middle is no point of the mesh from the sides around it', () => {
+    const n = 8, ring = (y: number) => Array.from({ length: n }, (_, i): [number, number, number] => [Math.cos((i * Math.PI) / 4), y, -Math.sin((i * Math.PI) / 4)]);
+    const mesh: PolyMesh = { points: [...ring(1), ...ring(0)], faces: [Array.from({ length: n }, (_, i) => i), ...Array.from({ length: n }, (_, i) => [i, i + n, ((i + 1) % n) + n, (i + 1) % n])] };
+    const fan = Array.from({ length: n }, (_, i) => [...mesh.points[i], ...mesh.points[(i + 1) % n], 0, 1, 0]).flat();
+    expect(choiceOn(mesh, 'face', fan).faces).toEqual([0]);
+    expect(choiceOn(mesh, 'face', [...mesh.points[0], ...mesh.points[8], ...mesh.points[9]]).faces).toEqual([1]);
+    expect(choiceOn(mesh, 'vertex', [5, 5, 5]).points).toEqual([]);
+  });
 });

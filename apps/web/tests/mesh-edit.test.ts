@@ -22,6 +22,37 @@ const top = (edit: MeshEditService) => ({ ...NO_CHOICE, faces: [edit.mesh()!.fac
 const frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
 beforeEach(() => localStorage.clear());
 
+describe('Delete with parts chosen by Direct selection', () => {
+  // The top of a cube of one metre about the origin, as the triangles the view gives.
+  const cubeTop = [-.5, .5, .5, .5, .5, .5, .5, .5, -.5, -.5, .5, .5, .5, .5, -.5, -.5, .5, -.5];
+  it('takes the face away in one step, which undo gives back with the sizes of the shape', async () => {
+    const { editor, modeling, edit } = workspace();
+    expect(await edit.removeParts([{ id: 'cube', kind: 'face', values: cubeTop }])).toBe(true);
+    await edit.enter();
+    expect([edit.mesh()!.points.length, edit.mesh()!.faces.length, isClosed(edit.mesh()!)]).toEqual([8, 5, false]);
+    expect(modeling.selection()).toEqual(['cube']);
+    editor.undo();
+    expect(shape(modeling).type).toBe('box');
+  });
+  it('takes the faces about an edge or a corner', async () => {
+    for (const [kind, values, faces] of [['edge', [-.5, .5, .5, .5, .5, .5], 4], ['vertex', [.5, .5, .5], 3]] as const) {
+      const { edit } = workspace();
+      expect(await edit.removeParts([{ id: 'cube', kind, values }])).toBe(true);
+      await edit.enter();
+      expect(edit.mesh()!.faces).toHaveLength(faces);
+    }
+  });
+  it('takes the piece away when nothing of it is left, and leaves a locked one', async () => {
+    const { editor, modeling, edit } = workspace();
+    await edit.removeParts([{ id: 'cube', kind: 'vertex', values: [-.5, -.5, -.5, .5, .5, .5] }]);
+    expect(modeling.scene().nodes.map((node) => node.id)).toEqual(['other']);
+    editor.undo();
+    expect(modeling.scene().nodes).toHaveLength(2);
+    modeling.patch('cube', { locked: true });
+    expect(await edit.removeParts([{ id: 'cube', kind: 'face', values: cubeTop }])).toBe(false);
+    expect(shape(modeling).type).toBe('box');
+  });
+});
 describe('Edit mode', () => {
   it('opens a cube as six faces without changing the document', async () => {
     const { modeling, edit } = workspace(), before = modeling.layer()!.scene3d;

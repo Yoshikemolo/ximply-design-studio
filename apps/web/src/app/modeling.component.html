@@ -39,7 +39,7 @@
     <button class="family-primary" [disabled]="!counts().chosen" [title]="t('Group') + ' (Ctrl+G)'" [attr.aria-label]="t('Group')" (click)="modeling.group()"><span class="tool-mask" style="--icon-file: url(/assets/icons/group.svg)"></span></button>
     <ng-container *ngTemplateOutlet="tool; context: { icon: 'link-3d', label: 'Link to another piece', menu: 'link', needs: true }" />
     <button class="family-primary" [disabled]="!counts().chosen" [title]="t('Duplicate') + ' (Shift+D)'" [attr.aria-label]="t('Duplicate')" (click)="modeling.duplicate()"><span class="tool-mask" style="--icon-file: url(/assets/icons/duplicate.svg)"></span></button>
-    <button class="family-primary destructive" [disabled]="!counts().chosen" [title]="t('Delete') + ' (X)'" [attr.aria-label]="t('Delete')" (click)="modeling.remove()"><span class="destructive-icon alone" aria-hidden="true"></span></button>
+    <button class="family-primary destructive" [disabled]="!counts().chosen" [title]="t('Delete') + ' (Delete / X)'" [attr.aria-label]="t('Delete')" (click)="remove()"><span class="destructive-icon alone" aria-hidden="true"></span></button>
   </div>
   <div class="tool-section" role="group" [attr.aria-label]="t('Model')">
     @for (item of booleans; track item.id) {

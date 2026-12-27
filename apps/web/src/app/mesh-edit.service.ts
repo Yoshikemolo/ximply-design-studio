@@ -1,8 +1,8 @@
 import { Injectable, computed, effect, signal, untracked } from "@angular/core";
-import { EditAction, EditChoice, EditKind, EditPull, NO_CHOICE, choose, chooseAll, chosenCount, chosenPoints, convertChoice, editMesh, pulled, settled, startPull } from "../../../../packages/domain/src/mesh-edit3d";
+import { EditAction, EditChoice, EditKind, EditPull, NO_CHOICE, choiceOn, choose, chooseAll, chosenCount, chosenPoints, convertChoice, editMesh, pulled, settled, startPull } from "../../../../packages/domain/src/mesh-edit3d";
 import { packPolyMesh, readPolygons } from "../../../../packages/domain/src/polymesh-store3d";
 import { PolyError, PolyMesh, fromTriangles, movePoints, separate } from "../../../../packages/domain/src/polymesh3d";
-import { Mesh3D, Node3D, Scene3D, Shape3D, Vec3, freeName, nodeOf, pruneScene } from "../../../../packages/domain/src/scene3d";
+import { Mesh3D, Node3D, Scene3D, Shape3D, Vec3, freeName, nodeOf, pruneScene, removeNodes } from "../../../../packages/domain/src/scene3d";
 import { Matrix4, unpackFloats, unpackIndices } from "../../../../packages/domain/src/space3d";
 import type { PickMode } from "../../../../packages/domain/src/select3d";
 import type { MeshEdit3D } from "../../../../packages/renderer-3d/src/edit-view";
@@ -24,7 +24,7 @@ export const EDIT_TOOLS: readonly { id: EditTool; label: string; icon: string; k
   { id: "flip", label: "Turn the faces over", icon: "mesh-flip", section: "take" },
   { id: "outwards", label: "Make the faces look outwards", icon: "mesh-outwards", key: "Shift+N", section: "take" },
   { id: "dissolve", label: "Dissolve", icon: "mesh-dissolve", key: "Ctrl+X", section: "delete" },
-  { id: "delete", label: "Delete", icon: "delete", key: "X", section: "delete", destructive: true },
+  { id: "delete", label: "Delete", icon: "delete", key: "Delete / X", section: "delete", destructive: true },
 ];
 /** What the key of a parametric shape says about it: undoing gives the same shape back as another object. */
 const nameOf = (shape: Shape3D) => JSON.stringify(shape);
@@ -222,6 +222,47 @@ export class MeshEditService {
     this.lastPull = null;
     this.modeling.preview(null);
     this.chosen.set(this.before);
+  }
+  /**
+   * Deletes faces, edges or corners chosen with Direct selection, outside Edit mode: each piece they
+   * belong to becomes a mesh without them, all in one step. A piece left without faces goes.
+   */
+  async removeParts(parts: readonly { id: string; kind: "vertex" | "edge" | "face"; values: readonly number[] }[]): Promise<boolean> {
+    const start = this.modeling.layer()?.scene3d, say = (text: string) => { this.modeling.message.set(text); return false; };
+    if (!start || !parts.length) return false;
+    const ids = [...new Set(parts.map((part) => part.id))], meshes = new Map<string, PolyMesh>();
+    let sized = false;
+    for (const id of ids) {
+      const node = nodeOf(start, id);
+      if (!node?.shape) return false;
+      if (node.locked) return say("Unlock the piece to edit its mesh.");
+      if (node.deform) return say("Apply or remove the free-form deformation to edit the mesh.");
+      if (this.loses(start, node)) return say("Deleting parts of this piece would lose its texture or its colours. Open Edit the mesh to accept it first.");
+      await this.load(node.shape);
+      const mesh = this.meshOf(start, node.shape);
+      if (!mesh) return false;
+      sized ||= node.shape.type !== "mesh";
+      meshes.set(id, mesh);
+    }
+    // Something else changed the scene while a shape was being worked out.
+    if (this.modeling.layer()?.scene3d !== start) return false;
+    let scene = start, found = false;
+    const gone: string[] = [];
+    for (const [id, mesh] of meshes) {
+      const own = parts.filter((part) => part.id === id), choice = choiceOn(mesh, own[0].kind, own.flatMap((part) => [...part.values]));
+      if (!chosenCount(choice)) continue;
+      found = true;
+      const left = editMesh(mesh, own[0].kind, choice, "delete", 0).mesh;
+      if (!left.faces.length) { gone.push(id); continue; }
+      const stored = packPolyMesh(crypto.randomUUID(), left);
+      this.remember(stored.id, left);
+      scene = { ...scene, meshes: [...scene.meshes, stored], nodes: scene.nodes.map((node) => (node.id === id ? { ...node, shape: { type: "mesh", mesh: stored.id } } : node)) };
+    }
+    if (!found) return say("These parts cannot be deleted one by one: open Edit the mesh.");
+    this.modeling.pickParts([], "set");
+    const done = this.modeling.commit(gone.length ? removeNodes(scene, gone) : pruneScene(scene), ids.filter((id) => !gone.includes(id)));
+    if (done && sized && gone.length < ids.length) this.modeling.message.set("The shape is a mesh now. Undo brings back its sizes and steps.");
+    return done;
   }
   /** The chosen faces as a piece of their own, in the same place. */
   private separate(mesh: PolyMesh, choice: EditChoice): boolean {

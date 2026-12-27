@@ -11,6 +11,7 @@ import type { PartKind, PickArea, PickWhat } from "../../../../packages/domain/s
 import { LatticeKind, recount, resetLattice } from "../../../../packages/domain/src/ffd3d";
 import { cameraOf } from "../../../../packages/renderer-3d/src/stage";
 import { EditorService } from "./editor.service";
+import { erases, writes } from "./typing";
 import { PreferencesService } from "./preferences.service";
 import { translate } from "./i18n";
 import { ViewGizmoComponent } from "./view-gizmo.component";
@@ -373,15 +374,25 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
       case "frame": this.frame(); break;
       case "visible": case "locked": modeling.toggle(kind); break;
       case "show-all": modeling.showAll(); break;
-      case "delete": modeling.remove(); break;
+      case "delete": this.remove(); break;
     }
+  }
+
+  /** Deletes what is chosen, as on the page: parts with Direct selection, whole pieces otherwise. */
+  remove(): void {
+    const { modeling } = this, chosen = modeling.selection(), parts = modeling.parts().filter((part) => chosen.includes(part.id));
+    if (parts.length) { void this.edit.removeParts(this.view?.partBodies(parts) ?? []); return; }
+    // The points of a box are not things to delete, and the piece must not go in their place.
+    if (modeling.latticeId() && modeling.latticeChosen().length) { modeling.message.set("The points of the deformation box cannot be deleted. Press Escape to leave them, and Delete then deletes the piece."); return; }
+    modeling.remove();
   }
 
   // ---- Keys -------------------------------------------------------------------------------------
   /** The keys of Blender for what it has too. Returns whether the key was taken. */
   key(event: KeyboardEvent): boolean {
     if (this.edit.asking()) { if (event.key === "Escape") { this.edit.asking.set(null); return true; } return false; }
-    if (this.context()) { if (event.key === "Escape") this.context.set(null); return true; }
+    // Delete with the menu of a piece open deletes the piece, as the entry of the menu does.
+    if (this.context()) { if (event.key === "Escape" || erases(event)) this.context.set(null); if (!erases(event)) return true; }
     if (this.dialog()) { if (event.key === "Escape") { this.dialog.set(null); return true; } return false; }
     if (this.edgeTool() && event.key === "Escape") { this.edgeTool.set(null); return true; }
     if (this.featureTool() && event.key === "Escape") { this.featureTool.set(null); return true; }
@@ -393,7 +404,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
     if (this.edgeTool() && event.key === "Enter" && !(event.target as HTMLElement | null)?.closest?.("button")) { this.applyEdges(); return true; }
     if (this.menu() && event.key === "Escape") { this.menu.set(null); return true; }
     const target = event.target as HTMLElement | null;
-    if (target?.closest?.('input,textarea,select,[contenteditable="true"]')) return false;
+    if (target?.closest?.('input,textarea,select,[contenteditable="true"]') && (writes(target) || !erases(event))) return false;
     // Tab keeps moving between the controls for a person who goes through them with the keyboard.
     if (event.key === "Tab" && !this.byPointer) return false;
     if (event.key === "Tab") this.byPointer = false;
@@ -410,7 +421,7 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
       const side = { Numpad1: "front", Numpad3: "right", Numpad7: "top", Numpad9: "bottom", Numpad0: "corner" }[event.code];
       if (side) return run(() => this.look(side));
       if (event.code === "Numpad5") return run(() => this.flatten());
-      if (event.code === "NumpadDecimal") return run(() => this.frame());
+      if (event.code === "NumpadDecimal" && event.key !== "Delete") return run(() => this.frame());
     }
     if (event.shiftKey) return letter === "d" ? run(() => modeling.duplicate()) : false;
     switch (letter) {
@@ -419,8 +430,8 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
       case "r": return run(() => this.setGizmo("turn"));
       case "s": return run(() => this.setGizmo("size"));
       case "a": return run(() => modeling.pickAll());
-      // While the points of a box are edited, Delete does not take the piece away.
-      case "x": case "delete": case "backspace": return run(() => { if (!modeling.latticeId()) modeling.remove(); });
+      // A list or a slider that had the focus gives it up, so that Ctrl+Z reaches the editor next.
+      case "x": case "delete": case "backspace": return run(() => { if (erases(event)) target?.blur?.(); this.remove(); });
       case "h": return run(() => modeling.toggle("visible"));
       case "f": case ".": return run(() => this.frame());
       case "z": return run(() => this.nextShading());

@@ -738,10 +738,7 @@ export class Viewport {
   private partDrawing(part: PartPick, hover: boolean): THREE.Object3D | null {
     const node = nodeOf(this.scene!, part.id), object = this.stage.object(part.id), topo = this.topologyOf(part.id);
     if (!node || !(object instanceof THREE.Mesh) || !topo) return null;
-    object.geometry.computeBoundingSphere();
-    const reach = Math.max(1e-9, (object.geometry.boundingSphere?.radius ?? 1) * 1e-3), wanted = new Set<number>();
-    const list = part.kind === 'face' ? topo.faceSeeds : part.kind === 'edge' ? topo.chainSeeds : topo.corners;
-    for (let i = 0; i + 2 < part.points.length; i += 3) { const at = nearestPoint(list, part.points[i] - node.pivot[0], part.points[i + 1] - node.pivot[1], part.points[i + 2] - node.pivot[2], reach); if (at >= 0) wanted.add(at); }
+    const wanted = this.wantedParts(part);
     if (!wanted.size) return null;
     let drawing: THREE.Object3D;
     if (part.kind === 'face') {
@@ -763,6 +760,27 @@ export class Viewport {
     drawing.raycast = () => undefined;
     drawing.renderOrder = hover ? 5 : 6;
     return drawing;
+  }
+  /** Where some parts lie, in the coordinates of the shape: the triangles of faces, the segments of edges and the points of corners. */
+  partBodies(parts: readonly PartPick[]): { id: string; kind: PartPick['kind']; values: number[] }[] {
+    return parts.flatMap(({ id, kind, points }): { id: string; kind: PartPick['kind']; values: number[] }[] => {
+      const node = nodeOf(this.scene!, id), object = this.stage.object(id), topo = this.topologyOf(id), wanted = this.wantedParts({ id, kind, points });
+      if (!node || !(object instanceof THREE.Mesh) || !topo || !wanted.size) return [];
+      if (kind === 'edge') { const segments = this.edgeSegments(id)!; return [{ id, kind, values: [...wanted].flatMap((label) => topo.chains[label].flatMap((segment) => Array.from(segments.subarray(segment * 6, segment * 6 + 6)))) }]; }
+      if (kind === 'vertex') return [{ id, kind, values: [...wanted].flatMap((at) => this.partPoint(node, topo.corners, at)) }];
+      const position = object.geometry.getAttribute('position'), index = object.geometry.index, values: number[] = [];
+      for (let t = 0; t < topo.faceOf.length; t++) if (wanted.has(topo.faceOf[t])) for (let k = 0; k < 3; k++) { const at = index ? index.getX(t * 3 + k) : t * 3 + k; values.push(position.getX(at) + node.pivot[0], position.getY(at) + node.pivot[1], position.getZ(at) + node.pivot[2]); }
+      return [{ id, kind, values }];
+    });
+  }
+  /** The faces, edges or corners of a piece that the points of a pick name. */
+  private wantedParts(part: PartPick): Set<number> {
+    const node = nodeOf(this.scene!, part.id), object = this.stage.object(part.id), topo = this.topologyOf(part.id), wanted = new Set<number>();
+    if (!node || !(object instanceof THREE.Mesh) || !topo) return wanted;
+    object.geometry.computeBoundingSphere();
+    const reach = Math.max(1e-9, (object.geometry.boundingSphere?.radius ?? 1) * 1e-3), list = part.kind === 'face' ? topo.faceSeeds : part.kind === 'edge' ? topo.chainSeeds : topo.corners;
+    for (let i = 0; i + 2 < part.points.length; i += 3) { const at = nearestPoint(list, part.points[i] - node.pivot[0], part.points[i + 1] - node.pivot[1], part.points[i + 2] - node.pivot[2], reach); if (at >= 0) wanted.add(at); }
+    return wanted;
   }
   private dropPart(item: THREE.Object3D): void {
     item.traverse((child) => (child as THREE.Mesh).geometry?.dispose());

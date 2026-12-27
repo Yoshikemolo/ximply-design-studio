@@ -123,6 +123,12 @@ export class ContextMenuComponent implements AfterViewInit, OnChanges, OnDestroy
       this.close();
       return;
     }
+    // Delete with the menu open does what its entry does, when the menu has one with that key.
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      const entry = this.entries.find((item) => item.id === 'delete' && item.shortcut);
+      if (entry) { event.preventDefault(); this.activate(entry); }
+      return;
+    }
     const inner = this.submenu(), inside = !!inner?.contains(document.activeElement);
     if (event.key === 'ArrowLeft' && inside) {
       event.preventDefault();

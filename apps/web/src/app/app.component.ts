@@ -54,6 +54,7 @@ import type { SpatialPreview } from "./spatial";
 const FIELD_COMMANDS = ["undo", "redo", "copy", "cut", "paste", "pasteInFront", "pasteInBack", "selectAll", "remove", "finish", "cancel", "panHold"];
 /** What the 3D workspace shares with the page. */
 const SHARED_COMMANDS = ["undo", "redo", "save", "saveAs", "open", "new", "settings"];
+import { erases, writes } from "./typing";
 import { EditorService, ContextAction, ContextTarget } from "./editor.service";
 import { groupTitle, inGroup, stackRows, type LayerGroup, type StackItem, type StackPlace, type StackRow } from "../../../../packages/domain/src/groups";
 import { ContextMenuComponent, ContextMenuEntry } from "./context-menu.component";
@@ -3751,7 +3752,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     if (this.modelingOpen?.() && this.modelingView?.key(event)) { event.preventDefault(); return; }
     // A field keeps the keys that write in it; a command of the editor still runs, as it
     // does in Illustrator, and the text being written is committed before it does.
-    if (target?.closest('input,textarea,select,[contenteditable="true"]') || this.textEditing()) {
+    if ((target?.closest('input,textarea,select,[contenteditable="true"]') && (writes(target) || !erases(event))) || this.textEditing()) {
       const editorCommand = this.editorCommand(event);
       if (!editorCommand) return;
       event.preventDefault();
@@ -3768,6 +3769,8 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       }
     }
     const command = matchShortcut(this.preferences.bindings(), event);
+    // A list or a slider that had the focus gives it up, so that Ctrl+Z reaches the editor next.
+    if (command === "remove" && target?.closest?.("input,select")) target.blur();
     // The tools of the page rest while the 3D workspace is open.
     if (!command || (this.modelingOpen?.() && !SHARED_COMMANDS.includes(command))) return;
     event.preventDefault();

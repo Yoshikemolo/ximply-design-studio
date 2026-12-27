@@ -79,6 +79,44 @@ export function convertChoice(mesh: PolyMesh, choice: EditChoice, to: EditKind):
 const loopKeys = (face: readonly number[]) => face.map((a, i) => edgeKey(a, face[(i + 1) % face.length]));
 
 // ---- What can be done --------------------------------------------------------------------------
+/**
+ * The parts of a mesh that lie on parts of the surface it was read from: `values` are triangles for
+ * faces, segments for edges and points for corners, in the coordinates of the shape. A face of the
+ * mesh joins triangles of that surface, so it is known by their corners.
+ */
+export function choiceOn(mesh: PolyMesh, kind: "vertex" | "edge" | "face", values: ArrayLike<number>): EditChoice {
+  let low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
+  for (const p of mesh.points) { low = low.map((value, axis) => Math.min(value, p[axis])); high = high.map((value, axis) => Math.max(value, p[axis])); }
+  const near = Math.max(1e-9, Math.hypot(...high.map((value, axis) => value - low[axis])) * 1e-5), cells = new Map<string, number[]>(), cell = (value: number) => Math.floor(value / near);
+  mesh.points.forEach((p, i) => { const name = p.map(cell).join(), list = cells.get(name); if (list) list.push(i); else cells.set(name, [i]); });
+  const pointAt = (at: number): number => {
+    const p = [values[at], values[at + 1], values[at + 2]], [x, y, z] = p.map(cell);
+    let best = -1, gap = near;
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) for (const n of cells.get(`${x + i},${y + j},${z + k}`) ?? []) { const d = Math.hypot(...mesh.points[n].map((value, axis) => value - p[axis])); if (d <= gap) { gap = d; best = n; } }
+    return best;
+  };
+  const step = kind === "face" ? 9 : kind === "edge" ? 6 : 3, met = Array.from({ length: Math.floor(values.length / step) }, (_, i) => Array.from({ length: step / 3 }, (_, k) => pointAt(i * step + k * 3)));
+  if (kind === "vertex") return { ...NO_CHOICE, points: [...new Set(met.flat().filter((i) => i >= 0))] };
+  if (kind === "edge") { const all = new Set(allEdges(mesh).map(([a, b]) => edgeKey(a, b))); return { ...NO_CHOICE, edges: [...new Set(met.filter(([a, b]) => a >= 0 && b >= 0).map(([a, b]) => edgeKey(a, b)))].filter((key) => all.has(key)) }; }
+  const around = new Map<number, number[]>(), faces = new Set<number>();
+  mesh.faces.forEach((face, at) => { for (const p of face) { const list = around.get(p); if (list) list.push(at); else around.set(p, [at]); } });
+  met.forEach((ids, i) => {
+    const known = [...new Set(ids.filter((id) => id >= 0))];
+    if (known.length < 2) return;
+    const shared = around.get(known[0])?.filter((at) => known.every((p) => mesh.faces[at].includes(p))) ?? [];
+    // The middle of a round cap is no point of the mesh: the way the triangle looks tells the cap from the side.
+    const [a, b, c] = [0, 3, 6].map((k): Vec3 => [values[i * 9 + k], values[i * 9 + k + 1], values[i * 9 + k + 2]]), way = facing([a, b, c]);
+    for (const at of shared) { const own = facing(mesh.faces[at].map((p) => mesh.points[p])); if (shared.length === 1 && known.length > 2 || own[0] * way[0] + own[1] * way[1] + own[2] * way[2] > 0.999) faces.add(at); }
+  });
+  return { ...NO_CHOICE, faces: [...faces] };
+}
+/** The direction a flat loop of points looks. */
+function facing(loop: readonly Vec3[]): Vec3 {
+  const sum: Vec3 = [0, 0, 0];
+  loop.forEach((p, i) => { const q = loop[(i + 1) % loop.length]; for (let axis = 0; axis < 3; axis++) { const u = (axis + 1) % 3, v = (axis + 2) % 3; sum[axis] += (p[u] - q[u]) * (p[v] + q[v]); } });
+  const size = Math.hypot(...sum) || 1;
+  return sum.map((value) => value / size) as Vec3;
+}
 export type EditAction = "fill" | "connect" | "merge-centre" | "merge-first" | "merge-last" | "merge-near" | "subdivide" | "delete" | "dissolve" | "flip" | "outwards";
 export interface EditResult { mesh: PolyMesh; choice: EditChoice }
 /** The parts a tool leaves to go on with, at the level that is being edited. */

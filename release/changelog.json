@@ -1,11 +1,42 @@
 {
-  "currentVersion": "0.33.0",
+  "currentVersion": "0.33.1",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.33.1",
+      "date": "2026-12-27",
+      "summary": "Delete and Backspace remove what is chosen in Drawing, Retouching and 3D Modeling",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "With Direct selection in 3D, Delete removes the chosen faces, or the faces about the chosen edges and corners. The piece becomes a mesh, and undo gives back its sizes and steps (SC-0190)."
+        },
+        {
+          "type": "Improvement",
+          "description": "The menu, the toolbar and Edit mode of 3D Modeling show Delete next to X."
+        },
+        {
+          "type": "Fix",
+          "description": "Delete and Backspace work in every workspace after using a list, a switch or a slider of a panel, and with the menu of an object open. Each deletion is one step for Ctrl+Z."
+        },
+        {
+          "type": "Fix",
+          "description": "A locked 3D piece is no longer deleted by itself; unlock it first, as on the page."
+        },
+        {
+          "type": "Engineering",
+          "description": "Whether a key writes in a control is decided in one place for the page and the 3D workspace."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.33.1.md",
+      "source": "doc/changelog/0.33.1.md"
+    },
     {
       "version": "0.33.0",
       "date": "2026-12-27",
