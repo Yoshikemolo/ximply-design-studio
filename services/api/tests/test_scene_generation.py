@@ -18,7 +18,8 @@ from fastapi.testclient import TestClient
 from src import scene_generation
 from src.identity import IdentityError, TokenVerifier
 from src.main import FileDocumentRepository, create_app
-from src.scene_generation import MAX_DEPTH, MAX_PIECES, SKILL_PATH, Study, close_instruction, generation_from, generation_instruction, skill_text, study_from, study_instruction, views_instruction
+from src.agent_tools import surface_like
+from src.scene_generation import DRAWN, MAX_DEPTH, MAX_PIECES, SKILL_PATH, Study, close_instruction, generation_from, generation_instruction, part_instruction, skill_text, study_from, study_instruction, views_instruction
 from tests.support import CONFIG, NOW, FakeKeycloak, jwks, licensed, token
 from tests.test_providers import ADAPTERS, TOKENS, HostCase
 
@@ -66,7 +67,7 @@ class FormatTests(unittest.TestCase):
         text = skill_text()
         self.assertIn('xds-scene3d-generation', text)
         self.assertIn('version 4', text)
-        self.assertIn('skill version 5', text)
+        self.assertIn('skill version 7', text)
         self.assertIn('one flat list of plain numbers', text)
         for limit in ('At most 200 pieces, 40 of them sculpts and 24 parts, 64 materials and 16 textures', 'at most 16 levels of links', 'at most 50000', '1 to 160 forms and at most 60 tones'):
             self.assertIn(limit, text)
@@ -76,7 +77,7 @@ class FormatTests(unittest.TestCase):
         body = next(piece for piece in generation['pieces'] if piece['id'] == 'body')['shape']
         self.assertEqual(('sculpt', 6, 1), (body['type'], len(body['forms']), len(body['paint'])))
         self.assertEqual({'op': 'add', 'blend': 0.015, 'mirror': False, 'kind': 'ball', 'at': [0, 0.06, 0.05], 'radii': [0.026, 0.025, 0.028], 'rotation': [0, 0, 0]}, body['forms'][1])
-        self.assertEqual({'side': 'front', 'picture': 'views', 'crop': [80, 60, 170, 400], 'mirrored': False}, generation['sides'][0])
+        self.assertEqual({'side': 'front', 'picture': 'front', 'crop': [200, 60, 600, 880], 'mirrored': False}, generation['sides'][0])
         self.assertEqual((True, 0.2), (generation['materials'][0]['projected'], generation['materials'][0]['relief']))
 
     def test_sculpted_bodies_and_sides_are_bounded_and_of_version_3_only(self):
@@ -101,7 +102,7 @@ class FormatTests(unittest.TestCase):
         fourth = {**minimal(shape=eye, seen=seen), 'version': 4}
         [piece] = generation_from(json.dumps(fourth))['pieces']
         self.assertEqual({'type': 'eye', 'radius': 0.02, 'white': '#f4f1ec', 'iris': {'color': '#6a4020', 'size': 0.55, 'ring': '#1a1210'}, 'pupil': {'size': 0.45, 'color': '#050404', 'shape': 'round'},
-                          'lights': [], 'gaze': [0, 0], 'threads': 0.5, 'shade': 0.4}, piece['shape'])
+                          'lights': [], 'gaze': [0, 0], 'threads': 0.5, 'shade': 0.4, 'depth': 0.5}, piece['shape'])
         self.assertEqual(seen, piece['seen'])
         for before in (minimal(shape=eye), minimal(seen=seen), {**minimal(), 'sides': [{'side': 'front', 'picture': 'close', 'crop': [0, 0, 100, 100]}]}):
             refused(self, {**before, 'version': 3})
@@ -110,7 +111,25 @@ class FormatTests(unittest.TestCase):
         for wrong in ({'at': [1200, 0]}, {'picture': 'web'}, {'side': 'below'}):
             refused(self, {**minimal(seen={**seen, **wrong}), 'version': 4})
 
-    def test_a_view_from_another_angle_says_which_and_there_is_only_one(self):
+    def test_marks_lights_lenses_and_what_is_seen_of_an_eye_are_of_version_4_and_bounded(self):
+        eye = {'type': 'eye', 'radius': 0.02, 'iris': {'color': '#6a4020'}}
+        seen = {'side': 'view', 'picture': 'selection', 'at': [400, 300], 'pupil': [402, 300], 'opening': [390, 300, 395, 290, 405, 290, 410, 300, 405, 310, 395, 310]}
+        view = {'side': 'view', 'picture': 'selection', 'crop': [0, 0, 1000, 1000], 'turn': [-30, 5], 'lens': 14}
+        mark = {'at': [0, 1, 0], 'seen': [{'side': 'view', 'picture': 'selection', 'at': [500, 20]}]}
+        light = {'from': [-40, 50]}
+        made = generation_from(json.dumps({**minimal(shape=eye, seen=seen), 'version': 4, 'sides': [view, {**view, 'side': 'view2', 'picture': 'side'}], 'marks': [mark], 'lights': [light]}))
+        self.assertEqual((seen, [mark], [{'from': [-40, 50], 'color': '#ffffff', 'strength': 1, 'softness': 0.6}], 14), (made['pieces'][0]['seen'], made['marks'], made['lights'], made['sides'][1]['lens']))
+        for before in ({'marks': [mark]}, {'lights': [light]}):
+            refused(self, {**minimal(), 'version': 3, **before})
+        for wrong in ({'sides': [{**view, 'lens': 80}]}, {'sides': [{'side': 'front', 'picture': 'front', 'crop': [0, 0, 1000, 1000], 'lens': 10}]}, {'marks': [mark] * 61}, {'marks': [{**mark, 'seen': []}]}, {'marks': [{**mark, 'url': 'x'}]},
+                      {'lights': [light] * 5}, {'lights': [{'from': [0, 95]}]}, {'lights': [{**light, 'strength': 2}]}, {'lights': [{**light, 'color': 'red'}]}):
+            refused(self, {**minimal(), 'version': 4, **wrong})
+        for wrong in ({'opening': seen['opening'][:10]}, {'opening': [*seen['opening'], 5]}, {'pupil': [1200, 0]}):
+            refused(self, {**minimal(shape=eye, seen={**seen, **wrong}), 'version': 4})
+        refused(self, {**minimal(shape={'type': 'sphere', 'radius': 1}, seen=seen), 'version': 4})
+        refused(self, {**minimal(shape={**eye, 'depth': 2}), 'version': 4})
+
+    def test_a_view_from_another_angle_says_which_and_each_has_its_own_name(self):
         view = {'side': 'view', 'picture': 'selection', 'crop': [0, 0, 1000, 1000], 'turn': [-30, 11]}
         self.assertEqual([-30, 11], generation_from(json.dumps({**minimal(), 'version': 4, 'sides': [view]}))['sides'][0]['turn'])
         refused(self, {**minimal(), 'version': 3, 'sides': [view]})
@@ -167,9 +186,9 @@ class FormatTests(unittest.TestCase):
 
     def test_details_are_named_and_each_review_says_what_it_looks_at(self):
         study = Study(notes='x', close='the head', parts=[{'name': 'Ear', 'crop': [0, 0, 100, 100]}, {'name': 'Buckle', 'crop': [0, 0, 50, 50]}])
-        self.assertIn('Image 2 ("details") shows parts of image 1 larger, in cells from left to right and from top to bottom: 1, Ear; 2, Buckle.', views_instruction('', study, True))
+        self.assertIn('Image 2 ("details") shows parts of image 1 larger, in cells from left to right and from top to bottom: 1, Ear; 2, Buckle.', views_instruction('', study=study, details=True))
         self.assertIn('Image 3 ("details")', close_instruction('', study, True))
-        text = generation_instruction('', True, '{}', study, True, True, True, ['ends', 'fittings'])
+        text = generation_instruction('', ['side'], '{}', study, True, True, True, ['ends', 'fittings'])
         for words in ('Image 3 ("close")', 'Image 4 ("details")', 'Image 5 shows what the editor built', 'Image 6 shows the same result from close', '- THE ENDS', '- WHAT IT WEARS'):
             self.assertIn(words, text)
         self.assertNotIn('THE WHOLE:', text)
@@ -181,20 +200,20 @@ class FormatTests(unittest.TestCase):
 
     def test_a_study_is_kept_as_bounded_words(self):
         study = study_from('```json\n' + json.dumps({'subject': 'A dog', 'style': 'Painted\x00 lightly', 'notes': {'EARS': 'Hanging'}, 'close': 'the head', 'run': 'x', 'parts': [{'name': 'Left\near', 'crop': [10, 10, 100, 80]}, {'name': 'Bad', 'crop': [990, 0, 100, 1]}, 'x', {'crop': [0, 0, 9, 9]}]}) + '\n```')
-        self.assertEqual({'subject': 'A dog', 'style': 'Painted lightly', 'notes': '{"EARS": "Hanging"}', 'close': 'the head', 'parts': [{'crop': [10, 10, 100, 80], 'name': 'Left ear'}]}, study)
-        self.assertEqual(10000, len(study_from(json.dumps({'notes': 'x' * 20000}))['notes']))
+        self.assertEqual({'subject': 'A dog', 'style': 'Painted lightly', 'notes': '{"EARS": "Hanging"}', 'close': 'the head', 'parts': [{'crop': [10, 10, 100, 80], 'name': 'Left ear', 'sure': 100, 'doubt': '', 'angles': []}]}, study)
+        self.assertEqual(14000, len(study_from(json.dumps({'notes': 'x' * 20000}))['notes']))
         for wrong in ('{}', '[]', 'A dog', '{"notes": ""}'):
             with self.assertRaises(IdentityError):
                 study_from(wrong)
 
     def test_the_study_goes_with_every_later_step_and_pictures_are_numbered_in_order(self):
         study = Study(subject='A dog', style='Cartoon', notes='EARS hang', close='the head')
-        for text in (views_instruction('', study), close_instruction('', study), generation_instruction('', study=study), generation_instruction('', True, '{}', study)):
+        for text in (views_instruction('', study=study), close_instruction('', study), generation_instruction('', study=study), generation_instruction('', ['side'], '{}', study)):
             self.assertIn('EARS hang', text)
             self.assertIn('Cartoon', text)
         self.assertIn('only the head, larger', close_instruction('', study))
-        text = generation_instruction('', True, '{}', study, True, True)
-        for words in ('Image 2 ("views")', 'Image 3 ("close")', 'Image 4 shows what the editor built', 'Image 5 shows the same result from close', '{"done": true}'):
+        text = generation_instruction('', ['side'], '{}', study, True, True)
+        for words in ('Image 2 ("side")', 'Image 3 ("close")', 'Image 4 shows what the editor built', 'Image 5 shows the same result from close', '{"done": true}'):
             self.assertIn(words, text)
         self.assertTrue(study_instruction('sitting').endswith('Instruction of the user: sitting'))
 
@@ -324,12 +343,44 @@ class FormatTests(unittest.TestCase):
         self.assertTrue(text.endswith('Instruction of the user: a wooden chair'))
         self.assertNotIn('Instruction of the user', generation_instruction(' '))
         self.assertIn('There is no picture of the sides', text)
-        review = generation_instruction('a chair', True, '{"name": "before"}')
-        self.assertIn('Image 2 ("views")', review)
-        self.assertIn('Image 3 shows what the editor built', review)
+        review = generation_instruction('a chair', ['side', 'back'], '{"name": "before"}')
+        self.assertIn('Image 2 ("side")', review)
+        self.assertIn('Image 3 ("back")', review)
+        self.assertIn('Image 4 shows what the editor built', review)
         self.assertTrue(review.endswith('Your previous answer:\n{"name": "before"}'))
-        self.assertIn('Image 2 shows what the editor built', generation_instruction('', False, '{}'))
+        self.assertIn('Image 2 shows what the editor built', generation_instruction('', (), '{}'))
         self.assertTrue(views_instruction('in blue').endswith('Instruction of the user: in blue'))
+
+    def test_each_side_is_a_drawing_of_its_own_made_to_match_the_first(self):
+        texts = {name: views_instruction('', name, name != 'side') for name in DRAWN}
+        for name, word in (('side', 'its SIDE'), ('back', 'its BACK'), ('top', 'its TOP'), ('front', 'its FRONT')):
+            self.assertIn(f'once, seen from {word}', texts[name])
+            self.assertEqual(name != 'side', 'Image 2 is the same object already drawn from its side' in texts[name])
+            self.assertNotIn('{view}', texts[name])
+            self.assertIn('Flat, even light', texts[name])
+        self.assertIn('Image 3 ("details")', views_instruction('', 'back', True, Study(notes='x'), True))
+
+    def test_what_is_not_clear_is_said_in_the_study_and_drawn_from_the_angles_that_show_it(self):
+        parts = [{'name': 'Mouth', 'crop': [10, 10, 100, 80], 'sure': 40, 'doubt': 'How the lip\nhangs', 'angles': ['below', 'side', 'inside']}, {'name': 'Ear', 'crop': [0, 0, 9, 9]}, {'name': 'Tag', 'crop': [0, 0, 9, 9], 'sure': 'much', 'doubt': None, 'angles': 'front'}, {'name': 'Paw', 'crop': [0, 0, 9, 9], 'sure': 400}]
+        study = Study(**study_from(json.dumps({'notes': 'x', 'parts': parts})))
+        self.assertEqual([(40, 'How the lip hangs', ['side', 'below']), (100, '', []), (100, '', []), (100, '', [])], [(part.sure, part.doubt, part.angles) for part in study.parts])
+        text = part_instruction('in blue', study, 0, True, True)
+        for words in ('not understood well enough from that single angle: Mouth, in the box 10, 10, 100, 80', 'What is not clear: How the lip hangs.', '1, straight from its side, in profile; 2, from below', 'Image 3 ("details")'):
+            self.assertIn(words, text)
+        self.assertNotIn('{', text.split('Your own study')[0])
+        self.assertTrue(text.endswith('Instruction of the user: in blue'))
+        self.assertIn('1, straight from its front; 2, straight from its side', part_instruction('', study, 1))
+        build = generation_instruction('', ['side'], '{}', study, True, False, True, None, [0, 1])
+        for words in ('Image 5 shows Mouth by itself', '(How the lip hangs)', 'Image 6 shows Ear by itself', 'Image 7 shows what the editor built'):
+            self.assertIn(words, build)
+
+    def test_the_skill_teaches_eyes_symmetry_perspective_and_lights(self):
+        text = skill_text()
+        for words in ('the pupil is a real dark well', 'the cornea', '"depth": number', 'Where it looks.', '`opening`', 'brow ridge', 'What is alike on both sides?', '"lens"', '### Marks', 'No light in the colours.', 'morphology'):
+            self.assertIn(words, text)
+        for words in ('MORPHOLOGY', 'SYMMETRY', 'LIGHT'):
+            self.assertIn(words, study_instruction(''))
+        self.assertNotIn('"views"', text)
 
 
 class FakeBuilder:
@@ -385,7 +436,7 @@ class RouteTests(unittest.TestCase):
         answer = self.call({'provider': 'openai', 'prompt': 'make it oak', 'selectionPng': DATA_URL})
         self.assertEqual(200, answer.status_code, answer.text)
         result = answer.json()
-        self.assertEqual(('scene3d', 6, 'openai', 'text-model', 'Round table'), (result['kind'], result['skill'], result['provider'], result['model'], result['generation']['name']))
+        self.assertEqual(('scene3d', 7, 'openai', 'text-model', 'Round table'), (result['kind'], result['skill'], result['provider'], result['model'], result['generation']['name']))
         [(used, images, prompt)] = self.provider.calls
         self.assertEqual((SECRET, [PNG]), (used, images))
         self.assertIn('xds-scene3d-generation', prompt)
@@ -399,18 +450,20 @@ class RouteTests(unittest.TestCase):
 
     def test_the_sides_are_drawn_and_the_result_is_reviewed_with_every_picture(self):
         self.connect()
-        views = self.call({'selectionPng': DATA_URL, 'stage': 'views', 'quality': 'best', 'prompt': 'sitting'})
+        views = self.call({'selectionPng': DATA_URL, 'stage': 'views', 'draw': 'side', 'quality': 'best', 'prompt': 'sitting'})
         self.assertEqual(('views', 'data:image/png;base64,' + base64.b64encode(PNG + b'sheet').decode()), (views.json()['kind'], views.json()['image']))
-        self.assertEqual(([PNG], views_instruction('sitting'), True, '1536x1024', 'best'), self.provider.drawn)
+        self.assertEqual(([PNG], views_instruction('sitting', 'side'), True, '1536x1024', 'best'), self.provider.drawn)
         sheet, render = ('data:image/png;base64,' + base64.b64encode(PNG + end).decode() for end in (b'v', b'r'))
-        self.assertEqual(200, self.call({'selectionPng': DATA_URL, 'viewsPng': sheet, 'quality': 'fast'}).status_code)
+        self.assertEqual(200, self.call({'selectionPng': DATA_URL, 'stage': 'views', 'draw': 'back', 'sidePng': sheet}).status_code)
+        self.assertEqual(([PNG, PNG + b'v'], views_instruction('', 'back', True), True, '1024x1024', 'balanced'), self.provider.drawn)
+        self.assertEqual(200, self.call({'selectionPng': DATA_URL, 'sidePng': sheet, 'quality': 'fast'}).status_code)
         self.assertFalse(self.provider.thorough)
-        self.assertEqual(200, self.call({'selectionPng': DATA_URL, 'stage': 'review', 'viewsPng': sheet, 'renderPng': render, 'previous': '{"a": 1}'}).status_code)
+        self.assertEqual(200, self.call({'selectionPng': DATA_URL, 'stage': 'review', 'sidePng': sheet, 'renderPng': render, 'previous': '{"a": 1}'}).status_code)
         self.assertTrue(self.provider.thorough)
         self.assertEqual([[PNG, PNG + b'v'], [PNG, PNG + b'v', PNG + b'r']], [images for _, images, _ in self.provider.calls])
         self.assertTrue(self.provider.calls[1][2].endswith('{"a": 1}'))
         audit = (self.data / 'audit' / 'admin.jsonl').read_text()
-        for words in ('"stage": "views"', '"stage": "review"', '"images": 3', '"output": "image"'):
+        for words in ('"stage": "views"', '"draw": "side"', '"draw": "back"', '"stage": "review"', '"images": 3', '"output": "image"'):
             self.assertIn(words, audit)
 
     def test_the_picture_is_studied_its_finest_part_drawn_and_a_review_may_find_nothing(self):
@@ -419,12 +472,12 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(('study', 'A dog'), (studied['kind'], studied['study']['subject']))
         self.assertEqual(([PNG], study_instruction('sitting')), self.provider.looked)
         sheet, close, render, near = ('data:image/png;base64,' + base64.b64encode(PNG + end).decode() for end in (b'v', b'c', b'r', b'n'))
-        drawn = self.call({'selectionPng': DATA_URL, 'stage': 'close', 'viewsPng': sheet, 'study': studied['study']}).json()
+        drawn = self.call({'selectionPng': DATA_URL, 'stage': 'close', 'sidePng': sheet, 'study': studied['study']}).json()
         self.assertEqual('close', drawn['kind'])
         self.assertEqual([PNG, PNG + b'v'], self.provider.drawn[0])
         self.assertIn('Ears hang', self.provider.drawn[1])
         self.provider.answer = lambda: generation_from('{"done": true}')
-        review = {'selectionPng': DATA_URL, 'stage': 'review', 'viewsPng': sheet, 'closePng': close, 'renderPng': render, 'renderClosePng': near, 'study': studied['study'], 'previous': '{}'}
+        review = {'selectionPng': DATA_URL, 'stage': 'review', 'sidePng': sheet, 'closePng': close, 'renderPng': render, 'renderClosePng': near, 'study': studied['study'], 'previous': '{}'}
         self.assertEqual({'done': True}, self.call(review).json()['generation'])
         self.assertEqual([PNG, PNG + b'v', PNG + b'c', PNG + b'r', PNG + b'n'], self.provider.calls[-1][1])
         # Building must give an object.
@@ -433,10 +486,52 @@ class RouteTests(unittest.TestCase):
         self.assertIn('"output": "text"', audit)
         self.assertNotIn('Ears', audit)
 
+    def test_the_layers_of_the_picture_keep_its_proportions_and_go_with_the_building(self):
+        self.connect()
+        self.assertEqual(('1024x1024', '1024x1536', '1536x1024'), tuple(surface_like(b'\x89PNG\r\n\x1a\n' + b'\x00\x00\x00\rIHDR' + wide.to_bytes(4, 'big') + tall.to_bytes(4, 'big')) for wide, tall in ((100, 100), (280, 412), (900, 500))))
+        self.assertEqual('1024x1024', surface_like(b'short'))
+        for layer, words in (('normals', 'NORMAL MAP'), ('depth', 'DEPTH MAP')):
+            self.assertEqual(200, self.call({'selectionPng': DATA_URL, 'stage': 'views', 'draw': layer}).status_code)
+            self.assertEqual([PNG], self.provider.drawn[0])
+            self.assertIn(words, self.provider.drawn[1])
+            self.assertEqual(422, self.call({'selectionPng': DATA_URL, 'stage': 'views', 'draw': layer, 'sidePng': DATA_URL}).status_code)
+        text = generation_instruction('', layers=('normals', 'depth'))
+        self.assertLess(text.index('Image 2 is a layer'), text.index('Image 3 is a layer'))
+        self.assertIn('NORMAL MAP', text)
+        self.assertEqual(200, self.call({'selectionPng': DATA_URL, 'normalsPng': DATA_URL, 'depthPng': DATA_URL}).status_code)
+
+    def test_how_much_of_the_relief_is_laid_on_is_part_of_version_4(self):
+        piece = {'id': 'a', 'name': 'A', 'shape': {'type': 'box', 'size': [1, 1, 1]}}
+        answer = lambda version, relief: json.dumps({'format': 'xds-scene3d-generation', 'version': version, 'name': 'A', 'pieces': [piece], 'relief': relief})
+        self.assertEqual(0.2, generation_from(answer(4, 0.2))['relief'])
+        for version, relief in ((4, 2), (3, 0.5)):
+            with self.assertRaises(IdentityError):
+                generation_from(answer(version, relief))
+
+    def test_a_part_that_is_not_clear_is_drawn_and_goes_with_the_building(self):
+        self.connect()
+        study = {'notes': 'Ears hang', 'parts': [{'name': 'Mouth', 'crop': [0, 0, 100, 100], 'sure': 40, 'doubt': 'Its depth', 'angles': ['below']}]}
+        side, part = ('data:image/png;base64,' + base64.b64encode(PNG + end).decode() for end in (b's', b'p'))
+        drawn = self.call({'selectionPng': DATA_URL, 'stage': 'part', 'part': 0, 'study': study, 'sidePng': side})
+        self.assertEqual((200, 'part'), (drawn.status_code, drawn.json()['kind']))
+        self.assertEqual(([PNG, PNG + b's'], '1024x1024'), (self.provider.drawn[0], self.provider.drawn[3]))
+        self.assertEqual(200, self.call({'selectionPng': DATA_URL, 'study': study, 'sidePng': side, 'partsPng': [{'part': 0, 'png': part}]}).status_code)
+        self.assertEqual([PNG, PNG + b's', PNG + b'p'], self.provider.calls[-1][1])
+        self.assertIn('Image 3 shows Mouth by itself', self.provider.calls[-1][2])
+        audit = (self.data / 'audit' / 'admin.jsonl').read_text()
+        self.assertIn('"stage": "part"', audit)
+        self.assertNotIn('Mouth', audit)
+        sent = len(self.provider.calls)
+        one = {'part': 0, 'png': part}
+        for extra in ({'stage': 'part', 'study': study}, {'stage': 'part', 'part': 0}, {'stage': 'part', 'part': 1, 'study': study}, {'partsPng': [one]}, {'study': study, 'partsPng': [one, one]}, {'study': study, 'partsPng': []}, {'study': study, 'part': 0},
+                      {'study': study, 'partsPng': [{'part': 0, 'png': 'https://example.test/a.png'}]}, {'study': study, 'partsPng': [{**one, 'url': 'x'}]}, {'study': {**study, 'parts': [{**study['parts'][0], 'angles': ['inside']}]}}):
+            self.assertEqual(422, self.call({'selectionPng': DATA_URL, **extra}).status_code, extra)
+        self.assertEqual(sent, len(self.provider.calls))
+
     def test_a_stage_takes_only_its_own_pictures(self):
         self.connect()
-        for extra in ({'stage': 'views', 'viewsPng': DATA_URL}, {'stage': 'build', 'renderPng': DATA_URL}, {'stage': 'review', 'renderPng': DATA_URL}, {'stage': 'review', 'previous': '{}'},
-                      {'stage': 'other'}, {'stage': 'build', 'focus': ['whole']}, {'stage': 'review', 'renderPng': DATA_URL, 'previous': '{}', 'focus': ['all']}, {'stage': 'study', 'detailsPng': DATA_URL}, {'stage': 'study', 'viewsPng': DATA_URL}, {'stage': 'close', 'viewsPng': DATA_URL}, {'stage': 'build', 'study': {'notes': 'x' * 10001}}, {'stage': 'build', 'study': {'token': 'x'}}, {'viewsPng': 'https://example.test/a.png'}):
+        for extra in ({'stage': 'views'}, {'stage': 'views', 'draw': 'below'}, {'stage': 'views', 'draw': 'side', 'sidePng': DATA_URL}, {'stage': 'views', 'draw': 'top', 'backPng': DATA_URL}, {'stage': 'build', 'draw': 'side'}, {'stage': 'build', 'renderPng': DATA_URL}, {'stage': 'review', 'renderPng': DATA_URL}, {'stage': 'review', 'previous': '{}'},
+                      {'stage': 'other'}, {'stage': 'build', 'focus': ['whole']}, {'stage': 'review', 'renderPng': DATA_URL, 'previous': '{}', 'focus': ['all']}, {'stage': 'study', 'detailsPng': DATA_URL}, {'stage': 'study', 'sidePng': DATA_URL}, {'stage': 'close', 'sidePng': DATA_URL}, {'viewsPng': DATA_URL}, {'stage': 'build', 'study': {'notes': 'x' * 14001}}, {'stage': 'build', 'study': {'token': 'x'}}, {'sidePng': 'https://example.test/a.png'}):
             self.assertEqual(422, self.call({'selectionPng': DATA_URL, **extra}).status_code, extra)
         self.assertEqual([], self.provider.calls)
 

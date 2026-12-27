@@ -882,6 +882,18 @@
             </div>
             <div class="agent-footer">
               @if (agent3d()) {
+                @if (generate3d.drawings(); as drawings) {
+                  @if (drawings.length) {
+                    <div class="agent-drawings">
+                      <h4>{{ t("References drawn by the model") }}</h4>
+                      <ul>
+                        @for (drawing of drawings; track $index) {
+                          <li><a [href]="drawing.image" [download]="drawingFile(drawing.name, $index)" [title]="t('Download') + ': ' + t(drawing.name)"><img [src]="drawing.image" [alt]="t(drawing.name)" /><span>{{ t(drawing.name) }}</span></a></li>
+                        }
+                      </ul>
+                    </div>
+                  }
+                }
                 @if (generate3d.busy()) {
                   <div class="agent-progress" role="progressbar" [attr.aria-valuetext]="t(generate3dPhases[generate3d.phase()])"><span></span></div>
                   <p class="agent-status" aria-live="polite">{{ t(generate3dPhases[generate3d.phase()]) }}{{ generate3dPassNote() }}@if (generate3d.elapsed() > 2) { · {{ generate3d.elapsed() }} s}</p>

@@ -1,7 +1,8 @@
 import { type Grain, grainHeights, toneGrain } from "./grain3d";
-import { type Pixels4, type SideName, type SidePicture, type Turn, projectSides, paintSkin } from "./project3d";
+import { type Pixels4, type SideName, type SidePicture, type Socket, type Turn, projectSides, paintSkin } from "./project3d";
 import { type Sculpt, SculptField, sculptMesh } from "./sculpt3d";
 import type { Vec3 } from "./scene3d";
+import type { Mirror } from "./symmetry3d";
 import { unwrap } from "./unwrap3d";
 
 /** What makes the skins of a generated object, away from the page (SC-0197): plain data in, plain data out. */
@@ -13,15 +14,21 @@ export interface SkinBody {
   /** Its place in the object, in rows of the matrix by columns. */
   matrix: number[];
   projected: boolean;
+  /** Its parts alike on both sides. */
+  mirrors?: Mirror[];
   /** It lies on the sculpted bodies, which do not take its colours. */
   covers?: boolean;
+  /** Its plain colour, as light, so that the skin under it does not take it from a drawing. */
+  dye?: Vec3;
   snug?: boolean;
+  /** Its hollow in the bodies around it, if it is an eye. */
+  socket?: Socket;
   relief: number;
   /** Its fine surface, its plain colour as light, and the lengths along and across it if it is a strap. */
   grain?: Grain; tint?: Vec3; across?: ArrayLike<number>;
 }
 export interface Skin { id: string; positions: Float32Array; normals: Float32Array; indices: Uint32Array; uvs?: Float32Array; size?: number; color?: Uint8ClampedArray; bumps?: Uint8ClampedArray }
-export interface SideSource { side: SideName; turn?: Turn; pixels: Pixels4; mirrored: boolean }
+export interface SideSource { side: SideName; turn?: Turn; lens?: number; pixels: Pixels4; mirrored: boolean }
 
 /** The skins of the sculpted and the projected bodies; the others are only there to hide what is behind them. */
 export function makeSkins(bodies: readonly SkinBody[], sources: readonly (SideSource | SidePicture)[], most: number): Skin[] {
@@ -41,7 +48,7 @@ export function makeSkins(bodies: readonly SkinBody[], sources: readonly (SideSo
     let color: Uint8ClampedArray;
     if (projected) {
       const inPlace = { ...flat, positions: placedIn(flat.positions, body.matrix, false), normals: placedIn(flat.normals, body.matrix, true) };
-      color = projectSides(sides, made.filter((item) => item.mesh.indices.length).map((item) => ({ positions: item.mesh === mesh ? placed : item.placed, indices: item.mesh.indices, covers: item.body.covers, snug: item.body.snug })), [inPlace], size, () => [0.5, 0.5, 0.5], !!body.sculpt)[0];
+      color = projectSides(sides, made.filter((item) => item.mesh.indices.length).map((item) => ({ positions: item.mesh === mesh ? placed : item.placed, indices: item.mesh.indices, covers: item.body.covers, tint: item.body.dye, snug: item.body.snug })), [inPlace], size, () => [0.5, 0.5, 0.5], !!body.sculpt, body.mirrors, body.sculpt ? made.flatMap((item) => (item.body.socket ? [item.body.socket] : [])) : [])[0];
     } else color = paintSkin(flat, size, tone);
     const heights = body.grain ? grainHeights(flat, body.grain, size, body.across) : undefined;
     const bumps = (projected && body.relief > 0) || heights ? { bumps: bumpsOf(color, size, projected ? body.relief : 0, heights, body.grain?.depth) } : {};
@@ -69,7 +76,7 @@ const scaleOf = (m: readonly number[]) => Math.max(...[0, 4, 8].map((at) => Math
  * A picture of a side ready to be laid on: where the object is in it, found by its edges, and its
  * colours running past them, so that no background ever reaches the skin.
  */
-export function cleanSide({ side, turn, pixels, mirrored }: SideSource): SidePicture | null {
+export function cleanSide({ side, turn, lens, pixels, mirrored }: SideSource): SidePicture | null {
   const { width, height } = pixels, count = width * height, data = new Uint8ClampedArray(pixels.data);
   if (mirrored) for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) for (let k = 0; k < 4; k++) data[(y * width + x) * 4 + k] = pixels.data[(y * width + width - 1 - x) * 4 + k];
   let inside = subject(data, width, height);
@@ -92,7 +99,7 @@ export function cleanSide({ side, turn, pixels, mirrored }: SideSource): SidePic
       for (let k = 0; k < 3; k++) data[next * 4 + k] = data[at * 4 + k];
     }
   }
-  return { side, ...(turn ? { turn } : {}), pixels: { width, height, data }, box: { x: left, y: top, width: right - left + 1, height: bottom - top + 1 }, mask };
+  return { side, ...(turn ? { turn } : {}), ...(lens ? { lens } : {}), pixels: { width, height, data }, box: { x: left, y: top, width: right - left + 1, height: bottom - top + 1 }, mask };
 }
 /** What is not background: by its transparency if it has any, otherwise by the colour that surrounds it. */
 function subject(data: Uint8ClampedArray, width: number, height: number): Uint8Array {
@@ -133,17 +140,19 @@ export function bumpsOf(color: Uint8ClampedArray, size: number, relief: number, 
   const height = new Float32Array(size * size), soft = new Float32Array(size * size), out = new Uint8ClampedArray(size * size * 4);
   for (let at = 0; at < height.length; at++) height[at] = (color[at * 4] * 0.3 + color[at * 4 + 1] * 0.59 + color[at * 4 + 2] * 0.11) / 255;
   // Broad tones are colour, not form: only what differs from around it stands out.
-  const reach = 6, row = new Float32Array(size * size);
-  for (const [from, to, step, line] of [[height, row, 1, size], [row, soft, size, 1]] as const) for (let i = 0; i < size; i++) {
+  // The empty places between patches say nothing: counted as dark they would leave a ridge along every seam.
+  const reach = 6, row = new Float32Array(size * size), part = new Float32Array(size * size), whole = new Float32Array(size * size), full = new Float32Array(size * size);
+  for (let at = 0; at < height.length; at++) { full[at] = color[at * 4 + 3] ? 1 : 0; height[at] *= full[at]; }
+  for (const [from, to, step, line] of [[height, row, 1, size], [row, soft, size, 1], [full, part, 1, size], [part, whole, size, 1]] as const) for (let i = 0; i < size; i++) {
     let sum = 0, count = 0;
     const at = (j: number) => i * line + j * step;
     for (let j = 0; j < size + reach; j++) { if (j < size) { sum += from[at(j)]; count++; } if (j - reach * 2 - 1 >= 0) { sum -= from[at(j - reach * 2 - 1)]; count--; } if (j >= reach) to[at(j - reach)] = sum / count; }
   }
-  const h = (x: number, y: number) => { const at = Math.min(size - 1, Math.max(0, y)) * size + Math.min(size - 1, Math.max(0, x)); return color[at * 4 + 3] ? (height[at] - soft[at]) * relief * 5 + (grain ? grain[at] * deep * 1.2 : 0) : 0; };
+  const own = (at: number) => (height[at] - soft[at] / (whole[at] || 1)) * relief * 5 + (grain ? grain[at] * deep * 1.2 : 0), h = (x: number, y: number, middle: number) => { const at = Math.min(size - 1, Math.max(0, y)) * size + Math.min(size - 1, Math.max(0, x)); return full[at] ? own(at) : middle; };
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const at = (y * size + x) * 4;
     if (!color[at + 3]) { out.set([128, 128, 255, 255], at); continue; }
-    const nx = h(x - 1, y) - h(x + 1, y), ny = h(x, y + 1) - h(x, y - 1), long = Math.hypot(nx, ny, 1);
+    const middle = own(y * size + x), nx = h(x - 1, y, middle) - h(x + 1, y, middle), ny = h(x, y + 1, middle) - h(x, y - 1, middle), long = Math.hypot(nx, ny, 1);
     out.set([128 + (nx / long) * 127, 128 + (ny / long) * 127, 128 + 127 / long, 255], at);
   }
   return out;

@@ -3830,6 +3830,45 @@ option.destructive-option {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+.agent-drawings h4 {
+  margin: 0 0 4px;
+  font-size: 11px;
+}
+.agent-drawings ul {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  max-height: 190px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.agent-drawings a {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+  text-decoration: none;
+}
+.agent-drawings a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.agent-drawings img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel-raised);
+  object-fit: contain;
+}
+.agent-drawings span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .agent-footer {
   position: sticky;
   bottom: 0;

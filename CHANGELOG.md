@@ -5,6 +5,7 @@ Application data and bundled Markdown are generated; do not edit them.
 
 [Unreleased](doc/changelog/Unreleased.md)
 
+- [0.42.0 — 3D objects from a picture keep their form from every side, with references drawn for them, depth in the eyes and the mouth, and real lights](doc/changelog/0.42.0.md)
 - [0.41.0 — 3D objects from a picture take its outline, colours and small forms from the angle it was made, with fine surfaces such as hair and cloth](doc/changelog/0.41.0.md)
 - [0.40.0 — 3D objects from a picture keep its pose, follow its outline, have real eyes, straps and lettering, and are corrected part by part](doc/changelog/0.40.0.md)
 - [0.39.0 — 3D objects from a picture have sculpted bodies of one skin, exact hard parts and textures laid on from every side, and are corrected against the picture](doc/changelog/0.39.0.md)

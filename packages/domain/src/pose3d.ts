@@ -15,11 +15,20 @@ const flip = <T extends SculptForm | SculptPaint>(item: T): T => {
   const [x, y, z] = degreesFromQuat(((q) => [q[0], -q[1], -q[2], q[3]] as [number, number, number, number])(quatFromDegrees(base.rotation)));
   return { ...base, at: over(base.at), rotation: [x, y, z] };
 };
+/** Whether a form is its own reflection. */
+function centred(form: SculptForm): boolean {
+  if (form.kind === "limb") { const wide = Math.max(...form.radii) * 0.05; return form.path.every((value, i) => i % 3 !== 0 || Math.abs(value) <= wide); }
+  const wide = form.kind === "ball" ? form.radii[0] : form.size[0] / 2;
+  return Math.abs(form.at[0]) <= wide * 0.05 && Math.abs(form.rotation[1]) < 1 && Math.abs(form.rotation[2]) < 1;
+}
 /** The forms and tones of a body in its own axes, with every joint turned. */
-export function posed(joints: readonly SculptJoint[], forms: readonly Held<SculptForm>[], paint: readonly Held<SculptPaint>[]): { forms: SculptForm[]; paint: SculptPaint[] } {
+export function posed(joints: readonly SculptJoint[], forms: readonly Held<SculptForm>[], paint: readonly Held<SculptPaint>[]): { forms: SculptForm[]; paint: SculptPaint[]; planes?: number[][] } {
   const byId = new Map(joints.map((joint) => [joint.id, joint]));
   const matrixOf = (id: string): number[] => { const { at, rotation, on } = byId.get(id)!, own = localMatrix({ position: at, rotation: quatFromDegrees(rotation), scale: [1, 1, 1] }); return on === null ? own : multiply4(matrixOf(on), own); };
   const matrices = new Map(joints.map(({ id }) => [id, matrixOf(id)]));
+  // What is written once for both sides of a middle, or lies on it, has a pair there (SC-0200).
+  const middles = [undefined, ...joints.map(({ id }) => id)].filter((joint) => forms.some((form) => form.joint === joint && form.mirror));
+  const twinOf = (form: Held<SculptForm>) => { const group = middles.indexOf(form.joint); return group >= 0 && (form.mirror || centred(form)) ? { twin: group } : {}; };
   const place = <T extends SculptForm | SculptPaint>({ joint, ...item }: Held<T>): T[] => {
     const plain = item as unknown as T, m = joint === undefined ? undefined : matrices.get(joint);
     if (!m) return [plain];
@@ -29,5 +38,6 @@ export function posed(joints: readonly SculptJoint[], forms: readonly Held<Sculp
       return { ...one, at: point(one.at), rotation: degreesFromQuat(decompose4(multiply4(m, localMatrix({ position: [0, 0, 0], rotation: quatFromDegrees(one.rotation), scale: [1, 1, 1] }))).rotation) };
     });
   };
-  return { forms: forms.flatMap((form) => place(form)), paint: paint.flatMap((spot) => place(spot)) };
+  const whole = localMatrix({ position: [0, 0, 0], rotation: quatFromDegrees([0, 0, 0]), scale: [1, 1, 1] });
+  return { ...(middles.length ? { planes: middles.map((joint) => (joint === undefined ? whole : matrices.get(joint)!)) } : {}), forms: forms.flatMap((form) => place({ ...form, ...twinOf(form) })), paint: paint.flatMap((spot) => place(spot)) };
 }

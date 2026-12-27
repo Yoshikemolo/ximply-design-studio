@@ -1,11 +1,82 @@
 {
-  "currentVersion": "0.41.0",
+  "currentVersion": "0.42.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.42.0",
+      "date": "2026-12-27",
+      "summary": "3D objects from a picture keep their form from every side, with references drawn for them, depth in the eyes and the mouth, and real lights",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Before building, the model draws the object from its side, back, top and front, one picture each, and uses them as references (SC-0200)."
+        },
+        {
+          "type": "Feature",
+          "description": "It says how sure it is of each part of the picture. The parts it does not understand are drawn from close and from the angles that show them."
+        },
+        {
+          "type": "Feature",
+          "description": "It draws how each place of the picture faces, as a layer of normals, and with the best quality how near it is. The editor lays the folds, lips and hollows of that layer on the mesh."
+        },
+        {
+          "type": "Feature",
+          "description": "The panel shows the drawings the model made for itself, and they can be downloaded."
+        },
+        {
+          "type": "Feature",
+          "description": "The scene gets the lights and the camera of the picture."
+        },
+        {
+          "type": "Improvement",
+          "description": "The angle and the distance the picture was taken from are worked out, so that lengths along the depth are true."
+        },
+        {
+          "type": "Improvement",
+          "description": "What is alike on both sides is built once and evened, and what one side hides takes the colours of the other."
+        },
+        {
+          "type": "Improvement",
+          "description": "Eyes have a sunk iris, the hollow of the pupil and a clear dome over them. Lids follow the edge seen in the picture, and each eye looks where its pupil is seen."
+        },
+        {
+          "type": "Improvement",
+          "description": "Shadows and shine are taken out of the colours laid on the object."
+        },
+        {
+          "type": "Improvement",
+          "description": "Forms thinner than the grid of a sculpture get a finer mesh."
+        },
+        {
+          "type": "Improvement",
+          "description": "The model is told how skulls, sockets, brows, muzzles and mouths are built. The default prompt Image to 3D generation asks for it too."
+        },
+        {
+          "type": "Fix",
+          "description": "A strap lies on the skin as it is in the end, and no longer sinks under a fold."
+        },
+        {
+          "type": "Security",
+          "description": "The new pictures are checked as the others are, one stage takes only its own, and the new numbers are bounded in the server and in the editor."
+        },
+        {
+          "type": "Engineering",
+          "description": "Skill version 7 and additions to format version 4 of generated objects; earlier answers are still read. The server and the editor have to be updated together."
+        },
+        {
+          "type": "Engineering",
+          "description": "Up to 9 requests to the provider with the balanced quality and 17 with the best one."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.42.0.md",
+      "source": "doc/changelog/0.42.0.md"
+    },
     {
       "version": "0.41.0",
       "date": "2026-12-27",

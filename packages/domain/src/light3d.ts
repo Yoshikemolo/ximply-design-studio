@@ -7,7 +7,7 @@ import { toLight, toScreen } from "./project3d";
  * that a skin under the light of a new scene looks as in the picture (SC-0198).
  */
 /** How much light a matte skin gives back under a new scene, for each part of its colour. */
-const SCENE_GIVES = 1.3;
+export const SCENE_GIVES = 1.3;
 /** What the surface itself shines back, whatever its colour. */
 const SHEEN = 0.01;
 /** The two steps of colour of the curve as the renderer has them, row by row, and their inverses. */
@@ -21,6 +21,11 @@ export function beforeFilm(shown: Vec3): Vec3 {
     return (-b + Math.sqrt(Math.max(0, b * b - 4 * a * c))) / (2 * a);
   }) as Vec3;
   return times(UNDO_IN, bent).map((value) => Math.max(0, value * EXPOSED)) as Vec3;
+}
+/** The colour of the screen that the curve makes of some light, both from 0 to 1. */
+export function onFilm(light: Vec3): Vec3 {
+  const bent = times(INTO, light.map((value) => Math.max(0, value) / EXPOSED) as Vec3).map((x) => (x * (x + 0.0245786) - 0.000090537) / (x * (0.983729 * x + 0.432951) + 0.238081)) as Vec3;
+  return times(OUT, bent).map((value) => Math.max(0, Math.min(1, value))) as Vec3;
 }
 const asked = (shown: Vec3): Vec3 => beforeFilm(shown).map((value) => Math.max(0, value - SHEEN) / SCENE_GIVES) as Vec3;
 const back = (r: number, g: number, b: number): Vec3 => {

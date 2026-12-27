@@ -49,7 +49,9 @@ describe('version 3: sculpted bodies', () => {
   });
   it('reads its example, with defaults', () => {
     const generation = parseGeneration(bird()), shape = generation.pieces.find((piece) => piece.id === 'body')!.shape as Extract<Generation['pieces'][number]['shape'], { type: 'sculpt' }>;
-    expect(shape.forms[1]).toEqual({ kind: 'ball', at: [0, 0.06, 0.05], radii: [0.026, 0.025, 0.028], rotation: [0, 0, 0], op: 'add', blend: 0.015, mirror: false });
+    expect(shape.forms[1]).toEqual({ kind: 'ball', at: [0, 0.06, 0.05], radii: [0.026, 0.025, 0.028], rotation: [0, 0, 0], op: 'add', blend: 0.015, mirror: false, twin: 0 });
+    // Its middle line lies on the plane it is symmetric about, and so does the ball.
+    expect(shape.planes).toHaveLength(1);
     expect(shape.forms[0]).toMatchObject({ flat: 1, facing: [0, 0, 1], blend: 0 });
     expect(generation.sides[0]).toEqual({ side: 'front', picture: 'views', crop: [80, 60, 170, 400], mirrored: false });
     expect(generation.pieces.find((piece) => piece.id === 'eye-left')!.seat).toEqual({ on: 'body', sink: 0.0028 });

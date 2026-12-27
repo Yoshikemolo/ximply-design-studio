@@ -14,7 +14,8 @@ export function seatPieces(generation: Generation, placesOf: (generation: Genera
   // From the root outwards, since what hangs from a piece moves with it.
   for (const { id } of [...pieces].sort((a, b) => depth(a) - depth(b))) {
     const index = byId.get(id)!, piece = pieces[index];
-    if (!piece.seat) continue;
+    // An eye goes into the socket carved for it, at the point where it is seen, and not onto the skin around.
+    if (!piece.seat || (piece.seen && piece.shape?.type === "eye")) continue;
     const target = pieces[byId.get(piece.seat.on)!];
     if (target.shape?.type !== "sculpt") continue;
     const field = fields.get(target.id) ?? new SculptField(target.shape), place = placesOf({ ...generation, pieces }), body = place(target.id), own = place(piece.id), back = invert4(body), home = invert4(own);
@@ -36,16 +37,16 @@ export function seatPieces(generation: Generation, placesOf: (generation: Genera
 /**
  * Puts pieces where they are told, in the axes of the object: `targets` says where the insertion
  * point of a piece goes, `paths` where the points of a sweep go. Every other piece stays where it is,
- * even if what it hangs from moves.
+ * even if what it hangs from moves, unless it is a part of it that `hangs` with it.
  */
-export function placePieces(generation: Generation, placesOf: (generation: Generation) => (piece: string) => number[], targets: ReadonlyMap<string, Vec3>, paths: ReadonlyMap<string, ArrayLike<number>>): Generation {
+export function placePieces(generation: Generation, placesOf: (generation: Generation) => (piece: string) => number[], targets: ReadonlyMap<string, Vec3>, paths: ReadonlyMap<string, ArrayLike<number>>, hangs: (piece: string) => boolean = () => false): Generation {
   const pieces = [...generation.pieces], byId = new Map(pieces.map((piece, index) => [piece.id, index])), first = placesOf(generation);
   const depth = (piece: GeneratedPiece): number => (piece.parent === null ? 0 : 1 + depth(pieces[byId.get(piece.parent)!]));
   const wanted = new Map(pieces.map((piece) => [piece.id, targets.get(piece.id) ?? moved(first(piece.id), piece.pivot)]));
   let place = first;
   for (const { id } of [...pieces].sort((a, b) => depth(a) - depth(b))) {
     const index = byId.get(id)!, piece = pieces[index], to = wanted.get(id)!, from = moved(place(id), piece.pivot), by: Vec3 = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-    if (Math.hypot(...by) > 1e-7) {
+    if (!hangs(id) && Math.hypot(...by) > 1e-7) {
       const parent = piece.parent === null ? null : invert4(place(piece.parent)), step = parent ? moved(parent, by, 0) : by;
       pieces[index] = { ...piece, position: piece.position.map((value, axis) => value + step[axis]) as Vec3 };
       place = placesOf({ ...generation, pieces });

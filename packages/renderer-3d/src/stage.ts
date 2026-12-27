@@ -93,6 +93,24 @@ export class Stage {
     this.scene.environmentIntensity = next.world.intensity;
     this.stored = next;
     this.catchGround(next);
+    this.fitSuns();
+  }
+  private readonly suns = new Set<THREE.DirectionalLight>();
+  /** The shadow of a sun is drawn as finely as the size of the scene allows. */
+  private fitSuns(): void {
+    for (const sun of this.suns) if (!sun.parent) this.suns.delete(sun);
+    if (![...this.suns].some((sun) => sun.castShadow)) return;
+    this.root.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    this.root.traverse((item) => { if (item instanceof THREE.Mesh) box.expandByObject(item); });
+    if (box.isEmpty()) return;
+    const ball = box.getBoundingSphere(new THREE.Sphere());
+    for (const sun of this.suns) {
+      const far = sun.getWorldPosition(new THREE.Vector3()).distanceTo(ball.center) + ball.radius * 1.05, half = Math.max(1e-3, Math.min(8, far)), reach = sun.shadow.camera;
+      if (Math.abs(reach.right - half) < half * 0.01) continue;
+      reach.left = reach.bottom = -half; reach.right = reach.top = half;
+      reach.updateProjectionMatrix();
+    }
   }
   /** The ground that only shows the shadows of the pieces, and the light that casts them unseen (SC-0179). */
   readonly catcher = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.32, depthWrite: false }));
@@ -183,12 +201,15 @@ export class Stage {
     if (made instanceof THREE.DirectionalLight) {
       const reach = made.shadow.camera;
       reach.left = reach.bottom = -8; reach.right = reach.top = 8; reach.near = -20; reach.far = 40;
+      made.shadow.radius = 1 + Math.max(0, l.softness - 0.4) * 12;
+      this.suns.add(made);
     }
     return made;
   }
   private dress(object: THREE.Object3D, node: Node3D): void {
     if (!(object instanceof THREE.Mesh)) return;
     const material = node.material ? this.materials.get(node.material)?.material : undefined;
+    object.castShadow = !material?.userData["thin"];
     object.material = material && this.patient && this.waits(material) ? this.tone(node.material!) : material ?? this.plain;
   }
   private paint(next: Scene3D): void {
@@ -221,9 +242,17 @@ export class Stage {
     material.emissive.set(stored.emissive);
     material.setValues({
       metalness: stored.metalness, roughness: stored.roughness, emissiveIntensity: stored.emissiveIntensity, opacity: stored.opacity, transmission: stored.transmission, ior: stored.ior, clearcoat: stored.clearcoat,
-      thickness: stored.transmission > 0 ? 0.3 : 0, transparent: stored.opacity < 1 || !!stored.maps.opacity, side: stored.doubleSided ? THREE.DoubleSide : THREE.FrontSide, displacementScale: stored.displacementScale,
+      // A surface that does not bend light gives none back either, not even seen from its edge: fur and cloth.
+      specularIntensity: stored.ior === 1 && !stored.transmission ? 0 : 1,
+      thickness: stored.transmission > 0 ? stored.thickness ?? 0.3 : 0, transparent: stored.opacity < 1 || !!stored.maps.opacity, side: stored.doubleSided ? THREE.DoubleSide : THREE.FrontSide, displacementScale: stored.displacementScale,
     });
+    // What is clear and thin, such as the dome of an eye, leaves no shadow on what it covers.
+    const thin = stored.transmission > 0.5 && stored.thickness !== undefined;
+    material.userData["thin"] = thin;
     dressSurface(material, stored, this.exposure);
+    // Bending what lies behind would blur it from afar: only its reflections are laid over it.
+    material.setValues(thin ? { transmission: 0, thickness: 0, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending } : { depthWrite: true, blending: THREE.NormalBlending });
+    if (thin) material.color.set('#000000');
     if (graphLinks(stored.graph, 'opacity')) material.transparent = true;
     material.normalScale.set(stored.normalScale, stored.normalScale);
     for (const [slot, id] of Object.entries(stored.maps) as [MapSlot, string][]) {

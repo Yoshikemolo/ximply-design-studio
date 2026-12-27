@@ -1,4 +1,4 @@
-import { type Body, type SidePicture, axesOf, fillTriangle } from "./project3d";
+import { type Body, type SidePicture, type Sight, type Station, type Turn, fillTriangle, sightOf } from "./project3d";
 import type { Vec3 } from "./scene3d";
 import { shade } from "./sculpt3d";
 
@@ -64,14 +64,54 @@ export function outlineOf(side: SidePicture): Outline | null {
   return { side, mask, wide, tall, scale, nearest: nearestOf(edge, wide, tall), out: outward(mask, edge, wide, tall) };
 }
 
+/** How much room the bodies take as a side sees them. */
+function seenBox(side: SidePicture, bodies: readonly Body[]): { low: number[]; high: number[] } {
+  const sight = sightOf(side), low = [Infinity, Infinity], high = [-Infinity, -Infinity], at = [0, 0, 0, 0];
+  for (const { positions: p } of bodies) for (let i = 0; i < p.length; i += 3) { sight.see(p[i], p[i + 1], p[i + 2], at); for (let k = 0; k < 2; k++) { if (at[k] < low[k]) low[k] = at[k]; if (at[k] > high[k]) high[k] = at[k]; } }
+  return { low, high };
+}
 /** How the grid of a drawing lies on the object: by its height, or its depth from above, and its middle. */
 interface Laid { u0: number; v0: number; unit: number }
 function lay(outline: Outline, bodies: readonly Body[], depth: number | null): Laid {
-  const { right, up } = axesOf(outline.side), low = [Infinity, Infinity], high = [-Infinity, -Infinity];
-  for (const { positions: p } of bodies) for (let i = 0; i < p.length; i += 3) for (const [k, axis] of [right, up].entries()) { const value = axis[0] * p[i] + axis[1] * p[i + 1] + axis[2] * p[i + 2]; if (value < low[k]) low[k] = value; if (value > high[k]) high[k] = value; }
+  const { low, high } = seenBox(outline.side, bodies);
   // One measure for both ways: a drawing keeps its proportions, and the body takes them.
   const unit = (outline.side.side === "top" && depth ? depth : high[1] - low[1]) / Math.max(1, outline.tall - MARGIN * 2);
   return { unit, u0: (low[0] + high[0]) / 2 - (unit * outline.wide) / 2, v0: outline.side.side === "top" ? (low[1] + high[1]) / 2 - (unit * outline.tall) / 2 : low[1] - unit * MARGIN };
+}
+/** Where a point of a drawing lies, across and up in the axes of its side. */
+function spotOf(outline: Outline, bodies: readonly Body[], depth: number | null, across: number, down: number): [number, number] {
+  const { u0, v0, unit } = lay(outline, bodies, depth), { side: { box }, scale, tall } = outline;
+  return [u0 + (across * box.width * scale + MARGIN) * unit, v0 + (tall - down * box.height * scale - MARGIN) * unit];
+}
+/** The same before anything is moved. */
+export function spotsOn(bodies: readonly Body[]): (side: SidePicture, across: number, down: number) => [number, number] | null {
+  const known = new Map<SidePicture, Outline | null>();
+  return (side, across, down) => { if (!known.has(side)) known.set(side, outlineOf(side)); const outline = known.get(side)!; return outline ? spotOf(outline, bodies, null, across, down) : null; };
+}
+/** The point that several sides see each at a place of its own, starting from where it was thought to be: that settles what none of them shows. */
+export function meet(start: Vec3, seen: readonly { sight: Sight; spot: readonly [number, number] }[]): Vec3 {
+  const at = [...start] as Vec3, view = [0, 0, 0, 1];
+  for (let turn = 0; turn < 8; turn++) {
+    // Least squares, held a little to the first guess along what is not seen.
+    const m = [[1e-3, 0, 0], [0, 1e-3, 0], [0, 0, 1e-3]], r = at.map((value, axis) => (start[axis] - value) * 1e-3);
+    for (const { sight, spot } of seen) {
+      sight.see(...at, view);
+      for (const [k, axis] of [sight.right, sight.up].entries()) {
+        // A near camera also sees a point move across when it comes closer.
+        const way = sight.toward(...at), lean = axis.reduce((sum, value, n) => sum + value * way[n], 0) / Math.max(0.2, sight.from.reduce((sum, value, n) => sum + value * way[n], 0));
+        const row = axis.map((value, n) => value - lean * sight.from[n]), off = (spot[k] - view[k]) / view[3];
+        for (let i = 0; i < 3; i++) { r[i] += row[i] * off; for (let j = 0; j < 3; j++) m[i][j] += row[i] * row[j]; }
+      }
+    }
+    const step = solve3(m, r);
+    for (let axis = 0; axis < 3; axis++) at[axis] += step[axis];
+    if (Math.hypot(...step) < 1e-7) break;
+  }
+  return at;
+}
+function solve3([a, b, c]: number[][], r: number[]): Vec3 {
+  const det = (x: number[], y: number[], z: number[]) => x[0] * (y[1] * z[2] - y[2] * z[1]) - x[1] * (y[0] * z[2] - y[2] * z[0]) + x[2] * (y[0] * z[1] - y[1] * z[0]), all = det(a, b, c) || 1e-12;
+  return [0, 1, 2].map((k) => { const put = (row: number[], value: number) => row.map((old, n) => (n === k ? value : old)); return det(put(a, r[0]), put(b, r[1]), put(c, r[2])) / all; }) as Vec3;
 }
 /** How much of two outlines is the same, from 0 to 1. */
 export function likeness(outline: Outline, bodies: readonly Body[], depth: number | null = null): number {
@@ -81,15 +121,49 @@ export function likeness(outline: Outline, bodies: readonly Body[], depth: numbe
   return any ? both / any : 0;
 }
 function maskOf({ side, wide, tall }: Outline, bodies: readonly Body[], { u0, v0, unit }: Laid): Uint8Array {
-  const { right, up } = axesOf(side), mask = new Uint8Array(wide * tall), p = [[0, 0], [0, 0], [0, 0]], put = (at: number) => { mask[at] = 1; };
+  const sight = sightOf(side), at = [0, 0, 0, 0], mask = new Uint8Array(wide * tall), p = [[0, 0], [0, 0], [0, 0]], put = (at: number) => { mask[at] = 1; };
   for (const { positions, indices } of bodies) for (let i = 0; i < indices.length; i += 3) {
     for (let k = 0; k < 3; k++) {
-      const o = indices[i + k] * 3, x = positions[o], y = positions[o + 1], z = positions[o + 2];
-      p[k][0] = (right[0] * x + right[1] * y + right[2] * z - u0) / unit - 0.5; p[k][1] = tall - (up[0] * x + up[1] * y + up[2] * z - v0) / unit - 0.5;
+      const o = indices[i + k] * 3;
+      sight.see(positions[o], positions[o + 1], positions[o + 2], at);
+      p[k][0] = (at[0] - u0) / unit - 0.5; p[k][1] = tall - (at[1] - v0) / unit - 0.5;
     }
     fillTriangle(p, wide, tall, put);
   }
   return mask;
+}
+
+/** How far the angle and the lens said of a view may be from the true ones, in degrees. */
+const ASKEW = 16, WIDEST = 70;
+/** Where a camera is that sees the bodies under some angle. */
+export function stationOf(side: SidePicture, bodies: readonly Body[], lens: number): Station | undefined {
+  if (!(lens > 0.5)) return undefined;
+  const low: Vec3 = [Infinity, Infinity, Infinity], high: Vec3 = [-Infinity, -Infinity, -Infinity];
+  for (const { positions: p } of bodies) for (let i = 0; i < p.length; i++) { low[i % 3] = Math.min(low[i % 3], p[i]); high[i % 3] = Math.max(high[i % 3], p[i]); }
+  const box = seenBox({ ...side, station: undefined }, bodies);
+  const reach = Math.max(box.high[0] - box.low[0], box.high[1] - box.low[1]);
+  return { reach, mid: low.map((value, axis) => (value + high[axis]) / 2) as Vec3, far: reach / 2 / Math.tan((Math.min(WIDEST, lens) * Math.PI) / 360) };
+}
+/**
+ * The camera near the one said from which the bodies look most like the picture: its angle, and
+ * how near it was, which are hard to tell by eye. A view said to be flat stays flat.
+ */
+export function trueView(side: SidePicture, bodies: readonly Body[]): { turn: Turn; lens: number; station?: Station } {
+  const said = side.turn ?? [0, 0], near = side.lens ?? 0, outline = outlineOf(side), first = stationOf(side, bodies, near);
+  const station = (lens: number): Station | undefined => first && { ...first, far: first.reach / 2 / Math.tan((lens * Math.PI) / 360) };
+  if (!outline) return { turn: said, lens: near, station: first };
+  const alike = (a: number, b: number, lens: number) => likeness({ ...outline, side: { ...side, turn: [a, b], station: station(lens) } }, bodies) - 0.0004 * Math.hypot(a - said[0], b - said[1]) - 0.0004 * Math.abs(lens - near);
+  let best = [said[0], said[1], near], most = alike(said[0], said[1], near);
+  for (const step of [8, 4, 2, 1]) for (let moved = true; moved;) {
+    moved = false;
+    for (const by of [[step, 0, 0], [-step, 0, 0], [0, step / 2, 0], [0, -step / 2, 0], ...(first ? [[0, 0, step], [0, 0, -step]] : [])]) {
+      const next = best.map((value, k) => value + by[k]);
+      if (Math.hypot(next[0] - said[0], next[1] - said[1]) > ASKEW || Math.abs(next[1]) > 80 || (first && (next[2] < 1 || next[2] > WIDEST || Math.abs(next[2] - near) > ASKEW))) continue;
+      const here = alike(next[0], next[1], next[2]);
+      if (here > most + 1e-6) { most = here; best = next; moved = true; }
+    }
+  }
+  return { turn: [best[0], best[1]], lens: best[2], station: station(best[2]) };
 }
 
 /** A smooth field of steps in space, known at some points and carried from them to everywhere. */
@@ -147,12 +221,7 @@ export function fitToSides(bodies: readonly FitBody[], sides: readonly SidePictu
     return lay(from, filled, null).unit * (from.wide - MARGIN * 2);
   };
   let outlines = sides.map(outlineOf).filter((outline): outline is Outline => !!outline);
-  const at = (side: SidePicture, across: number, down: number): [number, number] | null => {
-    const outline = outlines.find((item) => item.side === side);
-    if (!outline) return null;
-    const { u0, v0, unit } = lay(outline, filled, sideways());
-    return [u0 + (across * side.box.width * outline.scale + MARGIN) * unit, v0 + (outline.tall - down * side.box.height * outline.scale - MARGIN) * unit];
-  };
+  const at = (side: SidePicture, across: number, down: number): [number, number] | null => { const outline = outlines.find((item) => item.side === side); return outline ? spotOf(outline, filled, sideways(), across, down) : null; };
   const before = outlines.map((outline) => likeness(outline, filled, sideways()));
   // A drawing that has little to do with the body, in another pose for instance, would only spoil it.
   outlines = outlines.filter((_, index) => before[index] > 0.55);
@@ -163,7 +232,7 @@ export function fitToSides(bodies: readonly FitBody[], sides: readonly SidePictu
   for (const [round, cells] of ROUNDS.entries()) {
     const field = new StepField(origin, span, cells), depth = sideways(), pace = 0.8;
     for (const outline of outlines) {
-      const { side, wide, tall, mask, nearest, out } = outline, { from, right, up } = axesOf(side), laid = lay(outline, filled, depth), { u0, v0, unit } = laid, reach = (size * MOST * (round < 4 ? 1 : 0.5)) / unit;
+      const { side, wide, tall, mask, nearest, out } = outline, sight = sightOf(side), { right, up } = sight, spot = [0, 0, 0, 0], laid = lay(outline, filled, depth), { u0, v0, unit } = laid, reach = (size * MOST * (round < 4 ? 1 : 0.5)) / unit;
       const own = maskOf(outline, filled, laid), edge = rim(own, wide, tall), near = nearestOf(edge, wide, tall), way = outward(own, edge, wide, tall), pull = new Float32Array(own.length * 3), drawn = rim(mask, wide, tall);
       // Each cell of the drawn edge calls the nearest cell of the edge of the body that looks the same way.
       for (let at = 0; at < drawn.length; at++) if (drawn[at] && near[at] >= 0) {
@@ -172,8 +241,10 @@ export function fitToSides(bodies: readonly FitBody[], sides: readonly SidePictu
         pull[to * 3] += dx; pull[to * 3 + 1] += dy; pull[to * 3 + 2]++;
       }
       for (const { positions: p, normals: n, way: kind } of filled) if (kind === "soft") for (let i = 0; i < p.length; i += 3) {
-        if (Math.abs(from[0] * n[i] + from[1] * n[i + 1] + from[2] * n[i + 2]) > 0.45) continue;
-        const u = (right[0] * p[i] + right[1] * p[i + 1] + right[2] * p[i + 2] - u0) / unit - 0.5, v = tall - (up[0] * p[i] + up[1] * p[i + 1] + up[2] * p[i + 2] - v0) / unit - 0.5, x = Math.round(u), y = Math.round(v);
+        const way3 = sight.toward(p[i], p[i + 1], p[i + 2]);
+        if (Math.abs(way3[0] * n[i] + way3[1] * n[i + 1] + way3[2] * n[i + 2]) > 0.45) continue;
+        sight.see(p[i], p[i + 1], p[i + 2], spot);
+        const u = (spot[0] - u0) / unit - 0.5, v = tall - (spot[1] - v0) / unit - 0.5, long = unit / spot[3], x = Math.round(u), y = Math.round(v);
         if (x < 0 || y < 0 || x >= wide || y >= tall) continue;
         const cell = near[y * wide + x];
         if (cell < 0 || Math.hypot((cell % wide) - u, Math.floor(cell / wide) - v) > 1.8) continue;
@@ -184,7 +255,7 @@ export function fitToSides(bodies: readonly FitBody[], sides: readonly SidePictu
         if (called) { dx = (dx + (2 * pull[cell * 3]) / called) / (count + 2); dy = (dy + (2 * pull[cell * 3 + 1]) / called) / (count + 2); count = 1; }
         if (!count) continue;
         const at: Vec3 = [p[i], p[i + 1], p[i + 2]];
-        for (let axis = 0; axis < 3; axis++) { if (right[axis]) field.add(at, axis, dx * unit * right[axis], 1); if (up[axis]) field.add(at, axis, -dy * unit * up[axis], 1); }
+        for (let axis = 0; axis < 3; axis++) { if (right[axis]) field.add(at, axis, dx * long * right[axis], 1); if (up[axis]) field.add(at, axis, -dy * long * up[axis], 1); }
       }
     }
     field.settle();

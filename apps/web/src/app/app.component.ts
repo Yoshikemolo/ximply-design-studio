@@ -1576,17 +1576,19 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   }
   /** What a 3D request is doing (SC-0174), in the same footer as the other requests. */
   readonly generate3dPhases: Record<string, string> = {
-    idle: "", capturing: "Capturing the context…", studying: "Studying the picture…", views: "Drawing the object from its sides…", closing: "Drawing its finest part from close…", sending: "Modelling the object…", building: "Building the 3D object…", reviewing: "Comparing the result with the reference and correcting it…",
+    idle: "", capturing: "Capturing the context…", studying: "Studying the picture…", views: "Drawing the object from its sides…", detailing: "Drawing the parts that are not clear in the picture…", closing: "Drawing its finest part from close…", sending: "Modelling the object…", building: "Building the 3D object…", reviewing: "Comparing the result with the reference and correcting it…",
   };
   /** What each quality asks the provider for, since every request is paid by the user. */
   readonly generate3dNotes: Record<string, string> = {
     fast: "One request to your provider: the object is built at once from the picture.",
-    balanced: "Up to 5 requests to your provider: it studies the picture, draws the object from its sides, builds it, and compares it with the picture and corrects it up to 2 times.",
-    best: "Up to 8 requests to your provider: it studies the picture, draws the object from its sides and its finest part from close, builds it, and compares it with the picture and corrects it up to 4 times. It can take many minutes.",
+    balanced: "Up to 9 requests to your provider: it studies the picture, draws its relief, the object from its side and its back and up to 2 parts that are not clear in it, builds it, and compares it with the picture and corrects it up to 2 times.",
+    best: "Up to 17 requests to your provider: it studies the picture, draws its relief and its depth, the object from its side, its back, above and its front, up to 4 parts that are not clear in it, and its finest part from close, builds it, and compares it with the picture and corrects it up to 4 times. It can take many minutes.",
     "plain-fast": "One request to your provider: the object is built at once from the picture.",
     "plain-balanced": "Up to 4 requests to your provider: it studies the picture, builds the object, and compares it with the picture and corrects it up to 2 times. It draws no pictures, so the sides that are not seen have plain tones.",
     "plain-best": "Up to 6 requests to your provider: it studies the picture, builds the object, and compares it with the picture and corrects it up to 4 times. It draws no pictures, so the sides that are not seen have plain tones.",
   };
+  /** The name a drawing of the model is downloaded with. */
+  drawingFile(name: string, index: number): string { return `reference-${index + 1}-${name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 40) || "part"}.png`; }
   /** Which correction of how many at most is being made. */
   generate3dPassNote(): string {
     const pass = this.generate3d.pass();

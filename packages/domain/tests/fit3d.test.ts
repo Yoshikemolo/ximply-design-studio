@@ -89,7 +89,7 @@ describe('joining a close picture', () => {
 });
 
 describe('eyes of one piece', () => {
-  const eye: Eye3D = { radius: 0.05, white: '#ffffff', iris: { size: 0.6, color: '#7a4a20', inner: '#c08040', ring: '#201008' }, pupil: { size: 0.45, color: '#000000', shape: 'round' }, lights: [{ at: [0.35, 0.4], size: 0.18 }], gaze: [0, 0], threads: 0, shade: 0 };
+  const eye: Eye3D = { radius: 0.05, white: '#ffffff', iris: { size: 0.6, color: '#7a4a20', inner: '#c08040', ring: '#201008' }, pupil: { size: 0.45, color: '#000000', shape: 'round' }, lights: [{ at: [0.35, 0.4], size: 0.18 }], gaze: [0, 0], threads: 0, shade: 0, depth: 0 };
   /** The colour seen from the front at a place given in radii of the iris. */
   const seen = (data: Uint8ClampedArray, x: number, y: number, size = 512) => {
     const far = Math.hypot(x, y) * 0.6, angle = Math.asin(far), r = 0.5 * (angle / Math.PI) ** 0.6, turn = Math.atan2(y, x), at = (Math.floor((0.5 - r * Math.sin(turn)) * size) * size + Math.floor((0.5 + r * Math.cos(turn)) * size)) * 4;
@@ -107,9 +107,9 @@ describe('eyes of one piece', () => {
   it('is one closed ball of its size that looks where it is told', () => {
     const ahead = eyeMesh(eye), aside = eyeMesh({ ...eye, gaze: [30, 0] });
     expect(Math.max(...ahead.positions.filter((_, i) => i % 3 === 0))).toBeCloseTo(0.05, 3);
-    // The first corner is the middle of the pupil, on the bulge of the cornea.
-    expect(Array.from(ahead.positions.slice(0, 3)).map((value) => Number(value.toFixed(4)))).toEqual([0, 0, 0.0535]);
-    expect(aside.positions[0]).toBeCloseTo(0.0535 * 0.5, 4);
+    // Without depth it is only painted: the first corner, the middle of the pupil, is on the ball. The bulge is the dome of its own.
+    expect(Array.from(ahead.positions.slice(0, 3)).map((value) => Number(value.toFixed(4)))).toEqual([0, 0, 0.05]);
+    expect(aside.positions[0]).toBeCloseTo(0.05 * 0.5, 4);
     expect(Math.min(...ahead.uvs)).toBeGreaterThanOrEqual(0);
     expect(Math.max(...ahead.uvs)).toBeLessThanOrEqual(1);
     for (let i = 0; i < ahead.indices.length; i += 3) {

@@ -94,6 +94,8 @@ export interface Material3D {
   /** How much light goes through, as in glass, and how much it bends. */
   transmission: number;
   ior: number;
+  /** How thick what light goes through is, in metres, when it is not a thick piece of glass. */
+  thickness?: number;
   clearcoat: number;
   doubleSided: boolean;
   normalScale: number;
@@ -431,7 +433,7 @@ const node = record({
 const maps = record(Object.fromEntries(MAP_SLOTS.map((slot) => [slot, maybe(identity)])));
 const material = record({
   id: identity, name: text(150), color, metalness: number(0, 1), roughness: number(0, 1), emissive: color, emissiveIntensity: number(0, 1000), opacity: number(0, 1), transmission: number(0, 1), ior: number(1, 2.5), clearcoat: number(0, 1),
-  doubleSided: flag, normalScale: number(0, 10), displacementScale: number(-1000, 1000), maps, repeat: tuple(number(0.001, 1000), 2), offset: tuple(number(-1000, 1000), 2), turn: number(-360, 360), unlit: maybe(flag), graph: maybe(validGraph),
+  doubleSided: flag, normalScale: number(0, 10), displacementScale: number(-1000, 1000), maps, repeat: tuple(number(0.001, 1000), 2), offset: tuple(number(-1000, 1000), 2), turn: number(-360, 360), thickness: maybe(number(0, 100)), unlit: maybe(flag), graph: maybe(validGraph),
 });
 const texture = record({ id: identity, name: text(150), source: (value) => typeof value === "string" && /^data:image\/(png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(value) });
 const packed: Field = (value) => typeof value === "string" && packedLength(value) >= 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(value);

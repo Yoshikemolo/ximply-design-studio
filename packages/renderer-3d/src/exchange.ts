@@ -30,6 +30,8 @@ async function readied(scene: Scene3D, ids?: readonly string[]): Promise<{ root:
   stage.update(scene);
   await stage.ready();
   // A file has no nodes: the pattern leaves its middle tone.
+  // Other programs know clear things as such, not as reflections laid over what is behind.
+  for (const { id, color, transmission, thickness } of scene.materials) if (thickness !== undefined && transmission > 0.5) stage.material(id)?.setValues({ color, transmission, thickness, transparent: false, depthWrite: true, blending: THREE.NormalBlending });
   for (const { id, graph } of scene.materials) { const plain = graph && plainColor(graph); if (plain) stage.material(id)?.color.multiply(new THREE.Color(plain)); }
   stage.scene.updateMatrixWorld(true);
   for (const node of scene.nodes) if (hidden.has(node.id) || (ids && node.shape && !ids.includes(node.id))) {

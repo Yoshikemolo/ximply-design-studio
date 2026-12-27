@@ -1,4 +1,5 @@
 import type { Vec3 } from "./scene3d";
+import { densify } from "./relief3d";
 import { quatFromDegrees } from "./space3d";
 
 /**
@@ -14,6 +15,8 @@ export type SculptForm = {
   /** Repeated on the other side of X = 0. */
   mirror: boolean;
   color?: string;
+  /** It is alike on both sides of this one of the planes of its body. */
+  twin?: number;
 } & (
   | { kind: "ball"; at: Vec3; radii: Vec3; rotation: Vec3 }
   | { kind: "box"; at: Vec3; size: Vec3; round: number; rotation: Vec3 }
@@ -22,11 +25,11 @@ export type SculptForm = {
 );
 /** A tone laid on the skin inside an ellipsoid, fading at its edge. */
 export interface SculptPaint { at: Vec3; radii: Vec3; rotation: Vec3; color: string; soft: number; mirror: boolean }
-export interface Sculpt { forms: SculptForm[]; paint: SculptPaint[]; color: string; detail: number }
+export interface Sculpt { forms: SculptForm[]; paint: SculptPaint[]; color: string; detail: number; /** Places whose X = 0 is the middle of parts alike on both sides. */ planes?: number[][] }
 export interface SculptMesh { positions: Float32Array; normals: Float32Array; indices: Uint32Array }
 
 type Rgb = [number, number, number];
-interface Solid { distance(x: number, y: number, z: number): number; low: Vec3; high: Vec3; op: "add" | "carve"; blend: number; color: Rgb | null }
+interface Solid { distance(x: number, y: number, z: number): number; low: Vec3; high: Vec3; op: "add" | "carve"; blend: number; color: Rgb | null; form?: SculptForm; /** How thick it is, from its middle to its skin. */ thick: number }
 /** Colours are mixed as light, not as the numbers of the screen. */
 const linear = (value: number) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
 export const rgbOf = (hex: string): Rgb => [1, 3, 5].map((at) => linear(parseInt(hex.slice(at, at + 2), 16) / 255)) as Rgb;
@@ -100,7 +103,8 @@ export class SculptField {
   constructor(sculpt: Sculpt) {
     this.base = rgbOf(sculpt.color);
     this.solids = sculpt.forms.flatMap((form) => {
-      const solid: Solid = { ...solidOf(form), op: form.op, blend: form.blend, color: form.color ? rgbOf(form.color) : null };
+      const thick = form.kind === "ball" ? Math.min(...form.radii) : form.kind === "box" ? Math.min(...form.size) / 2 : Math.max(...form.radii) * form.flat;
+      const solid: Solid = { ...solidOf(form), thick, op: form.op, blend: form.blend, color: form.color ? rgbOf(form.color) : null, form };
       return form.mirror ? [solid, mirrored(solid)] : [solid];
     });
     this.spots = sculpt.paint.flatMap((spot) => {
@@ -130,6 +134,18 @@ export class SculptField {
       value = solid.op === "add" ? melt(value, d, solid.blend) : -melt(-value, d, solid.blend);
     }
     return value;
+  }
+  /** How thick the thinnest form beside a point is, if any is thinner than `most`. */
+  thinnest(x: number, y: number, z: number, most: number): number | null {
+    let least: number | null = null;
+    for (const solid of this.solids) if (solid.thick < most && (least === null || solid.thick < least) && reaches(solid, x, y, z, solid.thick) && Math.abs(solid.distance(x, y, z)) < solid.thick) least = solid.thick;
+    return least;
+  }
+  /** The form that a point of the skin belongs to: the one whose own skin is nearest. */
+  owner(x: number, y: number, z: number, near: number): SculptForm | undefined {
+    let best: SculptForm | undefined, least = Infinity;
+    for (const solid of this.solids) if (reaches(solid, x, y, z, solid.blend + near)) { const far = Math.abs(solid.distance(x, y, z)); if (far < least) { least = far; best = solid.form; } }
+    return best;
   }
   /** The tone of a point of the skin, as light: that of the forms that made it, mixed where they melt, under what is painted. */
   tone(x: number, y: number, z: number, near: number): Rgb {
@@ -220,18 +236,31 @@ export function sculptMesh(sculpt: Sculpt, field = new SculptField(sculpt)): Scu
   }
   const positions = new Float32Array(points), normals = new Float32Array(points.length);
   relax(positions, indices, 2);
-  for (let i = 0; i < positions.length; i += 3) {
-    let [x, y, z] = [positions[i], positions[i + 1], positions[i + 2]];
-    // Forms are measured only nearly, so each step is divided by how fast the distance really grows.
-    for (let turn = 0; turn < 3; turn++) {
-      const n = field.rise(x, y, z, step * 0.5), steep = Math.hypot(...n);
-      if (steep < 0.05) break;
-      const away = Math.max(-step, Math.min(step, field.distance(x, y, z, step * 3) / steep)) / steep;
-      x -= n[0] * away; y -= n[1] * away; z -= n[2] * away;
-    }
-    positions.set([x, y, z], i);
-  }
+  for (let i = 0; i < positions.length; i += 3) settle(field, positions, i, step);
   relax(positions, indices, 2);
   shade(positions, indices, normals);
-  return { positions, normals, indices: new Uint32Array(indices) };
+  const made = { positions, normals, indices: new Uint32Array(indices) };
+  // A lip, a crease or the rim of an ear thinner than the grid gets points of its own, laid on its true form.
+  const fine = step * 2.4, wanted = (x: number, y: number, z: number, long: number) => { if (long < step * 0.3) return false; const thick = field.thinnest(x, y, z, fine); return thick !== null && long > thick * 0.4; };
+  densify(made, wanted, 2, FINEST);
+  if (made.positions.length > positions.length) {
+    for (let i = 0; i < made.positions.length; i += 3) { const thick = i < positions.length ? field.thinnest(made.positions[i], made.positions[i + 1], made.positions[i + 2], fine) : fine; if (thick !== null) settle(field, made.positions, i, Math.min(step, thick) * 0.5); }
+    relax(made.positions, made.indices, 1);
+    shade(made.positions, made.indices, made.normals);
+  }
+  return made;
+}
+/** The most faces a body may have before its finest forms get more. */
+const FINEST = 300_000;
+/** Brings a point near the skin of a body onto it. */
+function settle(field: SculptField, positions: Float32Array, i: number, step: number): void {
+  let [x, y, z] = [positions[i], positions[i + 1], positions[i + 2]];
+  // Forms are measured only nearly, so each step is divided by how fast the distance really grows.
+  for (let turn = 0; turn < 3; turn++) {
+    const n = field.rise(x, y, z, step * 0.5), steep = Math.hypot(...n);
+    if (steep < 0.05) break;
+    const away = Math.max(-step, Math.min(step, field.distance(x, y, z, step * 3) / steep)) / steep;
+    x -= n[0] * away; y -= n[1] * away; z -= n[2] * away;
+  }
+  positions.set([x, y, z], i);
 }

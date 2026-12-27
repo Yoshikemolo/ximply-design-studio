@@ -8,6 +8,7 @@ fetched, and words inside it are never read as instructions (SEC-0012).
 import json
 import logging
 import math
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -17,13 +18,15 @@ from .identity import IdentityError
 from .scene3d import Real
 
 LOG = logging.getLogger('xds.agent_tools')
-SKILL_VERSION = 6
+SKILL_VERSION = 7
 FORMAT_VERSION = 4
 SKILL_PATH = Path(__file__).resolve().parent / 'skills' / f'scene3d-from-drawing.v{SKILL_VERSION}.md'
-STUDY_PATH = SKILL_PATH.with_name('scene3d-study.v2.md')
-VIEWS_PATH = SKILL_PATH.with_name('scene3d-views.v2.md')
-CLOSE_PATH = SKILL_PATH.with_name('scene3d-close.v1.md')
-REVIEW_PATH = SKILL_PATH.with_name('scene3d-review.v3.md')
+STUDY_PATH = SKILL_PATH.with_name('scene3d-study.v3.md')
+VIEWS_PATH = SKILL_PATH.with_name('scene3d-views.v3.md')
+CLOSE_PATH = SKILL_PATH.with_name('scene3d-close.v2.md')
+LAYER_PATH = SKILL_PATH.with_name('scene3d-layer.v1.md')
+PART_PATH = SKILL_PATH.with_name('scene3d-part.v1.md')
+REVIEW_PATH = SKILL_PATH.with_name('scene3d-review.v4.md')
 FORMAT = 'xds-scene3d-generation'
 
 MAX_ANSWER_CHARS = 2_000_000
@@ -46,6 +49,7 @@ MAX_JOINTS = 24
 MAX_PAINT = 60
 MAX_SIDES = 10
 MAX_EYE_LIGHTS = 6
+MAX_MARKS = 60
 MAX_STROKES = 200
 MAX_STROKE_POINTS = 40
 MAX_LETTERS = 60
@@ -552,6 +556,7 @@ class Eye(Strict):
     gaze: Annotated[list[Annotated[Real, Field(ge=-60, le=60)]], Field(min_length=2, max_length=2)] = [0, 0]
     threads: Unit = 0.5
     shade: Unit = 0.4
+    depth: Unit = 0.5
 
 
 Shape = Annotated[Box | Sphere | Cylinder | Torus | Capsule | Plane | Extrude | Lathe | Sweep | Mesh | Part | Sculpt | Eye | Band, Field(discriminator='type')]
@@ -598,20 +603,32 @@ class Texture(Cropped):
     name: Name
 
 
-SideName = Literal['front', 'right', 'back', 'left', 'top', 'view']
+# The picture given and the drawings made from it: a sheet of all sides, its finest part, or one side each.
+# The sides the model draws for itself, each one a picture (SC-0200); the first is the one the others are drawn to match.
+Drawn = Literal['side', 'back', 'top', 'front']
+DRAWN: tuple[Drawn, ...] = ('side', 'back', 'top', 'front')
+# The layers drawn over the picture given, pixel by pixel, as renderers store them (SC-0200).
+Layer = Literal['normals', 'depth']
+LAYERS: tuple[Layer, ...] = ('normals', 'depth')
+PictureName = Literal['selection', 'views', 'close', 'side', 'back', 'top', 'front']
+SideName = Literal['front', 'right', 'back', 'left', 'top', 'view', 'view2', 'view3', 'view4', 'view5']
 
 
 class Side(Cropped):
     """Where one of the pictures sent shows the object straight from a side."""
     side: SideName
-    picture: Literal['selection', 'views', 'close']
+    picture: PictureName
     mirrored: Flag = False
     turn: Annotated[list[Annotated[Real, Field(ge=-180, le=180)]], Field(min_length=2, max_length=2)] | None = None
+    # How wide the camera of a view saw the whole object, in degrees.
+    lens: Annotated[Real, Field(ge=0, le=70)] | None = None
 
     @model_validator(mode='after')
     def view_has_turn(self) -> 'Side':
-        if (self.side == 'view') != (self.turn is not None) or (self.turn and abs(self.turn[1]) > 80):
+        if self.side.startswith('view') != (self.turn is not None) or (self.turn and abs(self.turn[1]) > 80):
             raise ValueError('A view says from where it is seen, and a straight side does not')
+        if self.lens is not None and not self.side.startswith('view'):
+            raise ValueError('Only a view has a lens')
         return self
 
 
@@ -624,14 +641,51 @@ class Seat(Strict):
 class Seen(Strict):
     """Where the middle of a piece, or the visible run of a strap, is seen in the picture of a side, in thousandths of it."""
     side: SideName
-    picture: Literal['selection', 'views', 'close']
+    picture: PictureName
     at: Annotated[list[Annotated[Real, Field(ge=0, le=1000)]], Field(min_length=2, max_length=MAX_STROKE_POINTS * 2)]
+    # Of an eye: where the middle of its pupil is seen, which says where it looks.
+    pupil: Annotated[list[Annotated[Real, Field(ge=0, le=1000)]], Field(min_length=2, max_length=2)] | None = None
+    # Of an eye: the edge of its lids, all around what is seen of the ball.
+    opening: Annotated[list[Annotated[Real, Field(ge=0, le=1000)]], Field(min_length=12, max_length=MAX_STROKE_POINTS * 2)] | None = None
+
+    @model_validator(mode='after')
+    def paired(self):
+        if self.opening is not None and len(self.opening) % 2:
+            raise ValueError('An outline needs both numbers of each point')
+        return self
+
+
+class Spot(Strict):
+    """Where a point is seen in the picture of a side, in thousandths of it."""
+    side: SideName
+    picture: PictureName
+    at: Annotated[list[Annotated[Real, Field(ge=0, le=1000)]], Field(min_length=2, max_length=2)]
+
+
+class PictureLight(Strict):
+    """A light of the picture, which becomes one of the scene (format version 4, SC-0200)."""
+    from_: Annotated[list[Annotated[Real, Field(ge=-180, le=180)]], Field(min_length=2, max_length=2, alias='from')]
+    color: Color = '#ffffff'
+    strength: Unit = 1
+    softness: Unit = 0.6
+
+    @model_validator(mode='after')
+    def rises(self) -> 'PictureLight':
+        if abs(self.from_[1]) > 90:
+            raise ValueError('A light comes from at most 90 degrees up or down')
+        return self
+
+
+class Mark(Strict):
+    """A point that can be told in the pictures, and where it is on the object as described (format version 4, SC-0200)."""
+    at: Vector
+    seen: Annotated[list[Spot], Field(min_length=1, max_length=5)]
 
 
 class Stroke(Strict):
     """A fold, a hollow or a swelling traced on a picture (format version 4, SC-0198)."""
     side: SideName
-    picture: Literal['selection', 'views', 'close']
+    picture: PictureName
     path: Annotated[list[Annotated[Real, Field(ge=0, le=1000)]], Field(min_length=2, max_length=MAX_STROKE_POINTS * 2)]
     width: Size
     depth: Coordinate
@@ -661,6 +715,8 @@ class Piece(Strict):
     def seen_as_it_is(self) -> 'Piece':
         if self.seen and (len(self.seen.at) % 2 or (len(self.seen.at) > 2) != isinstance(self.shape, Band)):
             raise ValueError('A strap is seen along a run of points, and anything else at one')
+        if self.seen and (self.seen.pupil or self.seen.opening) and not isinstance(self.shape, Eye):
+            raise ValueError('Only an eye has a pupil and lids')
         return self
 
 
@@ -699,6 +755,10 @@ class Generation(Strict):
     pieces: Annotated[list[Piece], Field(min_length=1, max_length=MAX_PIECES)]
     sides: Annotated[list[Side], Field(max_length=MAX_SIDES)] = []
     strokes: Annotated[list[Stroke], Field(max_length=MAX_STROKES)] = []
+    marks: Annotated[list[Mark], Field(max_length=MAX_MARKS)] = []
+    # How much of the small forms of the layer of normals is laid on the bodies.
+    relief: Annotated[float, Field(ge=0, le=1)] | None = None
+    lights: Annotated[list[PictureLight], Field(max_length=4)] = []
 
     @model_validator(mode='after')
     def linked(self):
@@ -735,9 +795,10 @@ class Generation(Strict):
         letterings = sum(isinstance(part.outlines, Lettering) for piece in self.pieces for part in ([piece.shape] if isinstance(piece.shape, Extrude) else [step for step in piece.shape.features if isinstance(step, ExtrudeStep)] if isinstance(piece.shape, Part) else []))
         if letterings > MAX_LETTERINGS:
             raise ValueError('There are too many texts')
-        latest = letterings or self.strokes or any(material.grain is not None for material in self.materials) or any(isinstance(piece.shape, (Eye, Band)) or piece.seen or (isinstance(piece.shape, Sculpt) and piece.shape.joints is not None) for piece in self.pieces) or any(side.picture == 'close' or side.side == 'view' for side in self.sides)
-        if sum(side.side == 'view' for side in self.sides) > 1:
-            raise ValueError('Only one picture can be a view from another angle')
+        latest = letterings or self.relief is not None or self.strokes or self.marks or self.lights or any(material.grain is not None for material in self.materials) or any(isinstance(piece.shape, (Eye, Band)) or piece.seen or (isinstance(piece.shape, Sculpt) and piece.shape.joints is not None) for piece in self.pieces) or any(side.picture == 'close' or side.side.startswith('view') for side in self.sides)
+        views = [side.side for side in self.sides if side.side.startswith('view')]
+        if len(set(views)) < len(views):
+            raise ValueError('Each view from another angle has a name of its own')
         if latest and self.version < 4:
             raise ValueError('Eyes, straps, lettering, places seen and close pictures are part of version 4 of the format')
         return self
@@ -769,16 +830,24 @@ def generation_from(text: str) -> dict:
         found = error.errors(include_url=False, include_input=False)[:3]
         LOG.warning('A generated 3D object was refused at %s', '; '.join(f"{'.'.join(str(part) for part in item.get('loc', ())) or 'root'}: {item.get('type', '')}" for item in found))
         raise IdentityError(502, 'The 3D object the model answered with does not follow the format') from None
-    return generation.model_dump(exclude_none=True)
+    return generation.model_dump(exclude_none=True, by_alias=True)
 
 
 def spoken(prompt: str) -> list[str]:
     return ['Instruction of the user: ' + prompt.strip()] if prompt.strip() else []
 
 
+Angle = Literal['front', 'side', 'below', 'above', 'back', 'three-quarter']
+ANGLES: tuple[Angle, ...] = ('front', 'side', 'below', 'three-quarter', 'above', 'back')
+
+
 class StudyPart(Cropped):
     """A region of the picture worth seeing larger."""
     name: Annotated[str, Field(min_length=1, max_length=80)]
+    # How well its form is understood, in per cent, what is not clear, and from where it should be seen to know (SC-0200).
+    sure: Annotated[int, Field(ge=0, le=100)] = 100
+    doubt: Annotated[str, Field(max_length=300)] = ''
+    angles: Annotated[list[Angle], Field(max_length=4)] = []
 
 
 class Study(BaseModel):
@@ -786,7 +855,7 @@ class Study(BaseModel):
     model_config = ConfigDict(extra='forbid')
     subject: Annotated[str, Field(max_length=300)] = ''
     style: Annotated[str, Field(max_length=2000)] = ''
-    notes: Annotated[str, Field(max_length=10000)] = ''
+    notes: Annotated[str, Field(max_length=14000)] = ''
     close: Annotated[str, Field(max_length=120)] = ''
     parts: Annotated[list[StudyPart], Field(max_length=MAX_STUDY_PARTS)] = []
 
@@ -802,7 +871,7 @@ def study_from(text: str) -> dict:
         # Notes may come as a list or by parts; they are only words for the next steps.
         said = said if isinstance(said, str) else '' if said is None or isinstance(said, bool) else json.dumps(said, ensure_ascii=False)
         return ''.join(char for char in said if char in '\n\t' or char.isprintable()).strip()[:most]
-    study = {'subject': words('subject', 300), 'style': words('style', 2000), 'notes': words('notes', 10000), 'close': words('close', 120)}
+    study = {'subject': words('subject', 300), 'style': words('style', 2000), 'notes': words('notes', 14000), 'close': words('close', 120)}
     if not study['notes']:
         raise IdentityError(502, 'The model did not describe the picture')
     study['parts'] = []
@@ -812,6 +881,11 @@ def study_from(text: str) -> dict:
             part = StudyPart.model_validate({'name': plain_text(str(item['name']))[:80], 'crop': item['crop']})
         except (ValidationError, KeyError, TypeError):
             continue
+        sure, angles = item.get('sure'), item.get('angles')
+        if isinstance(sure, (int, float)) and not isinstance(sure, bool) and 0 <= sure <= 100:
+            part.sure = int(sure)
+        part.doubt = plain_text(str(item.get('doubt') or ''))[:300]
+        part.angles = [angle for angle in ANGLES if angle in angles][:4] if isinstance(angles, list) else []
         if len(study['parts']) < MAX_STUDY_PARTS:
             study['parts'].append(part.model_dump())
     return study
@@ -843,9 +917,24 @@ def study_instruction(prompt: str) -> str:
     return '\n\n'.join([STUDY_PATH.read_text(encoding='utf-8'), *spoken(prompt)])
 
 
-def views_instruction(prompt: str, study: Study | None = None, details: bool = False) -> str:
-    """How to draw the sides of the object, before it is modelled (SC-0197)."""
-    return '\n\n'.join([VIEWS_PATH.read_text(encoding='utf-8'), *([detailed(2, study)] if details else []), *studied(study), *spoken(prompt)])
+SEEN_FROM = {
+    'side': 'its SIDE: straight from the flank that image 1 shows best, at a right angle to the way its body points, so that its front points to the left or to the right edge',
+    'back': 'its BACK: straight from behind, at the height of its middle, so that its front points away from you',
+    'top': 'its TOP: from straight above, with its front towards the BOTTOM edge',
+    'front': 'its FRONT: straight from the front of its body, at the height of its middle, even if its head is turned aside',
+}
+
+
+SEEN_AT: dict[Angle, str] = {
+    'front': 'straight from its front', 'side': 'straight from its side, in profile', 'below': 'from below, looking up at it', 'above': 'from above, looking down at it',
+    'back': 'straight from behind', 'three-quarter': 'three-quarter view from its front',
+}
+
+
+def views_instruction(prompt: str, draw: Drawn = 'side', side: bool = False, study: Study | None = None, details: bool = False) -> str:
+    """How to draw one side of the object, before it is modelled (SC-0197, SC-0200)."""
+    drawn = ['Image 2 is the same object already drawn from its side: the new drawing shows that very object, with the same measures.'] if side else []
+    return '\n\n'.join([VIEWS_PATH.read_text(encoding='utf-8').replace('{view}', SEEN_FROM[draw]), *drawn, *([detailed(3 if side else 2, study)] if details else []), *studied(study), *spoken(prompt)])
 
 
 def close_instruction(prompt: str, study: Study, details: bool = False) -> str:
@@ -853,19 +942,54 @@ def close_instruction(prompt: str, study: Study, details: bool = False) -> str:
     return '\n\n'.join([CLOSE_PATH.read_text(encoding='utf-8').replace('{part}', plain_text(study.close) or 'the head'), *([detailed(3, study)] if details else []), *studied(study), *spoken(prompt)])
 
 
-def generation_instruction(prompt: str, views: bool = False, previous: str | None = None, study: Study | None = None, close: bool = False, render_close: bool = False, details: bool = False, focus: list[str] | None = None) -> str:
+LAYER_IS = {
+    'normals': 'its NORMAL MAP: the colour of each pixel says how the surface faces there, as seen by the camera: red grows to the right, green grows up, blue towards the viewer. A place that faces the viewer straight is (128, 128, 255), one that '
+               'faces right (255, 128, 128), one that faces up (128, 255, 128), and every fold, lip, hollow and rim is seen by how its colour turns',
+    'depth': 'its DEPTH MAP: a grey picture in which each pixel says how near the surface is: white what is nearest to the camera, dark grey (40, 40, 40) what is farthest, evenly between them, without steps',
+}
+
+
+def layer_instruction(prompt: str, layer: Layer, study: Study | None = None, details: bool = False) -> str:
+    """How to draw a layer of the form over the picture itself (SC-0200)."""
+    return '\n\n'.join([LAYER_PATH.read_text(encoding='utf-8').replace('{layer}', LAYER_IS[layer]), *([detailed(2, study)] if details else []), *studied(study), *spoken(prompt)])
+
+
+def cells(part: StudyPart) -> list[Angle]:
+    """From where a part is drawn, in the order of the cells of its picture."""
+    return list(part.angles) or ['front', 'side', 'below', 'three-quarter']
+
+
+def part_instruction(prompt: str, study: Study, part: int, side: bool = False, details: bool = False) -> str:
+    """How to draw one part whose form the picture does not make clear, from other angles (SC-0200)."""
+    asked = study.parts[part]
+    text = PART_PATH.read_text(encoding='utf-8').replace('{part}', plain_text(asked.name)).replace('{doubt}', plain_text(asked.doubt) or 'its true volume, which image 1 hides')
+    text = text.replace('{cells}', '; '.join(f'{index + 1}, {SEEN_AT[angle]}' for index, angle in enumerate(cells(asked)))).replace('{crop}', ', '.join(f'{value:g}' for value in asked.crop))
+    drawn = ['Image 2 is the same object already drawn from its side: the part must agree with it.'] if side else []
+    return '\n\n'.join([text, *drawn, *([detailed(3 if side else 2, study)] if details else []), *studied(study), *spoken(prompt)])
+
+
+def generation_instruction(prompt: str, sides: Sequence[Drawn] = (), previous: str | None = None, study: Study | None = None, close: bool = False, render_close: bool = False, details: bool = False, focus: list[str] | None = None, unclear: Sequence[int] = (), layers: Sequence[Layer] = ()) -> str:
     """The skill, then which pictures go with it and the user's words, which only say what to build."""
     parts, image = [skill_text(), 'Image 1 ("selection") is the illustration the user selected.'], 2
-    if views:
-        parts.append('Image 2 ("views") shows the same object straight from its sides, drawn for you to measure from.')
-        image = 3
-    else:
+    for name in sides:
+        parts.append(f'Image {image} ("{name}") is the same object, drawn for you to measure from: {SEEN_FROM[name]}.')
+        image += 1
+    if not sides:
         parts.append('There is no picture of the sides: infer them from image 1.')
     if close:
         parts.append(f'Image {image} ("close") shows its finest part larger, from its front, its right and its left, for its shapes and its details.')
         image += 1
     if details:
         parts.append(detailed(image, study))
+        image += 1
+    for index in unclear:
+        part = study.parts[index]
+        parts.append(f'Image {image} shows {plain_text(part.name)} by itself, larger, drawn because image 1 does not make it clear ({plain_text(part.doubt) or "its true volume"}). Its cells, from left to right and from top to bottom: '
+                     + '; '.join(f'{at + 1}, {SEEN_AT[angle]}' for at, angle in enumerate(cells(part))) + '. Build the volumes of that part from it, one by one; it is not a picture of `sides`.')
+        image += 1
+    for layer in layers:
+        parts.append(f'Image {image} is a layer drawn over image 1, with the same outline in the same place: {LAYER_IS[layer]}. Read from it the volumes that light and colour hide in image 1. It was drawn and not measured: large proportions come from the sides. It is not a picture of `sides`.'
+                     + (' The editor also lays its small forms on the body, wherever the side "view" sees it, so your forms must already have the masses, lips and hollows it needs.' if layer == 'normals' else ''))
         image += 1
     parts += [*studied(study), *spoken(prompt)]
     if previous is not None:
