@@ -21,7 +21,7 @@ export function seatPieces(generation: Generation, placesOf: (generation: Genera
     fields.set(target.id, field);
     if (!back || !home) continue;
     const toBody = multiply4(back, own), toPiece = multiply4(home, body), { sink } = piece.seat;
-    if (piece.shape?.type === "sweep") {
+    if (piece.shape?.type === "sweep" || piece.shape?.type === "band") {
       const path: number[] = [];
       for (let i = 0; i < piece.shape.path.length; i += 3) path.push(...moved(toPiece, onSkin(field, moved(toBody, piece.shape.path.slice(i, i + 3) as Vec3), sink)));
       pieces[index] = { ...piece, shape: { ...piece.shape, path } };
@@ -30,6 +30,28 @@ export function seatPieces(generation: Generation, placesOf: (generation: Genera
       const by: Vec3 = [to[0] - from[0], to[1] - from[1], to[2] - from[2]], step = parent ? moved(parent, by, 0) : by;
       pieces[index] = { ...piece, position: piece.position.map((value, axis) => value + step[axis]) as Vec3 };
     }
+  }
+  return { ...generation, pieces };
+}
+/**
+ * Puts pieces where they are told, in the axes of the object: `targets` says where the insertion
+ * point of a piece goes, `paths` where the points of a sweep go. Every other piece stays where it is,
+ * even if what it hangs from moves.
+ */
+export function placePieces(generation: Generation, placesOf: (generation: Generation) => (piece: string) => number[], targets: ReadonlyMap<string, Vec3>, paths: ReadonlyMap<string, ArrayLike<number>>): Generation {
+  const pieces = [...generation.pieces], byId = new Map(pieces.map((piece, index) => [piece.id, index])), first = placesOf(generation);
+  const depth = (piece: GeneratedPiece): number => (piece.parent === null ? 0 : 1 + depth(pieces[byId.get(piece.parent)!]));
+  const wanted = new Map(pieces.map((piece) => [piece.id, targets.get(piece.id) ?? moved(first(piece.id), piece.pivot)]));
+  let place = first;
+  for (const { id } of [...pieces].sort((a, b) => depth(a) - depth(b))) {
+    const index = byId.get(id)!, piece = pieces[index], to = wanted.get(id)!, from = moved(place(id), piece.pivot), by: Vec3 = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    if (Math.hypot(...by) > 1e-7) {
+      const parent = piece.parent === null ? null : invert4(place(piece.parent)), step = parent ? moved(parent, by, 0) : by;
+      pieces[index] = { ...piece, position: piece.position.map((value, axis) => value + step[axis]) as Vec3 };
+      place = placesOf({ ...generation, pieces });
+    }
+    const path = paths.get(id), home = path && invert4(place(id));
+    if (home && (piece.shape?.type === "sweep" || piece.shape?.type === "band")) pieces[index] = { ...pieces[index], shape: { ...piece.shape, path: Array.from({ length: path!.length / 3 }, (_, i) => moved(home, [path![i * 3], path![i * 3 + 1], path![i * 3 + 2]])).flat() } };
   }
   return { ...generation, pieces };
 }

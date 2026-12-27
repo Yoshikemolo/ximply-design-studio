@@ -17,11 +17,13 @@ from .identity import IdentityError
 from .scene3d import Real
 
 LOG = logging.getLogger('xds.agent_tools')
-SKILL_VERSION = 4
-FORMAT_VERSION = 3
+SKILL_VERSION = 5
+FORMAT_VERSION = 4
 SKILL_PATH = Path(__file__).resolve().parent / 'skills' / f'scene3d-from-drawing.v{SKILL_VERSION}.md'
-VIEWS_PATH = SKILL_PATH.with_name('scene3d-views.v1.md')
-REVIEW_PATH = SKILL_PATH.with_name('scene3d-review.v1.md')
+STUDY_PATH = SKILL_PATH.with_name('scene3d-study.v1.md')
+VIEWS_PATH = SKILL_PATH.with_name('scene3d-views.v2.md')
+CLOSE_PATH = SKILL_PATH.with_name('scene3d-close.v1.md')
+REVIEW_PATH = SKILL_PATH.with_name('scene3d-review.v2.md')
 FORMAT = 'xds-scene3d-generation'
 
 MAX_ANSWER_CHARS = 2_000_000
@@ -40,8 +42,13 @@ MAX_PARTS = 24
 MAX_SCULPTS = 40
 MAX_FORMS = 160
 MAX_LIMB_POINTS = 40
+MAX_JOINTS = 24
 MAX_PAINT = 60
-MAX_SIDES = 6
+MAX_SIDES = 10
+MAX_EYE_LIGHTS = 6
+MAX_LETTERS = 60
+MAX_LETTERINGS = 40
+MAX_STUDY_PARTS = 9
 MAX_FEATURES = 40
 MAX_SECTIONS = 20
 MAX_PICKED = 200
@@ -151,9 +158,26 @@ class Outline(Strict):
     holes: Annotated[list[points(2, 3, MAX_OUTLINE_POINTS)], Field(max_length=MAX_HOLES)] = []
 
 
+def spoken_words(value: str) -> str:
+    text = plain_text(value)
+    if not 1 <= len(text) <= MAX_LETTERS:
+        raise ValueError(f'A text of 1 to {MAX_LETTERS} characters is expected')
+    return text
+
+
+class Lettering(Strict):
+    """Words the editor makes as real letters (format version 4, SC-0198), in place of outlines."""
+    text: Annotated[str, Field(strict=True), AfterValidator(spoken_words)]
+    height: Size
+    width: Size | None = None
+    font: Literal['sans', 'serif', 'mono'] = 'sans'
+    bold: Flag = True
+    italic: Flag = False
+
+
 class Extrude(Strict):
     type: Literal['extrude']
-    outlines: Annotated[list[Outline], Field(min_length=1, max_length=MAX_OUTLINES)]
+    outlines: Annotated[list[Outline], Field(min_length=1, max_length=MAX_OUTLINES)] | Lettering
     depth: Size
     bevel: Extent = 0
 
@@ -175,6 +199,16 @@ class Sweep(Strict):
     path: points(3, 2, MAX_PATH_POINTS)
     radius: Size
     closed: Flag = False
+
+
+class Band(Strict):
+    """A flat strap that lies on what it goes round (format version 4, SC-0198)."""
+    type: Literal['band']
+    path: points(3, 3, MAX_PATH_POINTS)
+    width: Size
+    thickness: Size
+    closed: Flag = False
+    round: Unit = 0.6
 
 
 class Mesh(Strict):
@@ -243,7 +277,7 @@ class FeatureBase(Strict):
 class ExtrudeStep(FeatureBase):
     type: Literal['extrude']
     plane: SketchPlaneRef
-    outlines: Outlines
+    outlines: Outlines | Lettering
     depth: Size
     back: Extent = 0
     symmetric: Flag = False
@@ -391,6 +425,8 @@ class Part(Strict):
 
 
 def step_points(step: BaseModel) -> int:
+    if isinstance(step, ExtrudeStep) and isinstance(step.outlines, Lettering):
+        return len(step.outlines.text)
     if isinstance(step, (ExtrudeStep, RevolveStep)):
         return sum(len(outline.points) // 2 + sum(len(hole) // 2 for hole in outline.holes) for outline in step.outlines)
     if isinstance(step, LoftStep):
@@ -403,6 +439,7 @@ def step_points(step: BaseModel) -> int:
 
 
 class FormBase(Strict):
+    joint: Ident | None = None
     op: Literal['add', 'carve'] = 'add'
     blend: Extent = 0
     mirror: Flag = False
@@ -440,7 +477,16 @@ class LimbForm(FormBase):
         return self
 
 
+class Joint(Strict):
+    """Where a part of a body turns (SC-0198): its forms are written straight, in the axes of the joint."""
+    id: Ident
+    at: Vector
+    rotation: Turn = [0, 0, 0]
+    on: Ident | None = None
+
+
 class Paint(Strict):
+    joint: Ident | None = None
     at: Vector
     radii: Scale
     color: Color
@@ -456,15 +502,57 @@ class Sculpt(Strict):
     detail: Annotated[Real, Field(ge=24, le=160)] = 100
     forms: Annotated[list[Annotated[BallForm | BoxForm | LimbForm, Field(discriminator='kind')]], Field(min_length=1, max_length=MAX_FORMS)]
     paint: Annotated[list[Paint], Field(max_length=MAX_PAINT)] = []
+    joints: Annotated[list[Joint], Field(max_length=MAX_JOINTS)] | None = None
 
     @model_validator(mode='after')
     def solid(self):
         if all(form.op == 'carve' for form in self.forms):
             raise ValueError('A body needs a form that adds')
+        known: set[str] = set()
+        for joint in self.joints or []:
+            if joint.id in known or (joint.on is not None and joint.on not in known):
+                raise ValueError('A joint needs its own name and hangs from an earlier one')
+            known.add(joint.id)
+        if any(item.joint is not None and item.joint not in known for item in [*self.forms, *self.paint]):
+            raise ValueError('This joint does not exist')
         return self
 
 
-Shape = Annotated[Box | Sphere | Cylinder | Torus | Capsule | Plane | Extrude | Lathe | Sweep | Mesh | Part | Sculpt, Field(discriminator='type')]
+EyePart = Annotated[Real, Field(ge=0.05, le=0.98)]
+
+
+class Iris(Strict):
+    color: Color
+    size: EyePart = 0.55
+    inner: Color | None = None
+    ring: Color = '#1a1210'
+
+
+class Pupil(Strict):
+    size: EyePart = 0.45
+    color: Color = '#050404'
+    shape: Literal['round', 'slit', 'bar'] = 'round'
+
+
+class EyeLight(Strict):
+    at: Annotated[list[Annotated[Real, Field(ge=-3, le=3)]], Field(min_length=2, max_length=2)]
+    size: Annotated[Real, Field(ge=0.01, le=1)]
+
+
+class Eye(Strict):
+    """An eye of one piece (format version 4, SC-0198): iris, pupil and lights are painted on it."""
+    type: Literal['eye']
+    radius: Size
+    white: Color = '#f4f1ec'
+    iris: Iris
+    pupil: Pupil = Pupil()
+    lights: Annotated[list[EyeLight], Field(max_length=MAX_EYE_LIGHTS)] = []
+    gaze: Annotated[list[Annotated[Real, Field(ge=-60, le=60)]], Field(min_length=2, max_length=2)] = [0, 0]
+    threads: Unit = 0.5
+    shade: Unit = 0.4
+
+
+Shape = Annotated[Box | Sphere | Cylinder | Torus | Capsule | Plane | Extrude | Lathe | Sweep | Mesh | Part | Sculpt | Eye | Band, Field(discriminator='type')]
 
 
 class Material(Strict):
@@ -500,10 +588,13 @@ class Texture(Cropped):
     name: Name
 
 
+SideName = Literal['front', 'right', 'back', 'left', 'top']
+
+
 class Side(Cropped):
     """Where one of the pictures sent shows the object straight from a side."""
-    side: Literal['front', 'right', 'back', 'left', 'top']
-    picture: Literal['selection', 'views']
+    side: SideName
+    picture: Literal['selection', 'views', 'close']
     mirrored: Flag = False
 
 
@@ -511,6 +602,13 @@ class Seat(Strict):
     """The sculpted body a piece lies on, and how deep below its skin."""
     on: Ident
     sink: Coordinate = 0
+
+
+class Seen(Strict):
+    """Where the middle of a piece is seen in the picture of a side, in thousandths of that picture."""
+    side: SideName
+    picture: Literal['selection', 'views', 'close']
+    at: Annotated[list[Annotated[Real, Field(ge=0, le=1000)]], Field(min_length=2, max_length=2)]
 
 
 class Piece(Strict):
@@ -525,15 +623,18 @@ class Piece(Strict):
     smooth: Flag | None = None
     shape: Shape | None = None
     seat: Seat | None = None
+    seen: Seen | None = None
 
 
 def shape_points(shape: BaseModel | None) -> int:
     """How many points a shape carries, which bounds the work of building it."""
+    if isinstance(shape, Extrude) and isinstance(shape.outlines, Lettering):
+        return len(shape.outlines.text)
     if isinstance(shape, Extrude):
         return sum(len(outline.points) // 2 + sum(len(hole) // 2 for hole in outline.holes) for outline in shape.outlines)
     if isinstance(shape, Lathe):
         return len(shape.profile) // 2
-    if isinstance(shape, Sweep):
+    if isinstance(shape, (Sweep, Band)):
         return len(shape.path) // 3
     if isinstance(shape, Mesh):
         return len(shape.positions) // 3 + len(shape.indices) // 3
@@ -592,6 +693,12 @@ class Generation(Strict):
         newer = sculpts or self.sides or any(material.model_fields_set & {'projected', 'relief', 'ready'} for material in self.materials)
         if sculpts > MAX_SCULPTS or (newer and self.version < 3):
             raise ValueError(f'At most {MAX_SCULPTS} pieces can be sculpted bodies, and only in version 3 of the format')
+        letterings = sum(isinstance(part.outlines, Lettering) for piece in self.pieces for part in ([piece.shape] if isinstance(piece.shape, Extrude) else [step for step in piece.shape.features if isinstance(step, ExtrudeStep)] if isinstance(piece.shape, Part) else []))
+        if letterings > MAX_LETTERINGS:
+            raise ValueError('There are too many texts')
+        latest = letterings or any(isinstance(piece.shape, (Eye, Band)) or piece.seen or (isinstance(piece.shape, Sculpt) and piece.shape.joints is not None) for piece in self.pieces) or any(side.picture == 'close' for side in self.sides)
+        if latest and self.version < 4:
+            raise ValueError('Eyes, straps, lettering, places seen and close pictures are part of version 4 of the format')
         return self
 
 
@@ -611,6 +718,9 @@ def json_object(text: str) -> object:
 def generation_from(text: str) -> dict:
     """A validated generation from the text of a model, as plain data for the editor."""
     value = json_object(text)
+    if value == {'done': True}:
+        # Only a review may say this: that nothing is left to correct (SC-0198).
+        return {'done': True}
     try:
         generation = Generation.model_validate(value)
     except ValidationError as error:
@@ -625,19 +735,103 @@ def spoken(prompt: str) -> list[str]:
     return ['Instruction of the user: ' + prompt.strip()] if prompt.strip() else []
 
 
-def views_instruction(prompt: str) -> str:
+class StudyPart(Cropped):
+    """A region of the picture worth seeing larger."""
+    name: Annotated[str, Field(min_length=1, max_length=80)]
+
+
+class Study(BaseModel):
+    """What the model wrote about the picture before building (SC-0198). It comes back from the editor, so it is bounded again."""
+    model_config = ConfigDict(extra='forbid')
+    subject: Annotated[str, Field(max_length=300)] = ''
+    style: Annotated[str, Field(max_length=2000)] = ''
+    notes: Annotated[str, Field(max_length=10000)] = ''
+    close: Annotated[str, Field(max_length=120)] = ''
+    parts: Annotated[list[StudyPart], Field(max_length=MAX_STUDY_PARTS)] = []
+
+
+def study_from(text: str) -> dict:
+    """The study of a picture, reduced to bounded texts."""
+    value = json_object(text)
+    if not isinstance(value, dict):
+        raise IdentityError(502, 'The model did not describe the picture')
+
+    def words(name: str, most: int) -> str:
+        said = value.get(name)
+        # Notes may come as a list or by parts; they are only words for the next steps.
+        said = said if isinstance(said, str) else '' if said is None or isinstance(said, bool) else json.dumps(said, ensure_ascii=False)
+        return ''.join(char for char in said if char in '\n\t' or char.isprintable()).strip()[:most]
+    study = {'subject': words('subject', 300), 'style': words('style', 2000), 'notes': words('notes', 10000), 'close': words('close', 120)}
+    if not study['notes']:
+        raise IdentityError(502, 'The model did not describe the picture')
+    study['parts'] = []
+    for item in value['parts'] if isinstance(value.get('parts'), list) else []:
+        # A region that cannot be read is only one picture less.
+        try:
+            part = StudyPart.model_validate({'name': plain_text(str(item['name']))[:80], 'crop': item['crop']})
+        except (ValidationError, KeyError, TypeError):
+            continue
+        if len(study['parts']) < MAX_STUDY_PARTS:
+            study['parts'].append(part.model_dump())
+    return study
+
+
+def studied(study: Study | None) -> list[str]:
+    if study is None or not (study.subject or study.style or study.notes):
+        return []
+    return [f'Your own study of image 1, made before this step. Keep to it, and trust the image where they differ.\n\nSubject: {study.subject}\n\nStyle: {study.style}\n\n{study.notes}']
+
+
+def detailed(image: int, study: Study | None) -> str:
+    """What the sheet of details of the picture shows, cell by cell."""
+    names = '; '.join(f'{index + 1}, {plain_text(part.name)}' for index, part in enumerate(study.parts if study else []))
+    return (f'Image {image} ("details") shows parts of image 1 larger, in cells from left to right and from top to bottom: {names or "its finest parts"}. '
+            'Look at each one before you make that part: its true form, thickness, edges, material and every letter are there.')
+
+
+FOCUS = {
+    'whole': 'THE WHOLE: silhouette from every side, pose, weight on the ground, and the form and volume of the trunk or main mass: its bulges, waist, muscles or panels, and how each part grows out of it.',
+    'main': 'THE MAIN PART (the head and face, or what the eye goes to first): each feature by itself, with its form, size, tilt, thickness, folds and rims.',
+    'ends': 'THE ENDS: every limb with its joints, every hand, foot, paw or hoof with each of its fingers or toes, nails and pads, tail, wings, handles, legs of furniture, tips. None may be a plain lump or tube.',
+    'fittings': 'WHAT IT WEARS, CARRIES OR IS FITTED WITH: straps, buckles, rings, tags, clothes, seams, screws, buttons, and every lettering. Each one built as the real thing is, with its thickness and fastening, and every letter right.',
+}
+
+
+def study_instruction(prompt: str) -> str:
+    """How to look at the picture before anything is drawn or built (SC-0198)."""
+    return '\n\n'.join([STUDY_PATH.read_text(encoding='utf-8'), *spoken(prompt)])
+
+
+def views_instruction(prompt: str, study: Study | None = None, details: bool = False) -> str:
     """How to draw the sides of the object, before it is modelled (SC-0197)."""
-    return '\n\n'.join([VIEWS_PATH.read_text(encoding='utf-8'), *spoken(prompt)])
+    return '\n\n'.join([VIEWS_PATH.read_text(encoding='utf-8'), *([detailed(2, study)] if details else []), *studied(study), *spoken(prompt)])
 
 
-def generation_instruction(prompt: str, views: bool = False, previous: str | None = None) -> str:
+def close_instruction(prompt: str, study: Study, details: bool = False) -> str:
+    """How to draw the part that needs the most detail, larger (SC-0198)."""
+    return '\n\n'.join([CLOSE_PATH.read_text(encoding='utf-8').replace('{part}', plain_text(study.close) or 'the head'), *([detailed(3, study)] if details else []), *studied(study), *spoken(prompt)])
+
+
+def generation_instruction(prompt: str, views: bool = False, previous: str | None = None, study: Study | None = None, close: bool = False, render_close: bool = False, details: bool = False, focus: list[str] | None = None) -> str:
     """The skill, then which pictures go with it and the user's words, which only say what to build."""
-    parts = [skill_text(), 'Image 1 ("selection") is the illustration the user selected.']
+    parts, image = [skill_text(), 'Image 1 ("selection") is the illustration the user selected.'], 2
     if views:
         parts.append('Image 2 ("views") shows the same object straight from its sides, drawn for you to measure from.')
+        image = 3
     else:
         parts.append('There is no picture of the sides: infer them from image 1.')
-    parts += spoken(prompt)
+    if close:
+        parts.append(f'Image {image} ("close") shows its finest part larger, from its front, its right and its left, for its shapes and its details.')
+        image += 1
+    if details:
+        parts.append(detailed(image, study))
+        image += 1
+    parts += [*studied(study), *spoken(prompt)]
     if previous is not None:
-        parts += [REVIEW_PATH.read_text(encoding='utf-8').replace('{image}', 'Image 3' if views else 'Image 2'), 'Your previous answer:\n' + previous]
+        parts.append(REVIEW_PATH.read_text(encoding='utf-8').replace('{image}', f'Image {image}'))
+        if render_close:
+            parts.append(f'Image {image + 1} shows the same result from close, where this review looks: its part from its sides, and each fitted piece by itself, facing it. Compare it with the reference feature by feature.')
+        if focus:
+            parts.append('This review looks at one thing above all; the others have their own. Take each part of it in turn, compare it with the reference, and rebuild it with more forms if it is too simple:\n- ' + '\n- '.join(FOCUS[name] for name in focus))
+        parts.append('Your previous answer:\n' + previous)
     return '\n\n'.join(parts)

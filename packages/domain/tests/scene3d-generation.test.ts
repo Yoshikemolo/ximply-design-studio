@@ -5,7 +5,7 @@ import { emptyScene, newMaterial, newNode, validFeatures, validScene, type Scene
 import { packNumbers, unpackFloats, unpackIndices } from '../src/space3d';
 import type { Feature3D } from '../src/part3d';
 import { READY_MATERIALS } from '../src/material-library';
-import { seatPieces } from '../src/seat3d';
+import { placePieces, seatPieces } from '../src/seat3d';
 
 /** SC-0174: the format of Generate 3D object from selection, read strictly and turned into pieces of a scene. */
 const skill = readFileSync(new URL('../../../services/api/src/skills/scene3d-from-drawing.v3.md', import.meta.url), 'utf8');
@@ -36,7 +36,7 @@ describe('the skill and the domain agree', () => {
 });
 
 describe('version 3: sculpted bodies', () => {
-  const now = readFileSync(new URL('../../../services/api/src/skills/scene3d-from-drawing.v4.md', import.meta.url), 'utf8');
+  const now = readFileSync(new URL('../../../services/api/src/skills/scene3d-from-drawing.v5.md', import.meta.url), 'utf8');
   const bird = (): Record<string, any> => { const text = now.split('## Example')[1].split('## What to take from the user')[0]; return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)); };
   const limb = { kind: 'limb', path: [0, 0, 0, 0, 1, 0], radii: [0.2, 0.2] }, body = { type: 'sculpt', color: '#ffffff', forms: [limb] };
   const third = (piece: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ ...minimal(piece), version: 3, ...extra });
@@ -52,7 +52,9 @@ describe('version 3: sculpted bodies', () => {
     expect(shape.forms[1]).toEqual({ kind: 'ball', at: [0, 0.06, 0.05], radii: [0.026, 0.025, 0.028], rotation: [0, 0, 0], op: 'add', blend: 0.015, mirror: false });
     expect(shape.forms[0]).toMatchObject({ flat: 1, facing: [0, 0, 1], blend: 0 });
     expect(generation.sides[0]).toEqual({ side: 'front', picture: 'views', crop: [80, 60, 170, 400], mirrored: false });
-    expect(generation.pieces.find((piece) => piece.id === 'eye-left')!.seat).toEqual({ on: 'body', sink: 0.001 });
+    expect(generation.pieces.find((piece) => piece.id === 'eye-left')!.seat).toEqual({ on: 'body', sink: 0.0028 });
+    const before = readFileSync(new URL('../../../services/api/src/skills/scene3d-from-drawing.v4.md', import.meta.url), 'utf8').split('## Example')[1].split('## What to take from the user')[0];
+    expect(parseGeneration(JSON.parse(before.slice(before.indexOf('{'), before.lastIndexOf('}') + 1))).version).toBe(3);
   });
   it('refuses what an earlier version does not have, and values out of bounds', () => {
     expect(parseGeneration(third({ shape: body })).pieces[0].shape?.type).toBe('sculpt');
@@ -87,6 +89,44 @@ describe('version 3: sculpted bodies', () => {
   });
 });
 
+describe('version 4: eyes of one piece and places seen', () => {
+  const fourth = (piece: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ ...minimal(piece), version: 4, ...extra }), eye = { type: 'eye', radius: 0.02, iris: { color: '#6a4020' } }, seen = { side: 'front', picture: 'close', at: [400, 300] };
+  it('reads an eye with its defaults and refuses what is out of bounds or of an earlier version', () => {
+    expect(parseGeneration(fourth({ shape: eye, seen })).pieces[0]).toMatchObject({ seen, shape: { type: 'eye', radius: 0.02, white: '#f4f1ec', iris: { size: 0.55, color: '#6a4020', inner: '#6a4020', ring: '#1a1210' }, pupil: { size: 0.45, color: '#050404', shape: 'round' }, lights: [], gaze: [0, 0], threads: 0.5, shade: 0.4 } });
+    for (const old of [minimal({ shape: eye }), minimal({ seen }), { ...minimal(), sides: [{ side: 'front', picture: 'close', crop: [0, 0, 9, 9] }] }]) refused({ ...old, version: 3 });
+    for (const wrong of [{ radius: 0 }, { iris: {} }, { iris: { color: '#6a4020', size: 2 } }, { pupil: { shape: 'star' } }, { lights: [{ at: [0, 0] }] }, { lights: Array(7).fill({ at: [0, 0], size: 0.1 }) }, { gaze: [90, 0] }, { url: 'x' }]) refused(fourth({ shape: { ...eye, ...wrong } }));
+    for (const wrong of [{ at: [1200, 0] }, { picture: 'web' }, { side: 'below' }]) refused(fourth({ seen: { ...seen, ...wrong } }));
+  });
+  it('reads straps and texts, whose letters are filled in later in the very same list', () => {
+    const words = { text: ' Nº\t7 ', height: 0.01 }, band = { type: 'band', path: [0, 0, 0, 1, 0, 0, 1, 0, 1], width: 0.02, thickness: 0.003 };
+    expect(parseGeneration(fourth({ shape: band })).pieces[0].shape).toEqual({ ...band, closed: false, round: 0.6 });
+    const plate = { type: 'part', features: [{ id: 'a', type: 'extrude', plane: 'front', outlines: words, depth: 0.001 }] }, read = parseGeneration(fourth({ shape: plate })), [lettering] = read.letterings;
+    expect(lettering).toMatchObject({ text: 'Nº 7', height: 0.01, font: 'sans', bold: true, italic: false });
+    expect((read.pieces[0].shape as unknown as { features: { profile: unknown }[] }).features[0].profile).toBe(lettering.into);
+    // Engraved letters are cut into the face; a plain hole and raised letters go as they are asked.
+    const cut = (step: object) => (parseGeneration(fourth({ shape: { type: 'part', features: [{ id: 'a', type: 'extrude', plane: 'front', outlines: words, depth: 0.001, ...step }] } })).pieces[0].shape as unknown as { features: { depth: number; back: number }[] }).features[0];
+    expect(cut({ operation: 'remove' })).toMatchObject({ depth: 0, back: 0.001 });
+    expect(cut({ operation: 'add' })).toMatchObject({ depth: 0.001, back: 0 });
+    expect(cut({ operation: 'remove', outlines: [{ points: [0, 0, 1, 0, 1, 1] }] })).toMatchObject({ depth: 0.001, back: 0 });
+    for (const shape of [band, plate, { type: 'extrude', outlines: words, depth: 0.1 }]) refused({ ...fourth({ shape }), version: 3 });
+    for (const wrong of [{ text: ' ' }, { text: 'x'.repeat(61) }, { font: 'https://example.test/a.woff' }, { height: 0 }, { url: 'x' }]) refused(fourth({ shape: { type: 'extrude', outlines: { ...words, ...wrong }, depth: 0.1 } }));
+    expect(parseGeneration(minimal()).letterings).toEqual([]);
+  });
+  it('turns the joints of a body, which must exist and come in order', () => {
+    const ball = { kind: 'ball', at: [0, 0, 1], radii: [1, 1, 1], joint: 'neck' }, neck = { id: 'neck', at: [0, 1, 0], rotation: [0, 90, 0] }, body = { type: 'sculpt', color: '#ffffff', forms: [ball], joints: [neck] };
+    const shape = parseGeneration(fourth({ shape: body })).pieces[0].shape as { forms: { at: number[] }[] };
+    shape.forms[0].at.forEach((value, axis) => expect(value).toBeCloseTo([1, 1, 0][axis], 6));
+    expect(shape).not.toHaveProperty('joints');
+    refused({ ...fourth({ shape: body }), version: 3 });
+    for (const joints of [[], [neck, neck], [{ ...neck, on: 'jaw' }, { id: 'jaw', at: [0, 0, 0] }], [neck, ...Array.from({ length: 24 }, (_, n) => ({ id: `j${n}`, at: [0, 0, 0] }))]]) refused(fourth({ shape: { ...body, joints } }));
+  });
+  it('puts pieces where they are told while what hangs from them stays', () => {
+    const generation = parseGeneration(fourth({}, { pieces: [{ id: 'a', name: 'A', position: [1, 0, 0] }, { id: 'b', name: 'B', parent: 'a', position: [0, 1, 0] }, { id: 'c', name: 'C', parent: 'b' }] }));
+    const places = (current: Generation) => (id: string): number[] => { let at = [0, 0, 0]; for (let piece = current.pieces.find((item) => item.id === id); piece; piece = current.pieces.find((item) => item.id === piece!.parent)) at = at.map((value, axis) => value + piece!.position[axis]); return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...at, 1]; };
+    expect(placePieces(generation, places, new Map([['a', [2, 0, 0]], ['c', [1, 5, 0]]]), new Map()).pieces.map((piece) => piece.position)).toEqual([[2, 0, 0], [-1, 1, 0], [0, 4, 0]]);
+  });
+});
+
 describe('reading an answer', () => {
   it('refuses fields the format does not have, at any depth', () => {
     const changes: ((value: Record<string, any>) => void)[] = [
@@ -110,7 +150,7 @@ describe('reading an answer', () => {
       { position: [0, Number.NaN, 0] }, { position: [0, Infinity, 0] }, { position: [0, 1] }, { shape: { type: 'sphere', radius: 0 } }, { shape: { type: 'cylinder', top: 0, bottom: 0, height: 1 } },
       { shape: { type: 'lathe', profile: [-0.1, 0, 0.1, 1] } }, { shape: { type: 'cone', radius: 1 } }, { shape: { type: 'sweep', path: [0, 0, 0, 1, 1], radius: 0.1 } }, { smooth: 1 }, { parent: 5 }]) refused(minimal(piece));
     refused({ ...minimal(), version: true });
-    refused({ ...minimal(), version: 4 });
+    refused({ ...minimal(), version: 5 });
     refused({ ...minimal(), format: 'other' });
     refused('{"format": "xds-scene3d-generation"}');
     refused([minimal()]);

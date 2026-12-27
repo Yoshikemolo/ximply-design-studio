@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .external_tokens import TokenVault
 from .identity import AuditLog, IdentityError, require_permission
-from .scene_generation import SKILL_VERSION, generation_instruction, views_instruction
+from .scene_generation import SKILL_VERSION, Study, close_instruction, generation_instruction, study_instruction, views_instruction
 # The adapters live in providers; the names below stay importable from here.
 from .providers import (PROVIDERS, DataPolicy, OpenAiProvider, Provider, ProviderId, Quality, Surface, model_pool, provider_refusal, required_models,  # noqa: F401
                         svg_from)
@@ -114,19 +114,26 @@ class Generation3dRequest(BaseModel):
     dataPolicy: DataPolicy | None = None
     prompt: Annotated[str, Field(max_length=4000)] = ''
     selectionPng: Annotated[str, Field(max_length=30_000_000)]
-    # Drawing the sides of the object, building it, or correcting what was built (SC-0197).
-    stage: Literal['views', 'build', 'review'] = 'build'
+    # Studying the picture, drawing the sides and the finest part, building, or correcting what was built (SC-0197, SC-0198).
+    stage: Literal['study', 'views', 'close', 'build', 'review'] = 'build'
     quality: Quality = 'balanced'
     viewsPng: Annotated[str, Field(max_length=30_000_000)] | None = None
+    detailsPng: Annotated[str, Field(max_length=30_000_000)] | None = None
+    focus: Annotated[list[Literal['whole', 'main', 'ends', 'fittings']], Field(max_length=4)] | None = None
+    closePng: Annotated[str, Field(max_length=30_000_000)] | None = None
+    renderClosePng: Annotated[str, Field(max_length=30_000_000)] | None = None
+    study: Study | None = None
     renderPng: Annotated[str, Field(max_length=30_000_000)] | None = None
     # The answer being corrected, as the model wrote it.
     previous: Annotated[str, Field(max_length=2_000_000)] | None = None
 
     @model_validator(mode='after')
     def fits_its_stage(self):
-        given = {name for name in ('viewsPng', 'renderPng', 'previous') if getattr(self, name) is not None}
-        allowed = {'views': set(), 'build': {'viewsPng'}, 'review': {'viewsPng', 'renderPng', 'previous'}}[self.stage]
-        if given - allowed or (self.stage == 'review' and not {'renderPng', 'previous'} <= given):
+        given = {name for name in ('study', 'detailsPng', 'focus', 'viewsPng', 'closePng', 'renderPng', 'renderClosePng', 'previous') if getattr(self, name) is not None}
+        allowed = {'study': set(), 'views': {'study', 'detailsPng'}, 'close': {'study', 'detailsPng', 'viewsPng'}, 'build': {'study', 'detailsPng', 'viewsPng', 'closePng'},
+                   'review': {'study', 'detailsPng', 'focus', 'viewsPng', 'closePng', 'renderPng', 'renderClosePng', 'previous'}}[self.stage]
+        needed = {'review': {'renderPng', 'previous'}, 'close': {'study', 'viewsPng'}}.get(self.stage, set())
+        if given - allowed or not needed <= given:
             raise ValueError('This stage takes other pictures')
         return self
 
@@ -493,14 +500,23 @@ def agent_router(session: Callable, vault: TokenVault, prompts: PromptStore, aud
         images = [selection]
         if body.viewsPng is not None:
             images.append(png_bytes(body.viewsPng, 'picture of the sides'))
+        if body.closePng is not None:
+            images.append(png_bytes(body.closePng, 'close picture'))
+        if body.detailsPng is not None:
+            images.append(png_bytes(body.detailsPng, 'picture of the details'))
         if body.renderPng is not None:
             images.append(png_bytes(body.renderPng, 'picture of the result'))
-        if body.stage == 'views':
+        if body.renderClosePng is not None:
+            images.append(png_bytes(body.renderClosePng, 'close picture of the result'))
+        drawing = body.stage in ('views', 'close')
+        if drawing:
             if info.no_bitmap:
                 raise IdentityError(422, info.no_bitmap)
-            text = views_instruction(body.prompt)
+            text = close_instruction(body.prompt, body.study, body.detailsPng is not None) if body.stage == 'close' else views_instruction(body.prompt, body.study, body.detailsPng is not None)
+        elif body.stage == 'study':
+            text = study_instruction(body.prompt)
         else:
-            text = generation_instruction(body.prompt, body.viewsPng is not None, body.previous)
+            text = generation_instruction(body.prompt, body.viewsPng is not None, body.previous, body.study, body.closePng is not None, body.renderClosePng is not None, body.detailsPng is not None, body.focus)
         if not running.acquire(blocking=False):
             raise IdentityError(429, 'Too many requests are running; wait for one to finish', retry=True)
         cancelled = threading.Event()
@@ -514,11 +530,15 @@ def agent_router(session: Callable, vault: TokenVault, prompts: PromptStore, aud
                 used.append(model)
                 if on_model:
                     on_model(model)
-            if body.stage == 'views':
+            if drawing:
                 drawn = provider.edit_image(token, images, text, True, on_model=announce, size='1536x1024', quality=body.quality)
-                result = {'kind': 'views', 'image': 'data:image/png;base64,' + base64.b64encode(drawn).decode(), 'provider': chosen}
+                result = {'kind': body.stage, 'image': 'data:image/png;base64,' + base64.b64encode(drawn).decode(), 'provider': chosen}
+            elif body.stage == 'study':
+                result = {'kind': 'study', 'study': provider.study(token, images, text, on_model=announce), 'provider': chosen}
             else:
                 result = {'kind': 'scene3d', 'skill': SKILL_VERSION, 'generation': provider.build3d(token, images, text, on_model=announce, thorough=body.quality != 'fast'), 'provider': chosen}
+                if body.stage != 'review' and result['generation'] == {'done': True}:
+                    raise IdentityError(502, 'The model did not answer with a 3D object')
             if used:
                 result['model'] = used[-1]
             return result
@@ -526,7 +546,7 @@ def agent_router(session: Callable, vault: TokenVault, prompts: PromptStore, aud
         def record(outcome: str) -> None:
             # As for every request: what was asked of whom, never the prompt or the pixels.
             audit.record(current['subject'], current['subject'], 'agent-request',
-                         {'provider': chosen, **({'dataPolicy': policy} if policy else {}), 'action': 'generate-3d', 'stage': body.stage, 'scope': 'selection', 'output': 'image' if body.stage == 'views' else 'scene3d',
+                         {'provider': chosen, **({'dataPolicy': policy} if policy else {}), 'action': 'generate-3d', 'stage': body.stage, 'scope': 'selection', 'output': 'image' if drawing else 'text' if body.stage == 'study' else 'scene3d',
                           'skill': SKILL_VERSION, 'images': len(images), 'bytes': sum(len(image) for image in images), 'outcome': outcome}, clock())
 
         async def finish(outcome: str, refused: IdentityError | None = None) -> None:

@@ -560,13 +560,30 @@ describe('parts a model answers with (SC-0174)', () => {
     const made = volume(built);
     expect(made).toBeLessThan(pad + stud - socket);
     expect(made).toBeGreaterThan(pad + stud * 0.7 - socket - 0.02 * 2 * Math.PI * 0.001 ** 2);
-    // The skill of version 4 has a round stand: a plate with a softened edge and a rod that starts at its middle.
-    const latest = readFileSync(new URL('../../../services/api/src/skills/scene3d-from-drawing.v4.md', import.meta.url), 'utf8');
+    for (const version of ['v4', 'v5']) {
+    // The skills since version 4 have a round stand: a plate with a softened edge and a rod that starts at its middle.
+    const latest = readFileSync(new URL(`../../../services/api/src/skills/scene3d-from-drawing.${version}.md`, import.meta.url), 'utf8');
     const [stand] = generatedParts(parseGeneration(JSON.parse(latest.split('## Example')[1].split('## What to take from the user')[0].replace(/^[^{]*/, ''))));
     const standing = buildPartNow(stand.features, {}), whole = Math.PI * 0.06 ** 2 * 0.02 + Math.PI * 0.005 ** 2 * 0.09;
     expect(standing.errors).toEqual([]);
     expect(volume(standing)).toBeLessThan(whole);
     expect(volume(standing)).toBeGreaterThan(whole * 0.97);
+    }
+  });
+  it('engraves the letters of a generated plate into its face', async () => {
+    const { parseGeneration, generatedParts } = await import('../../domain/src/scene3d-generation');
+    const plate = (step: object) => {
+      const generation = parseGeneration({ format: 'xds-scene3d-generation', version: 4, name: 'Tag', pieces: [{ id: 'a', name: 'Tag', shape: { type: 'part', features: [
+        { id: 'p', type: 'extrude', plane: 'front', outlines: [{ points: [-0.04, -0.02, 0.04, -0.02, 0.04, 0.02, -0.04, 0.02] }], depth: 0.004, symmetric: true },
+        { id: 't', type: 'extrude', plane: { origin: [0, 0, 0.002], normal: [0, 0, 1] }, outlines: { text: 'I', height: 0.01 }, depth: 0.001, ...step }] } }] });
+      // A letter of known area: a bar of 2 by 10 mm.
+      generation.letterings[0].into.splice(0, 1, { points: [-0.001, -0.005, 0.001, -0.005, 0.001, 0.005, -0.001, 0.005], holes: [] });
+      const built = buildPartNow(generatedParts(generation)[0].features, {});
+      expect(built.errors).toEqual([]);
+      return volume(built);
+    };
+    expect(plate({ operation: 'remove' })).toBeCloseTo(0.08 * 0.04 * 0.004 - 0.002 * 0.01 * 0.001, 11);
+    expect(plate({ operation: 'add' })).toBeCloseTo(0.08 * 0.04 * 0.004 + 0.002 * 0.01 * 0.001, 11);
   });
 });
 

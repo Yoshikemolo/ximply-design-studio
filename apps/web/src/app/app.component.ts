@@ -1576,17 +1576,22 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   }
   /** What a 3D request is doing (SC-0174), in the same footer as the other requests. */
   readonly generate3dPhases: Record<string, string> = {
-    idle: "", capturing: "Capturing the context…", views: "Drawing the object from its sides…", sending: "Modelling the object…", building: "Building the 3D object…", reviewing: "Comparing the result with the reference and correcting it…",
+    idle: "", capturing: "Capturing the context…", studying: "Studying the picture…", views: "Drawing the object from its sides…", closing: "Drawing its finest part from close…", sending: "Modelling the object…", building: "Building the 3D object…", reviewing: "Comparing the result with the reference and correcting it…",
   };
   /** What each quality asks the provider for, since every request is paid by the user. */
   readonly generate3dNotes: Record<string, string> = {
     fast: "One request to your provider: the object is built at once from the picture.",
-    balanced: "About 3 requests to your provider: it draws the object from its sides, builds it and corrects it once.",
-    best: "About 4 requests to your provider: it draws the object from its sides, builds it and corrects it twice. It can take many minutes.",
+    balanced: "Up to 5 requests to your provider: it studies the picture, draws the object from its sides, builds it, and compares it with the picture and corrects it up to 2 times.",
+    best: "Up to 8 requests to your provider: it studies the picture, draws the object from its sides and its finest part from close, builds it, and compares it with the picture and corrects it up to 4 times. It can take many minutes.",
     "plain-fast": "One request to your provider: the object is built at once from the picture.",
-    "plain-balanced": "About 2 requests to your provider: it builds the object and corrects it once. It draws no pictures, so the sides that are not seen have plain tones.",
-    "plain-best": "About 3 requests to your provider: it builds the object and corrects it twice. It draws no pictures, so the sides that are not seen have plain tones.",
+    "plain-balanced": "Up to 4 requests to your provider: it studies the picture, builds the object, and compares it with the picture and corrects it up to 2 times. It draws no pictures, so the sides that are not seen have plain tones.",
+    "plain-best": "Up to 6 requests to your provider: it studies the picture, builds the object, and compares it with the picture and corrects it up to 4 times. It draws no pictures, so the sides that are not seen have plain tones.",
   };
+  /** Which correction of how many at most is being made. */
+  generate3dPassNote(): string {
+    const pass = this.generate3d.pass();
+    return pass ? " " + this.t("{done} of {total}").replace("{done}", String(pass.done)).replace("{total}", String(pass.total)) : "";
+  }
   generate3dModelNote(): string {
     const tried = this.generate3d.tried();
     if (!tried.length) return "";

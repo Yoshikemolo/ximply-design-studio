@@ -1,0 +1,33 @@
+import type { Vec3 } from "./scene3d";
+import type { SculptForm, SculptPaint } from "./sculpt3d";
+import { degreesFromQuat, decompose4, localMatrix, multiply4, quatFromDegrees } from "./space3d";
+
+/**
+ * Parts of a body made straight and then turned at a joint (SC-0198): a head that looks aside, a
+ * raised paw. Their forms are written in the axes of the joint, where left and right are still alike.
+ */
+export interface SculptJoint { id: string; /** Where it is, and how it turns, in the axes of the joint it hangs from. */ at: Vec3; rotation: Vec3; on: string | null }
+type Held<T> = T & { joint?: string };
+const flip = <T extends SculptForm | SculptPaint>(item: T): T => {
+  const over = ([x, y, z]: Vec3): Vec3 => [-x, y, z], base = { ...item, mirror: false };
+  // A turn seen in a mirror keeps its part about X and changes the others.
+  if ("path" in base) return { ...base, path: base.path.map((value, i) => (i % 3 ? value : -value)), facing: over(base.facing) };
+  const [x, y, z] = degreesFromQuat(((q) => [q[0], -q[1], -q[2], q[3]] as [number, number, number, number])(quatFromDegrees(base.rotation)));
+  return { ...base, at: over(base.at), rotation: [x, y, z] };
+};
+/** The forms and tones of a body in its own axes, with every joint turned. */
+export function posed(joints: readonly SculptJoint[], forms: readonly Held<SculptForm>[], paint: readonly Held<SculptPaint>[]): { forms: SculptForm[]; paint: SculptPaint[] } {
+  const byId = new Map(joints.map((joint) => [joint.id, joint]));
+  const matrixOf = (id: string): number[] => { const { at, rotation, on } = byId.get(id)!, own = localMatrix({ position: at, rotation: quatFromDegrees(rotation), scale: [1, 1, 1] }); return on === null ? own : multiply4(matrixOf(on), own); };
+  const matrices = new Map(joints.map(({ id }) => [id, matrixOf(id)]));
+  const place = <T extends SculptForm | SculptPaint>({ joint, ...item }: Held<T>): T[] => {
+    const plain = item as unknown as T, m = joint === undefined ? undefined : matrices.get(joint);
+    if (!m) return [plain];
+    const point = ([x, y, z]: readonly number[], w = 1) => [0, 1, 2].map((row) => m[row] * x + m[4 + row] * y + m[8 + row] * z + m[12 + row] * w) as Vec3;
+    return (plain.mirror ? [{ ...plain, mirror: false }, flip(plain)] : [plain]).map((one) => {
+      if ("path" in one) return { ...one, path: Array.from({ length: one.path.length / 3 }, (_, i) => point(one.path.slice(i * 3, i * 3 + 3))).flat(), facing: point(one.facing, 0) };
+      return { ...one, at: point(one.at), rotation: degreesFromQuat(decompose4(multiply4(m, localMatrix({ position: [0, 0, 0], rotation: quatFromDegrees(one.rotation), scale: [1, 1, 1] }))).rotation) };
+    });
+  };
+  return { forms: forms.flatMap((form) => place(form)), paint: paint.flatMap((spot) => place(spot)) };
+}

@@ -200,3 +200,4 @@
 | [SC-0195 — Procedural materials and their collection](SC-0195.md) |
 | [SC-0196 — Views that follow the camera they look through](SC-0196.md) |
 | [SC-0197 — Sculpted bodies, laid-on textures and corrections of generated 3D objects](SC-0197.md) |
+| [SC-0198 — Likeness, pose, eyes, straps and lettering of generated 3D objects](SC-0198.md) |

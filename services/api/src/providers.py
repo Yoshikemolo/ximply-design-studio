@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Literal, Protocol
 
 from .identity import IdentityError
-from .scene_generation import generation_from
+from .scene_generation import generation_from, study_from
 
 LOG = logging.getLogger('xds.agent_tools')
 
@@ -140,6 +140,7 @@ class Provider(Protocol):
     def edit_image(self, token: str, images: list[bytes], prompt: str, transparent: bool, on_model: OnModel | None = None, size: Surface | None = None, quality: Quality = 'balanced') -> bytes: ...
     def vectorize(self, token: str, image: bytes, prompt: str, temperature: float, on_model: OnModel | None = None) -> str: ...
     def plan(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict: ...
+    def study(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict: ...
     def build3d(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None, thorough: bool = False) -> dict: ...
 
 
@@ -444,6 +445,10 @@ class OpenAiProvider(HttpProvider):
     def plan(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
         return self._pooled('text', token, self.text_models, lambda model: plan_from(self._write(model, token, images, prompt)), on_model)
 
+    def study(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
+        return self.longer(lambda: self._pooled('text', token, self.text_models, lambda model: study_from(
+            self._write(model, token, images, prompt, shaped={'text': {'format': {'type': 'json_object'}}}, thorough=True)), on_model))
+
     def build3d(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None, thorough: bool = False) -> dict:
         # JSON mode makes the answer one object; its fields are still checked here (SC-0174).
         return self.longer(lambda: self._pooled('text', token, self.text_models, lambda model: generation_from(
@@ -488,6 +493,9 @@ class AnthropicProvider(HttpProvider):
 
     def plan(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
         return self._written(token, images, prompt, plan_from, on_model)
+
+    def study(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
+        return self.longer(lambda: self._written(token, images, prompt, study_from, on_model, {'output_config': {'effort': 'high'}}))
 
     def build3d(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None, thorough: bool = False) -> dict:
         # The skill asks for one JSON object; what comes back is checked field by field (SC-0174).
@@ -594,6 +602,9 @@ class OpenRouterProvider(HttpProvider):
 
     def plan(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
         return self._written(token, images, prompt, plan_from, on_model)
+
+    def study(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None) -> dict:
+        return self.longer(lambda: self._written(token, images, prompt, study_from, on_model, {'response_format': {'type': 'json_object'}}))
 
     def build3d(self, token: str, images: list[bytes], prompt: str, on_model: OnModel | None = None, thorough: bool = False) -> dict:
         # A model that cannot keep to JSON is still checked field by field (SC-0174).

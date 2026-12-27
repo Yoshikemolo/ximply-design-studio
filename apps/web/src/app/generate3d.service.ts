@@ -7,13 +7,19 @@ import { ModelingService } from "./modeling.service";
 import { DEFAULT_RASTER_OPTIONS, PAGE_PPI } from "../../../../packages/domain/src/rasterize";
 import { cropPicture, visualBounds, type Pixels } from "../../../../packages/domain/src/agent-surfaces";
 import { emptyScene, freeName, type Mesh3D, worldMatrix } from "../../../../packages/domain/src/scene3d";
-import { multiply4, packNumbers } from "../../../../packages/domain/src/space3d";
-import { seatPieces } from "../../../../packages/domain/src/seat3d";
-import { type SideSource, type Skin, type SkinBody, spanOf } from "../../../../packages/domain/src/skin3d";
+import { invert4, multiply4, packNumbers } from "../../../../packages/domain/src/space3d";
+import { placePieces, seatPieces } from "../../../../packages/domain/src/seat3d";
+import { bandMesh } from "../../../../packages/domain/src/band3d";
+import { LETTER_FACES, letterOutlines } from "../../../../packages/domain/src/lettering3d";
+import { FontOutlines } from "./font-outlines";
+import { eyeMesh, eyePicture } from "../../../../packages/domain/src/eye3d";
+import type { SidePicture } from "../../../../packages/domain/src/project3d";
+import { type Shaped, type ShapeJob } from "../../../../packages/domain/src/shape3d";
+import { type Skin, type SkinBody, spanOf } from "../../../../packages/domain/src/skin3d";
 import type { Box } from "../../../../packages/domain/src/rasterize";
 import type { AgentEvent, AgentQuality } from "../../../../packages/domain/src/agent-prompts";
 import { storedQuality } from "./agent-tools.service";
-import { BuiltPart, type GeneratedSkin, type Generation, type Generation3dResult, type Generation3dViews, generatedParts, Generation3dRequest, GenerationError, mergeGeneration, parseGeneration, plainText, textureCrops } from "../../../../packages/domain/src/scene3d-generation";
+import { BuiltPart, type GeneratedSkin, type Generation, type Generation3dResult, type GenerationFocus, type Generation3dStudied, type Generation3dStudy, type Generation3dViews, generatedParts, Generation3dRequest, GenerationError, mergeGeneration, parseGeneration, plainText, textureCrops } from "../../../../packages/domain/src/scene3d-generation";
 import type { Layer } from "../../../../packages/domain/src/document";
 
 /** The longest side, in pixels, of the picture of the selection the model receives. */
@@ -23,22 +29,82 @@ const TEXTURE_SIDE = 1024;
 
 /** The longest side of the picture laid on the largest body. */
 const SKIN_SIDE = 2048;
-/** How many times the model corrects what it built, by the quality chosen in AI Tools: each is one more request. */
-const REVIEWS: Readonly<Record<AgentQuality, number>> = { fast: 0, balanced: 1, best: 2 };
-interface Built { textures: Record<string, string>; parts: Record<string, BuiltPart>; bodies: Record<string, Omit<Mesh3D, "id">>; skins: Record<string, GeneratedSkin>; sizes: Record<string, number>; failed: number; empty: number }
+/** What each correction looks at, so that every part has its turn: at most as many as these does the model correct what it built, by the quality chosen in AI Tools: each is one more request. */
+const REVIEWS: Readonly<Record<AgentQuality, readonly GenerationFocus[][]>> = { fast: [], balanced: [["whole", "ends"], ["main", "fittings"]], best: [["whole"], ["main"], ["ends"], ["fittings"]] };
+/** The longest side the regions worth seeing larger are taken from, and the size of each in the sheet they make. */
+const DETAIL_SIDE = 4096, DETAIL_CELL = 512;
+/** A correction whose outline is this much less like the drawings, of 1, is not kept. */
+const WORSE = 0.03;
+/** The longest side of the picture of an eye. */
+const EYE_SIDE = 512;
+/** What an answer became: `generation` is the answer with its pieces where they were found to go. */
+interface Built { generation: Generation; likeness: number; /** Where in the object each kind of part is, to be seen from close. */ regions: Partial<Record<GenerationFocus, Region[]>>; textures: Record<string, string>; parts: Record<string, BuiltPart>; bodies: Record<string, Omit<Mesh3D, "id">>; skins: Record<string, GeneratedSkin>; sizes: Record<string, number>; failed: number; empty: number }
 /** A box given in thousandths, with some room around it, since a model measures only nearly. */
 function widened([x, y, width, height]: readonly number[], wide: number, tall: number): Box {
   const left = Math.max(0, Math.floor(((x - width * 0.04) * wide) / 1000)), top = Math.max(0, Math.floor(((y - height * 0.04) * tall) / 1000));
   return { x: left, y: top, width: Math.min(wide, Math.ceil(((x + width * 1.04) * wide) / 1000)) - left, height: Math.min(tall, Math.ceil(((y + height * 1.04) * tall) / 1000)) - top };
 }
 
+/** Where the shape of each piece is, in the axes of the object. */
+const placesOf = (generation: Generation) => {
+  const { scene, pieces } = mergeGeneration(emptyScene(), generation, { name: generation.name, makeId: () => crypto.randomUUID() });
+  return (id: string) => { const node = scene.nodes.find((item) => item.id === pieces.get(id))!, [x, y, z] = node.pivot; return multiply4(worldMatrix(scene, node.id), [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -x, -y, -z, 1]); };
+};
+const through = (m: readonly number[], [x, y, z]: readonly number[]) => [0, 1, 2].map((row) => m[row] * x + m[4 + row] * y + m[8 + row] * z + m[12 + row]) as [number, number, number];
+/** Where the skin under each point of a strap looks, in the axes of the strap. */
+function facesUnder(path: readonly number[], matrix: readonly number[], shaped: Shaped, place: (id: string) => number[]): Float32Array | undefined {
+  const home = invert4([...matrix]), skins = shaped.bodies.map(({ id, positions, normals }) => ({ at: place(id), positions, normals }));
+  if (!home || !skins.length) return undefined;
+  const out = new Float32Array(path.length);
+  for (let i = 0; i < path.length; i += 3) {
+    const point = through(matrix, path.slice(i, i + 3));
+    let least = Infinity;
+    for (const { at, positions, normals } of skins) {
+      const back = invert4([...at]);
+      if (!back) continue;
+      const [x, y, z] = through(back, point);
+      let near = -1, close = Infinity;
+      for (let k = 0; k < positions.length; k += 3) { const far = (positions[k] - x) ** 2 + (positions[k + 1] - y) ** 2 + (positions[k + 2] - z) ** 2; if (far < close) { close = far; near = k; } }
+      if (near < 0 || close >= least) continue;
+      least = close;
+      const from = through(home, through(at, [0, 0, 0])), to = through(home, through(at, [normals[near], normals[near + 1], normals[near + 2]]));
+      for (let axis = 0; axis < 3; axis++) out[i + axis] = to[axis] - from[axis];
+    }
+  }
+  return out;
+}
+type Region = { low: [number, number, number]; high: [number, number, number]; /** From where it is seen; without it, from every side. */ from?: [number, number, number] };
+/** Where the ends of the object are, and each thing that lies on it, seen from its face: first those with letters. */
+function regionsOf(jobs: readonly SkinBody[], generation: Generation): Built["regions"] {
+  const boxOf = (some: readonly SkinBody[]): Region | undefined => {
+    const low: Region["low"] = [Infinity, Infinity, Infinity], high: Region["high"] = [-Infinity, -Infinity, -Infinity];
+    for (const { mesh, matrix } of some) if (mesh) for (let i = 0; i < mesh.positions.length; i += 3) through(matrix, [mesh.positions[i], mesh.positions[i + 1], mesh.positions[i + 2]]).forEach((value, axis) => { low[axis] = Math.min(low[axis], value); high[axis] = Math.max(high[axis], value); });
+    return low.every((value, axis) => value <= high[axis]) ? { low, high } : undefined;
+  };
+  const soft = boxOf(jobs.filter((job) => job.sculpt)), all = boxOf(jobs), written = new Set(generation.letterings.map(({ into }) => into)), fittings: { region: Region; rank: number }[] = [];
+  for (const job of jobs) {
+    const box = job.covers && all && boxOf([job]), shape = generation.pieces.find(({ id }) => id === job.id)?.shape;
+    if (!box || !shape) continue;
+    const step = shape.type === "part" ? shape.features.find((feature) => feature.type === "extrude" && written.has(feature.profile)) : undefined, lettered = !!step || (shape.type === "extrude" && written.has(shape.outlines));
+    // Letters are seen a little from one side: straight ahead, what is engraved looks like what is not.
+    const plane = step?.type === "extrude" ? step.plane : { normal: [0, 0, 1], xAxis: [1, 0, 0] }, facing = plane.normal.map((value, axis) => value + 0.35 * plane.xAxis[axis]), origin = through(job.matrix, [0, 0, 0]), ahead = through(job.matrix, facing);
+    // What has no face of its own is seen from outside the object.
+    const from = (lettered ? ahead.map((value, axis) => value - origin[axis]) : box.low.map((value, axis) => (value + box.high[axis] - all.low[axis] - all.high[axis]) / 2)) as Region["low"];
+    // A little of what is around it says how it is fastened.
+    const margin = Math.max(...box.high.map((value, axis) => value - box.low[axis])) * 0.15;
+    fittings.push({ region: { low: box.low.map((value) => value - margin) as Region["low"], high: box.high.map((value) => value + margin) as Region["high"], from: Math.hypot(...from) > 1e-9 ? from : [0, 0, 1] }, rank: lettered ? 0 : shape.type === "part" ? 1 : shape.type === "band" ? 2 : 3 });
+  }
+  return { ...(soft ? { ends: [{ low: soft.low, high: [soft.high[0], soft.low[1] + (soft.high[1] - soft.low[1]) * 0.4, soft.high[2]] }] } : {}), ...(fittings.length ? { fittings: fittings.sort((a, b) => a.rank - b.rank).slice(0, 6).map(({ region }) => region) } : {}) };
+}
+/** What a correction sees from close: its part from every side, its fittings one by one, or some of each. */
+function shotsOf(regions: Built["regions"], focus: readonly GenerationFocus[]): Region[] {
+  const all = focus.flatMap((name) => (regions[name] ? [regions[name]] : [])), fronts: Region["low"][] = [[0, 0, 1], [1, 0, 0], [0.62, 0.35, 1]];
+  return all.length < 2 ? (all[0] ?? []) : all.flatMap((some) => (some[0].from ? some.slice(0, 3) : fronts.map((from) => ({ ...some[0], from }))));
+}
 /** Eyes, collars and the like, moved onto the skin of the body they lie on. */
-const seated = (generation: Generation) => seatPieces(generation, (current) => {
-  const { scene, pieces } = mergeGeneration(emptyScene(), current, { name: current.name, makeId: () => crypto.randomUUID() });
-  return (id) => { const node = scene.nodes.find((item) => item.id === pieces.get(id))!, [x, y, z] = node.pivot; return multiply4(worldMatrix(scene, node.id), [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -x, -y, -z, 1]); };
-});
+const seated = (generation: Generation) => seatPieces(generation, placesOf);
 
-export type Generate3dPhase = "idle" | "capturing" | "views" | "sending" | "building" | "reviewing";
+export type Generate3dPhase = "idle" | "capturing" | "studying" | "views" | "closing" | "sending" | "building" | "reviewing";
 
 /**
  * Generate 3D object from selection (SC-0174): the selected illustration goes, as a picture, to
@@ -55,6 +121,8 @@ export class Generate3dService {
   readonly tried = signal<string[]>([]);
   /** Seconds since the running request started, shown in AI Tools while it works. */
   readonly elapsed = signal(0);
+  /** Which correction is being made, of how many at most. */
+  readonly pass = signal<{ done: number; total: number } | null>(null);
   readonly busy = computed(() => this.phase() !== "idle");
   /** Whether the command is offered at all: the user has at least one provider token saved. */
   readonly available = computed(() => this.providers.configured().length > 0);
@@ -87,6 +155,7 @@ export class Generate3dService {
     this.message.set(null);
     this.tried.set([]);
     this.elapsed.set(0);
+    this.pass.set(null);
     this.phase.set("capturing");
     const controller = (this.controller = new AbortController());
     const clock = setInterval(() => this.elapsed.update((seconds) => seconds + 1), 1000);
@@ -99,28 +168,51 @@ export class Generate3dService {
       const heard = (event: AgentEvent) => { if (event.type === "trying") this.tried.update((models) => [...models, event.model]); };
       const stopped = (error: unknown) => { if (controller.signal.aborted) throw error; };
       // A provider that paints first draws the object from its sides, to measure from and to lay on it.
-      let views: string | undefined, short = "";
+      let views: string | undefined, close: string | undefined, study: Generation3dStudy | undefined, short = "";
+      // First it writes down what it sees, which guides every later step; without it they still have the picture.
+      if (quality !== "fast") {
+        this.phase.set("studying");
+        try { study = ((await this.session.generate3d({ ...common, stage: "study" }, controller.signal, heard)) as unknown as Generation3dStudied).study; }
+        catch (error) { stopped(error); }
+      }
+      const details = study?.parts?.length ? await this.details(layers.map((layer) => layer.id), side, study.parts) : undefined;
+      const known = { ...(study ? { study } : {}), ...(details ? { detailsPng: details } : {}) };
       if (quality !== "fast" && !this.providers.current()?.noBitmap) {
         this.phase.set("views");
-        try { views = ((await this.session.generate3d({ ...common, stage: "views" }, controller.signal, heard)) as Generation3dViews).image; }
+        this.tried.set([]);
+        try { views = ((await this.session.generate3d({ ...common, ...known, stage: "views" }, controller.signal, heard)) as Generation3dViews).image; }
         catch (error) { stopped(error); short = "The 3D object was added, but its sides could not be drawn, so it was built from the picture alone."; }
+        if (views && study?.close && quality === "best") {
+          this.phase.set("closing");
+          this.tried.set([]);
+          try { close = ((await this.session.generate3d({ ...common, ...known, stage: "close", viewsPng: views }, controller.signal, heard)) as Generation3dViews).image; }
+          catch (error) { stopped(error); }
+        }
       }
       this.phase.set("sending");
       this.tried.set([]);
-      const sheets = { selection: picture.source, ...(views ? { views } : {}) }, given = views ? { viewsPng: views } : {};
+      const sheets = { selection: picture.source, ...(views ? { views } : {}), ...(close ? { close } : {}) }, given = { ...known, ...(views ? { viewsPng: views } : {}), ...(close ? { closePng: close } : {}) };
       // The service checked the answer; it is checked again, since it came from a model.
       const answered = async (request: Generation3dRequest) => {
-        const { generation } = (await this.session.generate3d(request, controller.signal, heard)) as Generation3dResult, read = seated(parseGeneration(generation));
+        const { generation } = (await this.session.generate3d(request, controller.signal, heard)) as Generation3dResult;
+        // Only a review may answer that nothing is left to correct.
+        if (request.stage === "review" && (generation as { done?: unknown } | null)?.done === true) return null;
+        const parsed = await this.letters(parseGeneration(generation)), read = seated(parsed);
         this.phase.set("building");
-        return { generation: read, raw: JSON.stringify(generation), built: await this.make(read, sheets) };
+        const built = await this.make(read, sheets);
+        return { generation: built.generation, raw: JSON.stringify(generation), built };
       };
-      let best = await answered({ ...common, ...given, stage: "build" });
-      // The model sees what came of its answer and corrects it; a correction that fails leaves the one before.
-      for (let round = 0; round < REVIEWS[quality]; round++) {
+      let best = (await answered({ ...common, ...given, stage: "build" }))!;
+      // The model compares what came of its answer with the reference, one kind of part at a time, and corrects it.
+      // A pass that fails, that finds nothing, or that loses the outline drawn, leaves the one before.
+      for (const [round, focus] of REVIEWS[quality].entries()) {
         try {
-          const render = await this.modeling.sheet(mergeGeneration(emptyScene(), best.generation, { name, makeId: () => crypto.randomUUID(), ...best.built }).scene);
+          this.pass.set({ done: round + 1, total: REVIEWS[quality].length });
+          const { scene } = mergeGeneration(emptyScene(), best.generation, { name, makeId: () => crypto.randomUUID(), ...best.built }), render = await this.modeling.sheet(scene), shots = shotsOf(best.built.regions, focus);
+          const near = shots.length ? { renderClosePng: await this.modeling.sheet(scene, shots) } : {};
           this.phase.set("reviewing");
-          best = await answered({ ...common, ...given, stage: "review", renderPng: render, previous: best.raw });
+          const next = await answered({ ...common, ...given, stage: "review", focus, renderPng: render, ...near, previous: best.raw });
+          if (next && next.built.likeness >= best.built.likeness - WORSE) best = next;
         } catch (error) { stopped(error); short ||= "The 3D object was added without its last correction, which could not be made."; break; }
       }
       stopped(new Error());
@@ -135,6 +227,7 @@ export class Generate3dService {
     } finally {
       clearInterval(clock);
       this.controller = undefined;
+      this.pass.set(null);
       this.phase.set("idle");
     }
   }
@@ -144,6 +237,29 @@ export class Generate3dService {
     if (!this.available()) return "Connect an AI provider in AI Tools first.";
     if (!this.providers.active()) return "Choose the AI provider that receives the request.";
     return this.subjects().length ? "" : "Select the illustration to build in 3D.";
+  }
+
+  private readonly fonts = new FontOutlines();
+  /** The words of an answer as the outlines of their letters, from the faces the editor carries. */
+  private async letters(generation: Generation): Promise<Generation> {
+    for (const lettering of generation.letterings) {
+      const { font } = await this.fonts.face(LETTER_FACES[lettering.font], lettering.bold ? 700 : 400, lettering.italic ? "italic" : "normal"), capital = font.charToGlyph("H").getBoundingBox().y2 * (1000 / font.unitsPerEm);
+      const outlines = letterOutlines(this.fonts.paths(font, lettering.text, 1000, 0, 0), capital, lettering);
+      if (outlines.length) lettering.into.splice(0, lettering.into.length, ...outlines);
+    }
+    return generation;
+  }
+  /** The regions of the selection the study asks to see larger, taken as finely as the drawing has them, on one sheet. */
+  private async details(ids: string[], side: number, parts: NonNullable<Generation3dStudy["parts"]>): Promise<string | undefined> {
+    const fine = await this.editor.rasterizePng({ ...DEFAULT_RASTER_OPTIONS, ppi: Math.max(1, Math.min(DEFAULT_RASTER_OPTIONS.ppi, (DETAIL_SIDE * PAGE_PPI) / side)) }, ids);
+    if (!fine) return undefined;
+    const whole = await this.pixels.read(fine.source), columns = Math.min(3, parts.length), rows = Math.ceil(parts.length / columns), sheet: Pixels = { width: columns * DETAIL_CELL, height: rows * DETAIL_CELL, data: new Uint8ClampedArray(columns * rows * DETAIL_CELL * DETAIL_CELL * 4).fill(255) };
+    for (const [index, { crop }] of parts.entries()) {
+      const box = widened(crop, whole.width, whole.height), scale = DETAIL_CELL / Math.max(box.width, box.height), width = Math.max(1, Math.round(box.width * scale)), height = Math.max(1, Math.round(box.height * scale)), piece = this.pixels.resize(whole, width, height, box);
+      const left = (index % columns) * DETAIL_CELL + ((DETAIL_CELL - width) >> 1), top = Math.floor(index / columns) * DETAIL_CELL + ((DETAIL_CELL - height) >> 1);
+      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) { const from = (y * width + x) * 4, to = ((top + y) * sheet.width + left + x) * 4, share = piece.data[from + 3] / 255; for (let k = 0; k < 3; k++) sheet.data[to + k] = piece.data[from + k] * share + 255 * (1 - share); }
+    }
+    return this.pixels.write(sheet);
   }
 
   /** The texture regions, cut from the pixels that were sent and kept no larger than needed. */
@@ -175,23 +291,33 @@ export class Generate3dService {
   }
 
   /** Everything an answer needs besides itself: crops, parts, sculpted bodies and their pictures. */
-  private async make(generation: Generation, sheets: Record<string, string>): Promise<Built> {
+  private async make(answer: Generation, sheets: Record<string, string>): Promise<Built> {
+    const { generation, shaped } = await this.shape(answer, sheets), sides = shaped?.sides ?? [];
     const textures = await this.cut(sheets["selection"], generation), solid = await this.build(generation), parts = solid.built;
     const projected = new Map(generation.materials.filter((material) => material.projected && !material.ready).map((material) => [material.id, material.relief ?? 0]));
-    const read = new Map<string, Pixels>(), sides: SideSource[] = [];
-    if (projected.size) for (const { side, picture, crop, mirrored } of generation.sides) {
-      if (!sheets[picture]) continue;
-      const whole = read.get(picture) ?? (await this.pixels.read(sheets[picture]));
-      read.set(picture, whole);
-      sides.push({ side, mirrored, pixels: cropPicture(whole, widened(crop, whole.width, whole.height)) });
-    }
     // The places of the pieces come from the scene they will make, before they have their skins.
     const { scene, pieces } = mergeGeneration(emptyScene(), generation, { name: generation.name, makeId: () => crypto.randomUUID(), parts }), sizes: Record<string, number> = {};
-    const { nodeGeometry } = await import("../../../../packages/renderer-3d/src/geometry"), jobs: SkinBody[] = [];
+    const { nodeGeometry } = await import("../../../../packages/renderer-3d/src/geometry"), jobs: SkinBody[] = [], bodies: Record<string, Omit<Mesh3D, "id">> = {}, skins: Record<string, GeneratedSkin> = {};
+    const place = placesOf(generation);
     for (const piece of generation.pieces) if (piece.shape) {
       const node = scene.nodes.find((item) => item.id === pieces.get(piece.id))!, [x, y, z] = node.pivot, move = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -x, -y, -z, 1];
-      const body = { id: piece.id, matrix: multiply4(worldMatrix(scene, node.id), move), projected: piece.material !== undefined && projected.has(piece.material), relief: projected.get(piece.material ?? "") ?? 0 };
-      if (piece.shape.type === "sculpt") { jobs.push({ ...body, sculpt: piece.shape }); continue; }
+      const body = { id: piece.id, covers: piece.shape.type !== "sculpt", matrix: multiply4(worldMatrix(scene, node.id), move), projected: piece.material !== undefined && projected.has(piece.material), relief: projected.get(piece.material ?? "") ?? 0 };
+      if (piece.shape.type === "eye") {
+        const mesh = eyeMesh(piece.shape), picture = { width: EYE_SIDE, height: EYE_SIDE, data: eyePicture(piece.shape, EYE_SIDE) };
+        bodies[piece.id] = { positions: packNumbers(mesh.positions), normals: packNumbers(mesh.normals), indices: packNumbers(mesh.indices, "index"), uvs: packNumbers(mesh.uvs) };
+        skins[piece.id] = { color: this.pixels.photo(picture) };
+        // It also hides the skin behind it from the pictures.
+        jobs.push({ ...body, projected: false, covers: false, mesh });
+        continue;
+      }
+      if (piece.shape.type === "band") {
+        const mesh = bandMesh(piece.shape, shaped ? facesUnder(piece.shape.path, body.matrix, shaped, place) : undefined);
+        bodies[piece.id] = { positions: packNumbers(mesh.positions), normals: packNumbers(mesh.normals), indices: packNumbers(mesh.indices, "index"), uvs: packNumbers(mesh.uvs) };
+        if (piece.material !== undefined) sizes[piece.material] = Math.max(sizes[piece.material] ?? 0, spanOf(mesh.positions));
+        jobs.push({ ...body, mesh });
+        continue;
+      }
+      if (piece.shape.type === "sculpt") { jobs.push({ ...body, sculpt: piece.shape, mesh: shaped?.bodies.find(({ id }) => id === piece.id) }); continue; }
       if (!node.shape) continue;
       const geometry = nodeGeometry({ ...node, pivot: [0, 0, 0] }, scene.meshes), position = geometry.getAttribute("position"), normal = geometry.getAttribute("normal"), index = geometry.index;
       geometry.computeBoundingBox();
@@ -200,7 +326,6 @@ export class Generate3dService {
       if (normal && position.count) jobs.push({ ...body, mesh: { positions: Float32Array.from(position.array), normals: Float32Array.from(normal.array), indices: index ? Uint32Array.from(index.array) : Uint32Array.from({ length: position.count }, (_, i) => i) } });
       geometry.dispose();
     }
-    const bodies: Record<string, Omit<Mesh3D, "id">> = {}, skins: Record<string, GeneratedSkin> = {};
     if (jobs.some((job) => job.sculpt || job.projected)) for (const skin of await this.skins(jobs, sides, SKIN_SIDE)) {
       bodies[skin.id] = { positions: packNumbers(skin.positions), normals: packNumbers(skin.normals), indices: packNumbers(skin.indices, "index"), ...(skin.uvs ? { uvs: packNumbers(skin.uvs) } : {}) };
       const picture = (data?: Uint8ClampedArray) => (data ? this.pixels.photo({ width: skin.size!, height: skin.size!, data }) : undefined);
@@ -209,18 +334,54 @@ export class Generate3dService {
       if (material !== undefined) sizes[material] = Math.max(sizes[material] ?? 0, spanOf(skin.positions));
       if (generation.materials.find((item) => item.id === material)?.ready) delete skins[skin.id];
     }
-    return { textures, parts, bodies, skins, sizes, failed: solid.failed, empty: solid.empty };
+    return { generation, likeness: shaped?.after.length ? shaped.after.reduce((sum, value) => sum + value, 0) / shaped.after.length : 0, regions: { ...(shaped?.part ? { main: [shaped.part] } : {}), ...regionsOf(jobs, generation) }, textures, parts, bodies, skins, sizes, failed: solid.failed, empty: solid.empty };
   }
-  /** Sculpts and paints in a worker, so that the page goes on answering; replaced in tests. */
-  skins(bodies: SkinBody[], sides: SideSource[], size: number): Promise<Skin[]> {
+  /** Sculpts the bodies, gives them the outline of the drawings, and puts what lies on them where it is seen. */
+  private async shape(generation: Generation, sheets: Record<string, string>): Promise<{ generation: Generation; shaped: Shaped | null }> {
+    const read = new Map<string, Pixels>(), boxes = new Map<string, Box>(), job: ShapeJob = { bodies: [], sources: [], loose: [], seen: [] }, sculpts = new Set(generation.pieces.filter((piece) => piece.shape?.type === "sculpt").map((piece) => piece.id));
+    if (sculpts.size || generation.materials.some((material) => material.projected && !material.ready)) for (const { side, picture, crop, mirrored } of generation.sides) {
+      if (!sheets[picture]) continue;
+      const whole = read.get(picture) ?? (await this.pixels.read(sheets[picture])), box = widened(crop, whole.width, whole.height);
+      read.set(picture, whole);
+      if (!boxes.has(`${side} ${picture}`)) boxes.set(`${side} ${picture}`, box);
+      job.sources.push({ side, mirrored, close: picture === "close", pixels: cropPicture(whole, box) });
+    }
+    if (!sculpts.size && !job.sources.length) return { generation, shaped: null };
+    const place = placesOf(generation), parents = new Map(generation.pieces.map((piece) => [piece.id, piece]));
+    /** Whether a piece lies on a sculpted body, or hangs from one or from another that does. */
+    const along = (id: string | null): boolean => { const piece = id === null ? undefined : parents.get(id); return !!piece && (sculpts.has(piece.id) || !!piece.seat || along(piece.parent)); };
+    const { nodeGeometry } = await import("../../../../packages/renderer-3d/src/geometry"), { scene, pieces } = mergeGeneration(emptyScene(), generation, { name: generation.name, makeId: () => crypto.randomUUID() });
+    for (const piece of generation.pieces) {
+      const matrix = place(piece.id), goes = along(piece.id);
+      if (piece.shape?.type === "sculpt") { job.bodies.push({ id: piece.id, matrix, along: true, sculpt: piece.shape }); continue; }
+      job.loose.push({ id: piece.id, along: goes, points: Float32Array.from(through(matrix, piece.pivot)) });
+      if (piece.seat && (piece.shape?.type === "sweep" || piece.shape?.type === "band")) { const { path } = piece.shape; job.loose.push({ id: `${piece.id} path`, along: true, points: Float32Array.from(Array.from({ length: path.length / 3 }, (_, i) => through(matrix, path.slice(i * 3, i * 3 + 3))).flat()) }); }
+      const { seen } = piece, box = seen && boxes.get(`${seen.side} ${seen.picture}`), whole = seen && read.get(seen.picture);
+      if (seen && box && whole) job.seen.push({ id: piece.id, side: seen.side, close: seen.picture === "close", at: [(seen.at[0] / 1000) * whole.width - box.x, (seen.at[1] / 1000) * whole.height - box.y], sink: piece.seat?.sink ?? 0, ...(piece.shape?.type === "eye" ? { around: piece.shape.radius } : {}) });
+      const node = scene.nodes.find((item) => item.id === pieces.get(piece.id))!;
+      if (piece.shape?.type === "eye") { const { positions, indices } = eyeMesh(piece.shape); job.bodies.push({ id: piece.id, matrix, along: goes, mesh: { positions, indices } }); continue; }
+      if (piece.shape?.type === "band") { const { positions, indices } = bandMesh(piece.shape); job.bodies.push({ id: piece.id, matrix, along: goes, mesh: { positions, indices } }); continue; }
+      if (!node.shape) continue;
+      const geometry = nodeGeometry({ ...node, pivot: [0, 0, 0] }, scene.meshes), position = geometry.getAttribute("position"), index = geometry.index;
+      if (position.count) job.bodies.push({ id: piece.id, matrix, along: goes, mesh: { positions: Float32Array.from(position.array), indices: index ? Uint32Array.from(index.array) : Uint32Array.from({ length: position.count }, (_, i) => i) } });
+      geometry.dispose();
+    }
+    const shaped = await this.shaped(job), targets = new Map<string, [number, number, number]>(), paths = new Map<string, Float32Array>();
+    for (const { id, points } of shaped.loose) if (id.endsWith(" path")) paths.set(id.slice(0, -5), points); else targets.set(id, [points[0], points[1], points[2]]);
+    return { generation: placePieces(generation, placesOf, targets, paths), shaped };
+  }
+  /** The two jobs of the worker, each in one of its own, so that the page goes on answering; replaced in tests. */
+  shaped(shape: ShapeJob): Promise<Shaped> { return this.work<Shaped>({ shape }); }
+  skins(bodies: SkinBody[], sides: SidePicture[], size: number): Promise<Skin[]> { return this.work<Skin[]>({ bodies, sides, size }); }
+  private work<T>(job: unknown): Promise<T> {
     const signal = this.controller?.signal, worker = new Worker(new URL("./skin.worker", import.meta.url), { type: "module" });
-    return new Promise<Skin[]>((resolve, reject) => {
+    return new Promise<T>((resolve, reject) => {
       const stop = () => { worker.terminate(); reject(new Error("The request was cancelled.")); };
       const end = () => { worker.terminate(); signal?.removeEventListener("abort", stop); };
       signal?.addEventListener("abort", stop);
-      worker.onmessage = ({ data }: MessageEvent<{ skins?: Skin[] }>) => { end(); if (data.skins) resolve(data.skins); else reject(new GenerationError("The bodies cannot be sculpted")); };
+      worker.onmessage = ({ data }: MessageEvent<{ done?: T }>) => { end(); if (data.done) resolve(data.done); else reject(new GenerationError("The bodies cannot be sculpted")); };
       worker.onerror = () => { end(); reject(new GenerationError("The bodies cannot be sculpted")); };
-      worker.postMessage({ bodies, sides, size });
+      worker.postMessage(job);
     });
   }
 

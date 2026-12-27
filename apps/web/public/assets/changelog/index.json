@@ -1,11 +1,82 @@
 {
-  "currentVersion": "0.39.0",
+  "currentVersion": "0.40.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.40.0",
+      "date": "2026-12-27",
+      "summary": "3D objects from a picture keep its pose, follow its outline, have real eyes, straps and lettering, and are corrected part by part",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "Before modelling, the model describes the picture to itself: subject, style, pose, each part, accessories and every lettering, read letter by letter (SC-0198)."
+        },
+        {
+          "type": "Feature",
+          "description": "The object keeps the pose of the picture unless the prompt asks for another."
+        },
+        {
+          "type": "Feature",
+          "description": "The editor pulls the sculpted bodies to the outline drawn from each side, and puts eyes, noses and other pieces where they are seen."
+        },
+        {
+          "type": "Feature",
+          "description": "Eyes are one glossy piece with iris, pupil, rim and lights, and the lids fit around them."
+        },
+        {
+          "type": "Feature",
+          "description": "Straps, such as collars and belts, are flat bands with thickness that lie on the skin."
+        },
+        {
+          "type": "Feature",
+          "description": "Lettering is made of real letters, engraved or raised, with the fonts of the editor."
+        },
+        {
+          "type": "Feature",
+          "description": "The details of the picture are sent larger, cut from the drawing at a higher resolution."
+        },
+        {
+          "type": "Improvement",
+          "description": "With Balanced the result is corrected twice and with Best four times, each time looking at some parts: the whole and its pose, the main part, the ends, and accessories with their lettering. The one that keeps the drawn outline best is delivered."
+        },
+        {
+          "type": "Improvement",
+          "description": "Accessories are shown to the model one by one for its correction."
+        },
+        {
+          "type": "Improvement",
+          "description": "The default prompt Image to 3D generation asks for the pose, the detail of each part, accessories made as real ones and exact lettering."
+        },
+        {
+          "type": "Improvement",
+          "description": "The panel says the new number of requests, up to five with Balanced and eight with Best."
+        },
+        {
+          "type": "Fix",
+          "description": "The skin no longer shows a second collar or nose painted beside the real one."
+        },
+        {
+          "type": "Security",
+          "description": "The description, the regions to enlarge, the texts and the places of the model are checked and bounded in the server and in the editor. A text only chooses among the fonts of the editor. All pictures go only to the provider in use."
+        },
+        {
+          "type": "Engineering",
+          "description": "Format version 4 and skill version 5 of generated objects; earlier answers are still read. The server and the editor have to be updated together."
+        },
+        {
+          "type": "Engineering",
+          "description": "`POST /api/ai/generate-3d` has the new stages `study` and `close`, the picture `detailsPng` and the `focus` of a review."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.40.0.md",
+      "source": "doc/changelog/0.40.0.md"
+    },
     {
       "version": "0.39.0",
       "date": "2026-12-27",

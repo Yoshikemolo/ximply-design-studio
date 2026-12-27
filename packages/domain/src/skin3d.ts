@@ -6,22 +6,24 @@ import { unwrap } from "./unwrap3d";
 /** What makes the skins of a generated object, away from the page (SC-0197): plain data in, plain data out. */
 export interface SkinBody {
   id: string;
-  /** A body to sculpt, or one already made. */
+  /** A body to sculpt, one already made, or one sculpted before, whose forms only say its tones. */
   sculpt?: Sculpt;
   mesh?: { positions: Float32Array; normals: Float32Array; indices: Uint32Array };
   /** Its place in the object, in rows of the matrix by columns. */
   matrix: number[];
   projected: boolean;
+  /** It lies on the sculpted bodies, which do not take its colours. */
+  covers?: boolean;
   relief: number;
 }
 export interface Skin { id: string; positions: Float32Array; normals: Float32Array; indices: Uint32Array; uvs?: Float32Array; size?: number; color?: Uint8ClampedArray; bumps?: Uint8ClampedArray }
 export interface SideSource { side: SideName; pixels: Pixels4; mirrored: boolean }
 
 /** The skins of the sculpted and the projected bodies; the others are only there to hide what is behind them. */
-export function makeSkins(bodies: readonly SkinBody[], sources: readonly SideSource[], most: number): Skin[] {
-  const sides = sources.map(cleanSide).filter((side): side is SidePicture => !!side);
+export function makeSkins(bodies: readonly SkinBody[], sources: readonly (SideSource | SidePicture)[], most: number): Skin[] {
+  const sides = sources.map((source) => ("box" in source ? source : cleanSide(source))).filter((side): side is SidePicture => !!side);
   const made = bodies.map((body) => {
-    const field = body.sculpt ? new SculptField(body.sculpt) : null, mesh = body.sculpt ? sculptMesh(body.sculpt, field!) : body.mesh!;
+    const field = body.sculpt ? new SculptField(body.sculpt) : null, mesh = body.mesh ?? sculptMesh(body.sculpt!, field!);
     return { body, field, mesh, placed: placedIn(mesh.positions, body.matrix, false), long: spanOf(mesh.positions) * scaleOf(body.matrix) };
   });
   const largest = Math.max(...made.map((item) => item.long), 1e-9), toned = (sculpt?: Sculpt) => !!sculpt && (sculpt.paint.length > 0 || sculpt.forms.some((form) => form.color && form.color !== sculpt.color));
@@ -35,7 +37,7 @@ export function makeSkins(bodies: readonly SkinBody[], sources: readonly SideSou
     let color: Uint8ClampedArray;
     if (projected) {
       const inPlace = { ...flat, positions: placedIn(flat.positions, body.matrix, false), normals: placedIn(flat.normals, body.matrix, true) };
-      color = projectSides(sides, made.filter((item) => item.mesh.indices.length).map((item) => ({ positions: item.mesh === mesh ? placed : item.placed, indices: item.mesh.indices })), [inPlace], size, () => [0.5, 0.5, 0.5])[0];
+      color = projectSides(sides, made.filter((item) => item.mesh.indices.length).map((item) => ({ positions: item.mesh === mesh ? placed : item.placed, indices: item.mesh.indices, covers: item.body.covers })), [inPlace], size, () => [0.5, 0.5, 0.5], !!body.sculpt)[0];
     } else color = paintSkin(flat, size, tone);
     const bumps = projected && body.relief > 0 ? { bumps: bumpsOf(color, size, body.relief) } : {};
     fillGaps(color);
@@ -69,6 +71,7 @@ export function cleanSide({ side, pixels, mirrored }: SideSource): SidePicture |
   let left = width, right = -1, top = height, bottom = -1;
   for (let at = 0; at < count; at++) if (inside[at]) { const x = at % width, y = (at - x) / width; left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y); }
   if (right - left < 8 || bottom - top < 8) return null;
+  const mask = inside.slice();
   // Two pixels of the edge hold some background; then colours spread outwards from what is left.
   const reach = Math.max(1, Math.round(Math.max(width, height) / 300));
   for (let turn = 0; turn < reach; turn++) { const before = inside.slice(); for (let at = 0; at < count; at++) if (before[at] && ((at % width && !before[at - 1]) || ((at + 1) % width && !before[at + 1]) || !(before[at - width] ?? 0) || !(before[at + width] ?? 0))) inside[at] = 0; }
@@ -83,7 +86,7 @@ export function cleanSide({ side, pixels, mirrored }: SideSource): SidePicture |
       for (let k = 0; k < 3; k++) data[next * 4 + k] = data[at * 4 + k];
     }
   }
-  return { side, pixels: { width, height, data }, box: { x: left, y: top, width: right - left + 1, height: bottom - top + 1 } };
+  return { side, pixels: { width, height, data }, box: { x: left, y: top, width: right - left + 1, height: bottom - top + 1 }, mask };
 }
 /** What is not background: by its transparency if it has any, otherwise by the colour that surrounds it. */
 function subject(data: Uint8ClampedArray, width: number, height: number): Uint8Array {

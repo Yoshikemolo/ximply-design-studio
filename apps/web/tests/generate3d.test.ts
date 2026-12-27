@@ -14,9 +14,10 @@ import { newLayer, type Layer } from '../../../packages/domain/src/document';
 import { emptyScene, newNode, validScene } from '../../../packages/domain/src/scene3d';
 import { packNumbers } from '../../../packages/domain/src/space3d';
 import type { Feature3D } from '../../../packages/domain/src/part3d';
-import type { Generation3dRequest, Generation3dResult, Generation3dViews } from '../../../packages/domain/src/scene3d-generation';
+import type { Generation3dRequest, Generation3dResult, Generation3dStudy, Generation3dViews } from '../../../packages/domain/src/scene3d-generation';
 import type { Pixels } from '../../../packages/domain/src/agent-surfaces';
 import { makeSkins } from '../../../packages/domain/src/skin3d';
+import { shapeBodies } from '../../../packages/domain/src/shape3d';
 import { translate } from '../src/app/i18n';
 import { ES_GENERATE_3D } from '../src/app/i18n-generate3d';
 
@@ -54,10 +55,12 @@ class TestPixels extends AgentPixelsService {
 class FakeSession {
   requests: Generation3dRequest[] = [];
   views: () => Promise<string> = async () => { throw new Error('No sides'); };
+  study: () => Promise<Generation3dStudy> = async () => { throw new Error('Not studied'); };
   answer: () => Promise<unknown> = async () => example();
   async generate3d(request: Generation3dRequest, _signal?: AbortSignal, onEvent?: (event: { type: 'trying'; model: string }) => void): Promise<Generation3dResult | Generation3dViews> {
     this.requests.push(request);
-    if (request.stage === 'views') return { kind: 'views', image: await this.views() };
+    if (request.stage === 'study') return { kind: 'study', study: await this.study() } as unknown as Generation3dViews;
+    if (request.stage === 'views' || request.stage === 'close') return { kind: request.stage, image: await this.views() };
     onEvent?.({ type: 'trying', model: 'text-model' });
     return { kind: 'scene3d', skill: 1, generation: await this.answer(), provider: request.provider, model: 'text-model' };
   }
@@ -192,16 +195,24 @@ describe('with sides and corrections', () => {
   function ready(quality: 'fast' | 'balanced' | 'best', provider: 'openai' | 'anthropic' = 'openai') {
     const made = setup([rect('a', 0, 0, 40, 40, '#00ff00')], ['a'], provider);
     made.service.skins = async (bodies, sides, size) => makeSkins(bodies, sides, Math.min(size, 256));
+    made.service.shaped = async (job) => shapeBodies(job);
+    made.session.study = async () => ({ subject: 'A ball', style: 'Plain', notes: 'Round', close: 'the head', parts: [{ name: 'Top', crop: [0, 0, 500, 500] }, { name: 'Base', crop: [0, 500, 1000, 500] }] });
     let count = 0;
     made.session.views = async () => picture();
     made.session.answer = async () => answer(`Try ${++count}`);
     return { ...made, run: () => made.service.generate({ quality }) };
   }
-  it('asks as many times as the quality says, and passes on what each stage needs', async () => {
+  it('asks as many times as the quality says, and passes on what each stage needs', { timeout: 20000 }, async () => {
     const best = ready('best'), id = await best.run();
-    expect(best.session.requests.map((request) => request.stage)).toEqual(['views', 'build', 'review', 'review']);
-    expect(best.session.requests.map((request) => [!!request.viewsPng, !!request.renderPng, request.previous?.includes('Try') ?? false])).toEqual([[false, false, false], [true, false, false], [true, true, true], [true, true, true]]);
-    const scene = best.editor.document().layers.find((layer) => layer.id === id)!.scene3d!, node = scene.nodes.find((item) => item.name === 'Try 3')!;
+    expect(best.session.requests.map((request) => request.stage)).toEqual(['study', 'views', 'close', 'build', 'review', 'review', 'review', 'review']);
+    expect(best.session.requests.map((request) => [request.study?.notes, !!request.closePng])).toEqual([[undefined, false], ['Round', false], ['Round', false], ...Array(5).fill(['Round', true])]);
+    // Each correction has its own parts to look at, and all but the first step see the details of the picture larger.
+    expect(best.session.requests.map((request) => request.focus?.join())).toEqual([undefined, undefined, undefined, undefined, 'whole', 'main', 'ends', 'fittings']);
+    expect(best.session.requests.map((request) => !!request.detailsPng)).toEqual([false, ...Array(7).fill(true)]);
+    const sheet = await decode(best.session.requests[1].detailsPng!);
+    expect([sheet.width, sheet.height, Array.from(sheet.data.slice((256 * 1024 + 256) * 4, (256 * 1024 + 256) * 4 + 3))]).toEqual([1024, 512, [0, 255, 0]]);
+    expect(best.session.requests.map((request) => [!!request.viewsPng, !!request.renderPng, request.previous?.includes('Try') ?? false])).toEqual([[false, false, false], [false, false, false], [true, false, false], [true, false, false], ...Array(4).fill([true, true, true])]);
+    const scene = best.editor.document().layers.find((layer) => layer.id === id)!.scene3d!, node = scene.nodes.find((item) => item.name === 'Try 5')!;
     expect(validScene(scene)).toBe(true);
     const material = scene.materials.find((item) => item.id === node.material)!, skin = await decode(scene.textures.find((item) => item.id === material.maps.color)!.source);
     expect([skin.width, !!material.maps.normal]).toEqual([256, true]);
@@ -214,7 +225,46 @@ describe('with sides and corrections', () => {
     expect(fast.session.requests.map((request) => request.stage)).toEqual(['build']);
     const balanced = ready('balanced');
     await balanced.run();
-    expect(balanced.session.requests.map((request) => request.stage)).toEqual(['views', 'build', 'review']);
+    expect(balanced.session.requests.map((request) => request.stage)).toEqual(['study', 'views', 'build', 'review', 'review']);
+  });
+  it('goes on to the next parts when the model finds nothing in some, and keeps no correction that loses the outline', async () => {
+    const done = ready('best');
+    let count = 0;
+    done.session.answer = async () => (count++ >= 2 ? { done: true } : answer(`Try ${count}`));
+    const id = await done.run();
+    expect(done.session.requests.filter((request) => request.stage === 'review')).toHaveLength(4);
+    expect(done.editor.document().layers.find((layer) => layer.id === id)!.scene3d!.nodes[1].name).toBe('Try 2');
+    const worse = ready('balanced');
+    let turn = 0;
+    // The drawing is twice as tall as wide; the corrections are wide discs.
+    worse.session.answer = async () => { const given = answer(`Try ${++turn}`); if (turn > 1) given.pieces[0].shape.forms[0].radii = [2, 0.2, 2]; return given; };
+    const kept = await worse.run();
+    expect(worse.editor.document().layers.find((layer) => layer.id === kept)!.scene3d!.nodes[1].name).toBe('Try 1');
+    expect(worse.service.message()?.ok).toBe(true);
+    const never = ready('fast');
+    never.session.answer = async () => ({ done: true });
+    expect(await never.run()).toBeNull();
+  });
+  it('makes the texts of an answer as letters of the faces it carries', async () => {
+    const one = ready('fast');
+    vi.stubGlobal('fetch', async (path: string) => new Response(readFileSync(`apps/web/public${path}`)));
+    try {
+      one.session.answer = async () => ({ format: 'xds-scene3d-generation', version: 4, name: 'Sign', pieces: [{ id: 'a', name: 'Word', shape: { type: 'extrude', depth: 0.01, outlines: { text: 'HO', height: 0.1 } } }] });
+      const id = await one.run(), shape = one.editor.document().layers.find((layer) => layer.id === id)!.scene3d!.nodes.find((node) => node.name === 'Word')!.shape as { outlines: { points: number[]; holes: number[][] }[] };
+      expect(shape.outlines.map((outline) => outline.holes.length).sort()).toEqual([0, 1]);
+      const bar = shape.outlines.find((outline) => !outline.holes.length)!.points.filter((_, i) => i % 2);
+      expect(Math.max(...bar) - Math.min(...bar)).toBeCloseTo(0.1, 5);
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it('makes an eye one glossy piece with its own picture, and puts it where it is seen', async () => {
+    const one = ready('balanced');
+    one.session.answer = async () => { const given = answer('Head'); return { ...given, version: 4, pieces: [...given.pieces, { id: 'e', name: 'Eye', parent: 'a', position: [0.05, 0.05, 0.3], seat: { on: 'a', sink: 0 }, seen: { side: 'front', picture: 'views', at: [(1000 * 31) / 120, 500] }, shape: { type: 'eye', radius: 0.05, iris: { color: '#884422' } } }] }; };
+    const id = await one.run(), scene = one.editor.document().layers.find((layer) => layer.id === id)!.scene3d!, eye = scene.nodes.find((node) => node.name === 'Eye')!, material = scene.materials.find((item) => item.id === eye.material)!;
+    expect(validScene(scene)).toBe(true);
+    expect([material.clearcoat, !!material.maps.color, eye.shape!.type]).toEqual([1, true, 'mesh']);
+    // The drawing spans 30 pixels, from 10 to 40, over a body 0.6 wide: pixel 31 is 6 from its middle.
+    expect(eye.position[0]).toBeCloseTo(0.12, 1);
+    expect(eye.position[2]).toBeGreaterThan(0.2);
   });
   it('goes on without the sides or the correction that fails, and says so', async () => {
     const one = ready('balanced');

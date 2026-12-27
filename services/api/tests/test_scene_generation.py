@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from src import scene_generation
 from src.identity import IdentityError, TokenVerifier
 from src.main import FileDocumentRepository, create_app
-from src.scene_generation import MAX_DEPTH, MAX_PIECES, SKILL_PATH, generation_from, generation_instruction, skill_text, views_instruction
+from src.scene_generation import MAX_DEPTH, MAX_PIECES, SKILL_PATH, Study, close_instruction, generation_from, generation_instruction, skill_text, study_from, study_instruction, views_instruction
 from tests.support import CONFIG, NOW, FakeKeycloak, jwks, licensed, token
 from tests.test_providers import ADAPTERS, TOKENS, HostCase
 
@@ -65,8 +65,8 @@ class FormatTests(unittest.TestCase):
     def test_the_skill_names_its_version_and_limits(self):
         text = skill_text()
         self.assertIn('xds-scene3d-generation', text)
-        self.assertIn('version 3', text)
-        self.assertIn('skill version 4', text)
+        self.assertIn('version 4', text)
+        self.assertIn('skill version 5', text)
         self.assertIn('one flat list of plain numbers', text)
         for limit in ('At most 200 pieces, 40 of them sculpts and 24 parts, 64 materials and 16 textures', 'at most 16 levels of links', 'at most 50000', '1 to 160 forms and at most 60 tones'):
             self.assertIn(limit, text)
@@ -94,6 +94,77 @@ class FormatTests(unittest.TestCase):
             refused(self, {**minimal(shape=body, seat=seat), 'version': 3})
         for wrong in ({**side, 'side': 'bottom'}, {**side, 'picture': 'https://example.test/a.png'}, {**side, 'crop': [950, 0, 100, 100]}):
             refused(self, {**minimal(), 'version': 3, 'sides': [wrong]})
+
+    def test_eyes_of_one_piece_and_places_seen_are_of_version_4_and_bounded(self):
+        eye = {'type': 'eye', 'radius': 0.02, 'iris': {'color': '#6a4020'}}
+        seen = {'side': 'front', 'picture': 'close', 'at': [400, 300]}
+        fourth = {**minimal(shape=eye, seen=seen), 'version': 4}
+        [piece] = generation_from(json.dumps(fourth))['pieces']
+        self.assertEqual({'type': 'eye', 'radius': 0.02, 'white': '#f4f1ec', 'iris': {'color': '#6a4020', 'size': 0.55, 'ring': '#1a1210'}, 'pupil': {'size': 0.45, 'color': '#050404', 'shape': 'round'},
+                          'lights': [], 'gaze': [0, 0], 'threads': 0.5, 'shade': 0.4}, piece['shape'])
+        self.assertEqual(seen, piece['seen'])
+        for before in (minimal(shape=eye), minimal(seen=seen), {**minimal(), 'sides': [{'side': 'front', 'picture': 'close', 'crop': [0, 0, 100, 100]}]}):
+            refused(self, {**before, 'version': 3})
+        for wrong in ({'radius': 0}, {'iris': {}}, {'iris': {'color': '#6a4020', 'size': 2}}, {'pupil': {'shape': 'star'}}, {'lights': [{'at': [0, 0]}]}, {'lights': [{'at': [0, 0], 'size': 0.1}] * 7}, {'gaze': [90, 0]}, {'url': 'x'}):
+            refused(self, {**minimal(shape={**eye, **wrong}), 'version': 4})
+        for wrong in ({'at': [1200, 0]}, {'picture': 'web'}, {'side': 'below'}):
+            refused(self, {**minimal(seen={**seen, **wrong}), 'version': 4})
+
+    def test_joints_are_of_version_4_and_lead_to_earlier_ones(self):
+        ball = {'kind': 'ball', 'at': [0, 0, 0], 'radii': [1, 1, 1], 'joint': 'neck'}
+        neck, jaw = {'id': 'neck', 'at': [0, 1, 0], 'rotation': [0, 30, 0]}, {'id': 'jaw', 'at': [0, 0, 1], 'on': 'neck'}
+        body = {'type': 'sculpt', 'color': '#ffffff', 'forms': [ball], 'joints': [neck, jaw]}
+        [piece] = generation_from(json.dumps({**minimal(shape=body), 'version': 4}))['pieces']
+        self.assertEqual(('neck', [0, 30, 0], 'neck'), (piece['shape']['forms'][0]['joint'], piece['shape']['joints'][0]['rotation'], piece['shape']['joints'][1]['on']))
+        refused(self, {**minimal(shape=body), 'version': 3})
+        for wrong in ({'joints': [jaw, neck]}, {'joints': [neck, neck]}, {'joints': [jaw]}, {'joints': []}, {'joints': [neck] + [{'id': f'j{n}', 'at': [0, 0, 0]} for n in range(24)]}):
+            refused(self, {**minimal(shape={**body, **wrong}), 'version': 4})
+
+    def test_straps_and_lettering_are_of_version_4_and_bounded(self):
+        band = {'type': 'band', 'path': [0, 0, 0, 1, 0, 0, 1, 0, 1], 'width': 0.02, 'thickness': 0.003, 'closed': True}
+        words = {'text': '  Nº\t7 ', 'height': 0.01}
+        plate = {'type': 'part', 'features': [{'id': 'a', 'type': 'extrude', 'plane': 'front', 'outlines': words, 'depth': 0.001}]}
+        for shape in (band, {'type': 'extrude', 'outlines': words, 'depth': 0.1}, plate):
+            self.assertEqual(shape['type'], generation_from(json.dumps({**minimal(shape=shape), 'version': 4}))['pieces'][0]['shape']['type'])
+            refused(self, {**minimal(shape=shape), 'version': 3})
+        made = generation_from(json.dumps({**minimal(shape=plate), 'version': 4}))['pieces'][0]['shape']['features'][0]['outlines']
+        self.assertEqual({'text': 'Nº 7', 'height': 0.01, 'font': 'sans', 'bold': True, 'italic': False}, made)
+        for wrong in ({'text': ' '}, {'text': 'x' * 61}, {'font': 'https://example.test/a.woff'}, {'height': 0}, {'url': 'x'}):
+            refused(self, {**minimal(shape={'type': 'extrude', 'outlines': {**words, **wrong}, 'depth': 0.1}), 'version': 4})
+        refused(self, {**minimal(shape={**band, 'path': [0, 0, 0, 1, 0, 0]}), 'version': 4})
+
+    def test_details_are_named_and_each_review_says_what_it_looks_at(self):
+        study = Study(notes='x', close='the head', parts=[{'name': 'Ear', 'crop': [0, 0, 100, 100]}, {'name': 'Buckle', 'crop': [0, 0, 50, 50]}])
+        self.assertIn('Image 2 ("details") shows parts of image 1 larger, in cells from left to right and from top to bottom: 1, Ear; 2, Buckle.', views_instruction('', study, True))
+        self.assertIn('Image 3 ("details")', close_instruction('', study, True))
+        text = generation_instruction('', True, '{}', study, True, True, True, ['ends', 'fittings'])
+        for words in ('Image 3 ("close")', 'Image 4 ("details")', 'Image 5 shows what the editor built', 'Image 6 shows the same result from close', '- THE ENDS', '- WHAT IT WEARS'):
+            self.assertIn(words, text)
+        self.assertNotIn('THE WHOLE:', text)
+
+    def test_every_step_keeps_the_pose_of_the_picture_unless_the_user_asks(self):
+        for text in (study_instruction(''), views_instruction(''), generation_instruction(''), generation_instruction('', previous='{}')):
+            self.assertIn('pose', text)
+            self.assertRegex(text, r'unless\s+the\s+(instruction\s+of\s+the\s+)?user\s+asks')
+
+    def test_a_study_is_kept_as_bounded_words(self):
+        study = study_from('```json\n' + json.dumps({'subject': 'A dog', 'style': 'Painted\x00 lightly', 'notes': {'EARS': 'Hanging'}, 'close': 'the head', 'run': 'x', 'parts': [{'name': 'Left\near', 'crop': [10, 10, 100, 80]}, {'name': 'Bad', 'crop': [990, 0, 100, 1]}, 'x', {'crop': [0, 0, 9, 9]}]}) + '\n```')
+        self.assertEqual({'subject': 'A dog', 'style': 'Painted lightly', 'notes': '{"EARS": "Hanging"}', 'close': 'the head', 'parts': [{'crop': [10, 10, 100, 80], 'name': 'Left ear'}]}, study)
+        self.assertEqual(10000, len(study_from(json.dumps({'notes': 'x' * 20000}))['notes']))
+        for wrong in ('{}', '[]', 'A dog', '{"notes": ""}'):
+            with self.assertRaises(IdentityError):
+                study_from(wrong)
+
+    def test_the_study_goes_with_every_later_step_and_pictures_are_numbered_in_order(self):
+        study = Study(subject='A dog', style='Cartoon', notes='EARS hang', close='the head')
+        for text in (views_instruction('', study), close_instruction('', study), generation_instruction('', study=study), generation_instruction('', True, '{}', study)):
+            self.assertIn('EARS hang', text)
+            self.assertIn('Cartoon', text)
+        self.assertIn('only the head, larger', close_instruction('', study))
+        text = generation_instruction('', True, '{}', study, True, True)
+        for words in ('Image 2 ("views")', 'Image 3 ("close")', 'Image 4 shows what the editor built', 'Image 5 shows the same result from close', '{"done": true}'):
+            self.assertIn(words, text)
+        self.assertTrue(study_instruction('sitting').endswith('Instruction of the user: sitting'))
 
     def test_every_shape_of_the_skill_is_read(self):
         shapes = [
@@ -174,7 +245,7 @@ class FormatTests(unittest.TestCase):
         refused(self, '{"format": "xds-scene3d-generation", "version": 1, "name": "A", "pieces": [{"id": "a", "name": "A", "position": [0, NaN, 0]}]}')
         refused(self, '{"format": "xds-scene3d-generation", "version": 1, "name": "A", "pieces": [{"id": "a", "name": "A", "position": [0, Infinity, 0]}]}')
         refused(self, {**minimal(), 'version': True})
-        refused(self, {**minimal(), 'version': 4})
+        refused(self, {**minimal(), 'version': 5})
         refused(self, {**minimal(), 'format': 'other'})
 
     def test_references_lead_somewhere_and_links_never_go_round(self):
@@ -240,6 +311,10 @@ class FakeBuilder:
         self.thorough = thorough
         return self.answer()
 
+    def study(self, token, images, prompt, on_model=None):
+        self.looked = (images, prompt)
+        return study_from('{"subject": "A dog", "notes": "Ears hang", "close": "the head"}')
+
     def edit_image(self, token, images, prompt, transparent, on_model=None, size=None, quality='balanced'):
         self.drawn = (images, prompt, transparent, size, quality)
         return PNG + b'sheet'
@@ -278,7 +353,7 @@ class RouteTests(unittest.TestCase):
         answer = self.call({'provider': 'openai', 'prompt': 'make it oak', 'selectionPng': DATA_URL})
         self.assertEqual(200, answer.status_code, answer.text)
         result = answer.json()
-        self.assertEqual(('scene3d', 4, 'openai', 'text-model', 'Round table'), (result['kind'], result['skill'], result['provider'], result['model'], result['generation']['name']))
+        self.assertEqual(('scene3d', 5, 'openai', 'text-model', 'Round table'), (result['kind'], result['skill'], result['provider'], result['model'], result['generation']['name']))
         [(used, images, prompt)] = self.provider.calls
         self.assertEqual((SECRET, [PNG]), (used, images))
         self.assertIn('xds-scene3d-generation', prompt)
@@ -306,10 +381,30 @@ class RouteTests(unittest.TestCase):
         for words in ('"stage": "views"', '"stage": "review"', '"images": 3', '"output": "image"'):
             self.assertIn(words, audit)
 
+    def test_the_picture_is_studied_its_finest_part_drawn_and_a_review_may_find_nothing(self):
+        self.connect()
+        studied = self.call({'selectionPng': DATA_URL, 'stage': 'study', 'prompt': 'sitting'}).json()
+        self.assertEqual(('study', 'A dog'), (studied['kind'], studied['study']['subject']))
+        self.assertEqual(([PNG], study_instruction('sitting')), self.provider.looked)
+        sheet, close, render, near = ('data:image/png;base64,' + base64.b64encode(PNG + end).decode() for end in (b'v', b'c', b'r', b'n'))
+        drawn = self.call({'selectionPng': DATA_URL, 'stage': 'close', 'viewsPng': sheet, 'study': studied['study']}).json()
+        self.assertEqual('close', drawn['kind'])
+        self.assertEqual([PNG, PNG + b'v'], self.provider.drawn[0])
+        self.assertIn('Ears hang', self.provider.drawn[1])
+        self.provider.answer = lambda: generation_from('{"done": true}')
+        review = {'selectionPng': DATA_URL, 'stage': 'review', 'viewsPng': sheet, 'closePng': close, 'renderPng': render, 'renderClosePng': near, 'study': studied['study'], 'previous': '{}'}
+        self.assertEqual({'done': True}, self.call(review).json()['generation'])
+        self.assertEqual([PNG, PNG + b'v', PNG + b'c', PNG + b'r', PNG + b'n'], self.provider.calls[-1][1])
+        # Building must give an object.
+        self.assertEqual(502, self.call({'selectionPng': DATA_URL}).status_code)
+        audit = (self.data / 'audit' / 'admin.jsonl').read_text()
+        self.assertIn('"output": "text"', audit)
+        self.assertNotIn('Ears', audit)
+
     def test_a_stage_takes_only_its_own_pictures(self):
         self.connect()
         for extra in ({'stage': 'views', 'viewsPng': DATA_URL}, {'stage': 'build', 'renderPng': DATA_URL}, {'stage': 'review', 'renderPng': DATA_URL}, {'stage': 'review', 'previous': '{}'},
-                      {'stage': 'other'}, {'viewsPng': 'https://example.test/a.png'}):
+                      {'stage': 'other'}, {'stage': 'build', 'focus': ['whole']}, {'stage': 'review', 'renderPng': DATA_URL, 'previous': '{}', 'focus': ['all']}, {'stage': 'study', 'detailsPng': DATA_URL}, {'stage': 'study', 'viewsPng': DATA_URL}, {'stage': 'close', 'viewsPng': DATA_URL}, {'stage': 'build', 'study': {'notes': 'x' * 10001}}, {'stage': 'build', 'study': {'token': 'x'}}, {'viewsPng': 'https://example.test/a.png'}):
             self.assertEqual(422, self.call({'selectionPng': DATA_URL, **extra}).status_code, extra)
         self.assertEqual([], self.provider.calls)
 
@@ -368,6 +463,16 @@ class AdapterTests(HostCase):
         self.host.then(200, says(json.dumps(example())))
         self.assertEqual('Round table', adapter(text_model='one', timeout=5).build3d(TOKENS['openai'], [PNG], 'Build it', thorough=True)['name'])
         self.assertEqual([True, False], ['reasoning' in json.loads(request['body']) for request in self.host.requests])
+
+    def test_every_adapter_studies_a_picture(self):
+        for name, (adapter, says, _) in ADAPTERS.items():
+            with self.subTest(provider=name):
+                self.host.requests.clear()
+                made = adapter(text_model='one', timeout=5)
+                provider = made.under('account') if name == 'openrouter' else made
+                self.host.then(200, says('{"subject": "A dog", "notes": "Ears hang"}'))
+                self.assertEqual('Ears hang', provider.study(TOKENS[name], [PNG], 'Look')['notes'])
+                self.assertIn(base64.b64encode(PNG).decode(), self.host.requests[0]['body'].decode())
 
     def test_an_answer_outside_the_format_is_refused_for_every_adapter(self):
         for name, (adapter, says, _) in ADAPTERS.items():
