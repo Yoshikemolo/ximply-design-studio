@@ -1,11 +1,62 @@
 {
-  "currentVersion": "0.37.0",
+  "currentVersion": "0.38.0",
   "licence": {
     "file": "LICENSE",
     "name": "Ximply Design Studio \u2014 Limited Use Licence",
     "sha256": "fcebf6d3e2e137dc0b9d4af5082dc2c15907b49e38b590363d4bf0ec60939e07"
   },
   "entries": [
+    {
+      "version": "0.38.0",
+      "date": "2026-12-27",
+      "summary": "A collection of 75 materials in twelve families, most of them with procedural patterns, faster views, and views that follow their camera",
+      "breakingChanges": [],
+      "changes": [
+        {
+          "type": "Feature",
+          "description": "A collection of 75 ready materials with a picture of each, in twelve families: basic, glass, stone, concrete, marble, wood, metals, ceramic, plastics, leather, rough surfaces and ice (SC-0195)."
+        },
+        {
+          "type": "Feature",
+          "description": "Their patterns are procedural: they are worked out on the piece itself, without pictures or texture coordinates, and stay sharp from near. Size, colours, relief and others of each are changed in the panel, seen at once on the piece."
+        },
+        {
+          "type": "Feature",
+          "description": "A material of the collection takes the size of the piece it is given to."
+        },
+        {
+          "type": "Improvement",
+          "description": "A view that looks through a camera of the scene follows it while it is moved, turned, typed, undone or carried by a parent from any view (SC-0196)."
+        },
+        {
+          "type": "Improvement",
+          "description": "A new pattern is prepared while the views go on, with its middle colour meanwhile; before, the first one could stop the page for more than a second."
+        },
+        {
+          "type": "Improvement",
+          "description": "Views, copies of a piece and undo share the geometry already made, and the pictures of the collection are kept in the browser for the next visit."
+        },
+        {
+          "type": "Fix",
+          "description": "A camera used by a divided view could not be deleted. Now it can, and the views that looked through it become corner views."
+        },
+        {
+          "type": "Security",
+          "description": "The pattern of a material is a checked list of known nodes with limits, equal in the editor and the server. Nothing written in a document becomes part of a shader."
+        },
+        {
+          "type": "Engineering",
+          "description": "Documents whose materials have patterns do not open in earlier versions, and a server needs this version to keep them."
+        },
+        {
+          "type": "Engineering",
+          "description": "Files of other formats do not carry patterns yet: each material leaves its middle colour, and the editor says so."
+        }
+      ],
+      "capabilityStatus": "local-preview",
+      "markdown": "0.38.0.md",
+      "source": "doc/changelog/0.38.0.md"
+    },
     {
       "version": "0.37.0",
       "date": "2026-12-27",

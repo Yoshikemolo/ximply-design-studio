@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { effectPasses, faceGraph, matcap } from './looks';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { setUnlit } from './unlit';
+import { graphLinks, plainColor } from '../../domain/src/material-graph';
+import { dressSurface } from './surface-shader';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -10,7 +11,7 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { Camera3D, MapSlot, Material3D, Mesh3D, Node3D, Scene3D, Texture3D, View3D } from '../../domain/src/scene3d';
 import { acting } from '../../domain/src/modifiers3d';
-import { nodeGeometry } from './geometry';
+import { freeGeometry, takeGeometry } from './shared-geometry';
 
 /**
  * Keeps a Three.js scene in step with a stored one (ADR-0043). Stored scenes are never changed
@@ -38,6 +39,41 @@ export class Stage {
   constructor(private readonly onReady: () => void = () => {}) { this.scene.add(this.root); }
 
   object(id: string): THREE.Object3D | undefined { return this.pieces.get(id)?.object; }
+  material(id: string): THREE.MeshPhysicalMaterial | undefined { return this.materials.get(id)?.material; }
+  /**
+   * Shaders of patterns take a moment to compile, and drawing with one that is not ready stops the
+   * page. A view that sets this shows such materials in their middle tone until they are.
+   */
+  patient = false;
+  private readonly compiled = new Set<string>();
+  private readonly compiling = new Set<string>();
+  private readonly tones = new Map<string, THREE.MeshPhysicalMaterial>();
+  private waits(material: THREE.Material): boolean { return !!material.userData['nodes'] && !this.compiled.has(material.customProgramCacheKey()); }
+  /** Compiles what is new without stopping the page. To be called with the renderer and the lights as they will draw. */
+  async compile(renderer: THREE.WebGLRenderer, camera: THREE.Camera): Promise<void> {
+    const work: Promise<unknown>[] = [];
+    for (const { object, node } of this.pieces.values()) {
+      const made = node.material ? this.materials.get(node.material) : undefined, code = made?.material.customProgramCacheKey() ?? '';
+      if (!made || !(object instanceof THREE.Mesh) || !this.waits(made.material) || this.compiling.has(code)) continue;
+      this.compiling.add(code);
+      work.push(renderer.compileAsync(new THREE.Mesh(object.geometry, made.material), camera, this.scene).catch(() => undefined).then(() => {
+        this.compiling.delete(code);
+        this.compiled.add(code);
+        if (!this.patient) return;
+        for (const piece of this.pieces.values()) this.dress(piece.object, piece.node);
+        this.onReady();
+      }));
+    }
+    await Promise.all(work);
+  }
+  /** What stands in for a material that is not ready. */
+  private tone(id: string): THREE.MeshPhysicalMaterial {
+    const { stored } = this.materials.get(id)!, tone = this.tones.get(id) ?? new THREE.MeshPhysicalMaterial();
+    tone.color.set((stored.graph && plainColor(stored.graph)) || stored.color);
+    tone.metalness = stored.metalness; tone.roughness = stored.roughness;
+    this.tones.set(id, tone);
+    return tone;
+  }
   /** Every picture in use has been read, or cannot be. */
   async ready(): Promise<void> { await Promise.all([...this.pictures.values()].map((picture) => picture.ready)); }
 
@@ -117,7 +153,7 @@ export class Stage {
   }
   private make(node: Node3D, scene: Scene3D): THREE.Object3D {
     if (node.shape) {
-      const mesh = new THREE.Mesh(nodeGeometry(node.id === this.bare ? { ...node, modifiers: undefined } : node, scene.meshes, this.final), this.plain);
+      const mesh = new THREE.Mesh(takeGeometry(node.id === this.bare ? { ...node, modifiers: undefined } : node, scene.meshes, this.final), this.plain);
       mesh.castShadow = mesh.receiveShadow = true;
       return mesh;
     }
@@ -151,7 +187,9 @@ export class Stage {
     return made;
   }
   private dress(object: THREE.Object3D, node: Node3D): void {
-    if (object instanceof THREE.Mesh) object.material = (node.material && this.materials.get(node.material)?.material) || this.plain;
+    if (!(object instanceof THREE.Mesh)) return;
+    const material = node.material ? this.materials.get(node.material)?.material : undefined;
+    object.material = material && this.patient && this.waits(material) ? this.tone(node.material!) : material ?? this.plain;
   }
   private paint(next: Scene3D): void {
     const pictures = new Set(next.textures.map((texture) => texture.id));
@@ -172,7 +210,7 @@ export class Stage {
       this.fill(material, stored, sheet);
       this.materials.set(stored.id, { stored, material, sheet });
     }
-    for (const [id, { material }] of this.materials) if (!used.has(id)) { this.release(material); material.dispose(); this.materials.delete(id); }
+    for (const [id, { material }] of this.materials) if (!used.has(id)) { this.release(material); material.dispose(); this.materials.delete(id); this.tones.get(id)?.dispose(); this.tones.delete(id); }
   }
   private fill(material: THREE.MeshPhysicalMaterial, stored: Material3D, sheet: boolean): void {
     // On a flat sheet a picture seen once must not show one side at the edge of the other.
@@ -185,7 +223,8 @@ export class Stage {
       metalness: stored.metalness, roughness: stored.roughness, emissiveIntensity: stored.emissiveIntensity, opacity: stored.opacity, transmission: stored.transmission, ior: stored.ior, clearcoat: stored.clearcoat,
       thickness: stored.transmission > 0 ? 0.3 : 0, transparent: stored.opacity < 1 || !!stored.maps.opacity, side: stored.doubleSided ? THREE.DoubleSide : THREE.FrontSide, displacementScale: stored.displacementScale,
     });
-    setUnlit(material, !!stored.unlit, this.exposure);
+    dressSurface(material, stored, this.exposure);
+    if (graphLinks(stored.graph, 'opacity')) material.transparent = true;
     material.normalScale.set(stored.normalScale, stored.normalScale);
     for (const [slot, id] of Object.entries(stored.maps) as [MapSlot, string][]) {
       const picture = this.pictures.get(id);
@@ -215,7 +254,7 @@ export class Stage {
     for (const { material } of this.materials.values()) for (const texture of this.maps(material)) if (texture.userData['picture'] === picture) texture.needsUpdate = true;
   }
   private free(object: THREE.Object3D): void {
-    if (object instanceof THREE.Mesh) object.geometry.dispose();
+    if (object instanceof THREE.Mesh) freeGeometry(object.geometry);
     if (object instanceof THREE.Light) object.dispose();
   }
   private drop(id: string): void {
@@ -266,6 +305,8 @@ export class Stage {
     for (const { material } of this.materials.values()) { this.release(material); material.dispose(); }
     for (const texture of this.environments.values()) texture.dispose();
     this.plain.dispose();
+    for (const tone of this.tones.values()) tone.dispose();
+    this.tones.clear();
     this.materials.clear();
     this.pictures.clear();
   }
@@ -340,6 +381,8 @@ export class SceneCamera {
     stage.final = true;
     stage.update(scene);
     await stage.ready();
+    // Patterns compile while the page goes on; another scene may have been drawn meanwhile.
+    if (this.light(scene) !== 'other') { await stage.compile(renderer, cameraOf(scene.view, stage, width / height)); stage.update(scene); }
     this.draw(scene, width, height, ink);
     return quick ? renderer.domElement.toDataURL('image/webp', 0.9) : renderer.domElement.toDataURL('image/png');
   }
@@ -362,6 +405,13 @@ export class SceneCamera {
     return copy;
   }
   private looks?: { flat: THREE.Material; wires: THREE.Material; hidden: THREE.Material; ink: THREE.LineBasicMaterial; wireInk: THREE.LineBasicMaterial };
+  /** The light around and the tone of the look, which are part of its shaders. */
+  private light(scene: Scene3D): 'full' | 'material' | 'other' {
+    const renderer = this.renderer!, look = pageLook(scene), full = look === 'rendered', shown = full || look === 'material';
+    this.stage!.surround(renderer, look === 'material' ? 'studio' : scene.world.environment, scene.world.picture);
+    renderer.toneMapping = shown ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    return full ? 'full' : shown ? 'material' : 'other';
+  }
   /**
    * The scene as the main view draws it (SC-0178): rendered with its lights, as a material
    * preview, as plain solids, as wires, or as outlines (edges and silhouettes, hidden lines left
@@ -376,8 +426,7 @@ export class SceneCamera {
       ink: new THREE.LineBasicMaterial({ color: '#1b2330' }),
       wireInk: new THREE.LineBasicMaterial({ color: '#4b5a73' }),
     });
-    stage.surround(renderer, look === 'material' ? 'studio' : scene.world.environment, scene.world.picture);
-    renderer.toneMapping = full || look === 'material' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    this.light(scene);
     renderer.toneMappingExposure = stage.exposure.value = full ? scene.world.exposure : 1;
     renderer.setPixelRatio(1);
     renderer.setSize(Math.max(1, Math.round(width)), Math.max(1, Math.round(height)), false);

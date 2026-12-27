@@ -186,6 +186,16 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(stored['layers'][0]['scene3d']['meshes'][0]['indices'], FIXTURE['meshes'][0]['indices'])
         self.assertEqual(restore_resources(stored, lambda name: resources[name]), document)
 
+    def test_material_graphs_are_checked_as_in_the_editor(self):
+        cases = json.loads((Path(__file__).parents[3] / 'packages/domain/tests/fixtures/material-graphs.json').read_text(encoding='utf-8'))
+        for name, graph in cases['valid'].items():
+            with self.subTest(name):
+                scene = Scene.model_validate(changed(lambda s, graph=graph: s['materials'][0].update(graph=graph)))
+                self.assertEqual(scene.model_dump(exclude_unset=True)['materials'][0]['graph'], graph)
+        for name, graph in {**cases['invalid'], 'null': None}.items():
+            with self.subTest(name), self.assertRaises(ValidationError):
+                Scene.model_validate(changed(lambda s, graph=graph: s['materials'][0].update(graph=graph)))
+
     def test_a_material_without_lights_is_kept(self):
         scene = Scene.model_validate(changed(lambda s: s['materials'][0].update(unlit=True)))
         self.assertIs(scene.model_dump(exclude_unset=True)['materials'][0]['unlit'], True)

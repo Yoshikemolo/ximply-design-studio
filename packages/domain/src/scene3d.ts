@@ -1,3 +1,4 @@
+import { type MaterialGraph, validGraph } from "./material-graph";
 import { Lattice3D, validLattice } from "./ffd3d";
 import { Modifier3D, validModifiers } from "./modifiers3d";
 import { Polygons3D, validPolygons } from "./polymesh-store3d";
@@ -104,6 +105,8 @@ export interface Material3D {
   turn: number;
   /** Its colours are shown as they are, without lights or shadows, as a picture on the page (SC-0194). */
   unlit?: boolean;
+  /** Its pattern, made by nodes instead of pictures (ADR-0046). */
+  graph?: MaterialGraph;
 }
 export interface Texture3D { id: string; name: string; source: string }
 /** Stored geometry: little-endian numbers in base64, 32 bits each, as glTF keeps them. */
@@ -428,7 +431,7 @@ const node = record({
 const maps = record(Object.fromEntries(MAP_SLOTS.map((slot) => [slot, maybe(identity)])));
 const material = record({
   id: identity, name: text(150), color, metalness: number(0, 1), roughness: number(0, 1), emissive: color, emissiveIntensity: number(0, 1000), opacity: number(0, 1), transmission: number(0, 1), ior: number(1, 2.5), clearcoat: number(0, 1),
-  doubleSided: flag, normalScale: number(0, 10), displacementScale: number(-1000, 1000), maps, repeat: tuple(number(0.001, 1000), 2), offset: tuple(number(-1000, 1000), 2), turn: number(-360, 360), unlit: maybe(flag),
+  doubleSided: flag, normalScale: number(0, 10), displacementScale: number(-1000, 1000), maps, repeat: tuple(number(0.001, 1000), 2), offset: tuple(number(-1000, 1000), 2), turn: number(-360, 360), unlit: maybe(flag), graph: maybe(validGraph),
 });
 const texture = record({ id: identity, name: text(150), source: (value) => typeof value === "string" && /^data:image\/(png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(value) });
 const packed: Field = (value) => typeof value === "string" && packedLength(value) >= 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(value);

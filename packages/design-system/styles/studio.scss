@@ -4574,16 +4574,20 @@ option.destructive-option {
 .panel-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0 12px; button { justify-content: center; width: 100%; border: 1px solid var(--border); font-size: 11px; } button.active { background: var(--selected); border-color: var(--accent); } }
 .panel-buttons.one { grid-template-columns: 1fr; }
 .swatch-row { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 10px; }
-.material-swatch {
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border-radius: 50%;
-  border: 1px solid var(--border);
-  background: radial-gradient(circle at 32% 28%, color-mix(in srgb, var(--swatch) 45%, white), var(--swatch) 48%, color-mix(in srgb, var(--swatch) 62%, black));
-  &.metal { background: conic-gradient(from 200deg, color-mix(in srgb, var(--swatch) 45%, black), color-mix(in srgb, var(--swatch) 50%, white), var(--swatch), color-mix(in srgb, var(--swatch) 45%, black)); }
-  &.active { outline: 2px solid var(--accent); outline-offset: 2px; }
+.material-swatch { width: 38px; height: 38px; padding: 2px; border-radius: 50%; border: 1px solid var(--border); background: transparent; }
+.material-swatch.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+xds-material-picture { display: block; aspect-ratio: 1; img, .material-waiting { display: block; width: 100%; height: 100%; filter: none; } .material-waiting { border-radius: 50%; background: var(--swatch); opacity: 0.5; } }
+.material-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 12px;
+  button { display: block; min-width: 0; height: auto; padding: 6px 4px; border: 1px solid var(--border); border-radius: 6px; background: transparent; text-align: center; }
+  button:hover { border-color: var(--accent); }
+  xds-material-picture { width: 56px; margin: 0 auto; }
+  span:not(.material-waiting) { display: block; margin-top: 4px; font-size: 10px; line-height: 1.2; overflow-wrap: anywhere; }
 }
+.tone-row input[type="color"] { width: 56px; flex: none; }
 .map-list {
   margin: 0 0 12px;
   padding: 0;

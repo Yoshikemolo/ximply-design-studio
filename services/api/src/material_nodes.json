@@ -1,0 +1,24 @@
+{
+  "limits": { "nodes": 64, "links": 160, "controls": 16, "stops": 8, "slots": 160 },
+  "nodes": {
+    "coordinates": { "in": { "size": ["number", 1, 0.000001, 1000000], "stretch": ["vector", [1, 1, 1], -1000, 1000], "turn": ["vector", [0, 0, 0], -360, 360], "offset": ["vector", [0, 0, 0], -1000000, 1000000] }, "out": { "place": "vector" }, "options": { "way": ["object", "box", "uv", "sphere", "cylinder"] } },
+    "noise": { "in": { "at": ["place"], "scale": ["number", 5, 0, 10000], "detail": ["number", 3, 0, 9], "roughness": ["number", 0.5, 0, 1], "warp": ["number", 0, 0, 20] }, "out": { "value": "number" } },
+    "cells": { "in": { "at": ["place"], "scale": ["number", 5, 0, 10000], "disorder": ["number", 1, 0, 1] }, "out": { "distance": "number", "edge": "number", "shade": "number" } },
+    "waves": { "in": { "at": ["place"], "scale": ["number", 5, 0, 10000], "warp": ["number", 0, 0, 100], "warpScale": ["number", 2, 0, 10000], "detail": ["number", 2, 0, 9] }, "out": { "value": "number", "shade": "number" }, "options": { "shape": ["bands", "rings"], "axis": ["x", "y", "z"], "profile": ["sine", "saw", "triangle"] } },
+    "bricks": { "in": { "at": ["place"], "width": ["number", 0.4, 0.0001, 10000], "height": ["number", 0.2, 0.0001, 10000], "joint": ["number", 0.02, 0, 10000], "bevel": ["number", 0.01, 0, 10000], "shift": ["number", 0.5, 0, 1] }, "out": { "joint": "number", "shade": "number" } },
+    "checker": { "in": { "at": ["place"], "scale": ["number", 4, 0, 10000] }, "out": { "value": "number" } },
+    "gradient": { "in": { "at": ["place"] }, "out": { "value": "number" }, "options": { "shape": ["x", "y", "z", "sphere"] } },
+    "ramp": { "in": { "value": ["number", 0.5, -1000000, 1000000] }, "out": { "color": "color" }, "options": { "blend": ["linear", "smooth", "steps"] }, "stops": true },
+    "range": { "in": { "value": ["number", 0.5, -1000000, 1000000], "from": ["number", 0, -1000000, 1000000], "to": ["number", 1, -1000000, 1000000], "low": ["number", 0, -1000000, 1000000], "high": ["number", 1, -1000000, 1000000] }, "out": { "value": "number" }, "options": { "blend": ["linear", "smooth"] } },
+    "mix": { "in": { "a": ["color", "#ffffff"], "b": ["color", "#000000"], "amount": ["number", 0.5, 0, 1] }, "out": { "color": "color" }, "options": { "way": ["mix", "multiply", "add", "screen", "overlay", "darken", "lighten"] } },
+    "math": { "in": { "a": ["number", 0, -1000000, 1000000], "b": ["number", 1, -1000000, 1000000], "c": ["number", 0, -1000000, 1000000] }, "out": { "value": "number" }, "options": { "way": ["add", "subtract", "multiply", "divide", "power", "minimum", "maximum", "absolute", "sine", "floor", "fraction", "mix"] } },
+    "shift": { "in": { "at": ["place"], "by": ["vector", [0, 0, 0], -1000000, 1000000], "amount": ["number", 1, -1000000, 1000000] }, "out": { "place": "vector" } },
+    "combine": { "in": { "x": ["number", 0, -1000000, 1000000], "y": ["number", 0, -1000000, 1000000], "z": ["number", 0, -1000000, 1000000] }, "out": { "vector": "vector" } },
+    "separate": { "in": { "at": ["place"] }, "out": { "x": "number", "y": "number", "z": "number" } },
+    "adjust": { "in": { "color": ["color", "#808080"], "hue": ["number", 0, -180, 180], "saturation": ["number", 1, 0, 4], "brightness": ["number", 1, 0, 4] }, "out": { "color": "color" } },
+    "facing": { "in": { "power": ["number", 2, 0.01, 50] }, "out": { "value": "number" } },
+    "number": { "in": { "value": ["number", 0.5, -1000000, 1000000] }, "out": { "value": "number" } },
+    "color": { "in": { "value": ["color", "#808080"] }, "out": { "color": "color" } },
+    "surface": { "in": { "color": ["link", "color"], "metalness": ["link", "number"], "roughness": ["link", "number"], "height": ["link", "number"], "glow": ["link", "color"], "opacity": ["link", "number"], "transmission": ["link", "number"], "clearcoat": ["link", "number"], "relief": ["number", 0.02, -1000000, 1000000] }, "out": {} }
+  }
+}

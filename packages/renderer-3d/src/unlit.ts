@@ -5,7 +5,7 @@ import * as THREE from 'three';
  * The view passes everything through the film tone of three.js at the end, so what is written here
  * is the colour that tone turns into the wanted one: the same steps, backwards.
  */
-const UNTONE = `
+export const UNTONE = `
 uniform float xdsExposure;
 vec3 xdsUntone(vec3 shown) {
   const mat3 into = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777);
@@ -15,16 +15,6 @@ vec3 xdsUntone(vec3 shown) {
   return inverse(into) * ((-b + sqrt(b * b - 4.0 * a * c)) / (2.0 * a)) * 0.6 / max(xdsExposure, 1e-4);
 }
 `;
-/** Sets a material to ignore the lights, or to take them again. The exposure is shared with the view. */
-export function setUnlit(material: THREE.MeshPhysicalMaterial, unlit: boolean, exposure: { value: number }): void {
-  material.userData['unlit'] = unlit;
-  material.customProgramCacheKey = () => (unlit ? 'xds-unlit' : '');
-  material.onBeforeCompile = (shader) => {
-    if (!unlit) return;
-    shader.uniforms['xdsExposure'] = exposure;
-    shader.fragmentShader = shader.fragmentShader.replace('void main() {', UNTONE + 'void main() {').replace('#include <opaque_fragment>', 'outgoingLight = xdsUntone(diffuseColor.rgb);\n#include <opaque_fragment>');
-  };
-}
 /** The same material for a file, where glTF knows it as one without lights. */
 export function unlitForFile(root: THREE.Object3D): void {
   const made = new Map<THREE.Material, THREE.MeshBasicMaterial>();

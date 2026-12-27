@@ -197,3 +197,5 @@
 | [SC-0192 — Remesh, retopology, subdivision surface and Decimate](SC-0192.md) |
 | [SC-0193 — Subdivision surface and Decimate as modifiers of a piece](SC-0193.md) |
 | [SC-0194 — Pictures pasted and dropped on the canvas](SC-0194.md) |
+| [SC-0195 — Procedural materials and their collection](SC-0195.md) |
+| [SC-0196 — Views that follow the camera they look through](SC-0196.md) |

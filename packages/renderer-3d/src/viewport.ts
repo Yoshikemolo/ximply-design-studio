@@ -165,6 +165,7 @@ export class Viewport {
   constructor(private readonly host: HTMLElement, private readonly events: ViewportEvents) {
     RectAreaLightUniformsLib.init();
     this.stage = new Stage(() => this.draw());
+    this.stage.patient = true;
     const canvas = host.ownerDocument.createElement('canvas');
     canvas.className = 'viewport-3d-canvas';
     host.appendChild(canvas);
@@ -1697,6 +1698,7 @@ export class Viewport {
       this.stage.root.visible = true;
     } else {
       if (edges) this.camera.layers.enable(2);
+      void this.stage.compile(this.renderer, this.camera);
       this.renderer.render(world, this.camera);
       this.camera.layers.disable(2);
     }

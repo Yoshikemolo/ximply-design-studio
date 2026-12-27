@@ -455,17 +455,34 @@
       @if (modeling.active()?.shape) {
         <div class="section-label section-break">{{ t("Material") }}</div>
         <div class="swatch-row" role="group" [attr.aria-label]="t('Materials of the object')">
-          @for (item of modeling.scene().materials; track item.id) {<button type="button" class="material-swatch" [class.active]="item.id === modeling.material()?.id" [style.--swatch]="item.color" [class.metal]="item.metalness > 0.5" [title]="item.name" [attr.aria-label]="item.name" (click)="modeling.useMaterial(item.id)"></button>}
+          @for (item of modeling.scene().materials; track item.id) {<button type="button" class="material-swatch" [class.active]="item.id === modeling.material()?.id" [title]="item.name" [attr.aria-label]="item.name" [attr.aria-pressed]="item.id === modeling.material()?.id" (click)="modeling.useMaterial(item.id)"><xds-material-picture [material]="item" /></button>}
         </div>
-        <label class="wide-label">{{ t("New material") }}<select (change)="modeling.addMaterial(presets[+text($event)]); $any($event.target).value = ''"><option value="" selected disabled>{{ t("Choose a start") }}</option>@for (item of presets; track item.name; let index = $index) {<option [value]="index">{{ t(item.name) }}</option>}</select></label>
+        <div class="panel-buttons one"><button type="button" [attr.aria-expanded]="collectionOpen()" (click)="collectionOpen.set(!collectionOpen())">{{ t(collectionOpen() ? "Close the collection" : "Collection of materials") }}</button></div>
+        @if (collectionOpen()) {
+          <label class="wide-label">{{ t("Family") }}<select (change)="family.set($any(text($event)))">@for (id of families; track id) {<option [value]="id" [selected]="id === family()">{{ t(familyNames[id]) }}</option>}</select></label>
+          <div class="material-grid" role="group" [attr.aria-label]="t('Collection of materials')">
+            @for (item of collection(); track item.ready.id) {<button type="button" [title]="t(item.ready.name)" (click)="modeling.addMaterial(item.ready)"><xds-material-picture [material]="item.material" [keep]="item.ready.id" /><span>{{ t(item.ready.name) }}</span></button>}
+          </div>
+        }
         @if (modeling.material(); as material) {
           <label class="wide-label">{{ t("Name") }}<input type="text" maxlength="150" [value]="material.name" (change)="modeling.patchMaterial(material.id, { name: text($event).trim() || material.name })" /></label>
+          @if (material.graph; as graph) {
+            <div class="section-label">{{ t("Pattern") }}</div>
+            @for (control of shownControls(graph); track $index) {
+              @let value = controlValue(graph, control);
+              @if (isNumber(value)) {
+                @let range = controlRange(material, control);
+                <label class="slider-row">{{ t(control.name) }}<input type="range" [min]="range.min" [max]="range.max" [step]="range.step" [value]="value" (input)="changeControl(material, control, $event, true)" (change)="changeControl(material, control, $event)" /><small>{{ round(value) }}</small></label>
+              } @else {<label class="wide-label tone-row">{{ t(control.name) }}<input type="color" [value]="value" (input)="changeControl(material, control, $event, true)" (change)="changeControl(material, control, $event)" /></label>}
+            }
+            <div class="section-label">{{ t("Surface") }}</div>
+          }
           <div class="property-grid">
-            <label>{{ t("Color") }}<input type="color" [value]="material.color" (change)="modeling.patchMaterial(material.id, { color: text($event) })" /></label>
+            <label>{{ t(graphLinks(material.graph, "color") ? "Tint" : "Color") }}<input type="color" [value]="material.color" (change)="modeling.patchMaterial(material.id, { color: text($event) })" /></label>
             <label>{{ t("Glow") }}<input type="color" [value]="material.emissive" (change)="modeling.patchMaterial(material.id, { emissive: text($event) })" /></label>
           </div>
           @for (item of [['roughness', 'Roughness'], ['metalness', 'Metal'], ['opacity', 'Opacity'], ['transmission', 'See-through, as glass'], ['clearcoat', 'Varnish']]; track item[0]) {
-            <label class="slider-row">{{ t(item[1]) }}<input type="range" min="0" max="1" step="0.01" [value]="$any(material)[item[0]]" (change)="setMaterial($any(item[0]), $event)" /><small>{{ ($any(material)[item[0]] * 100).toFixed(0) }}%</small></label>
+            @if (!ruledByPattern(material, item[0])) {<label class="slider-row">{{ t(item[1]) }}<input type="range" min="0" max="1" step="0.01" [value]="$any(material)[item[0]]" (change)="setMaterial($any(item[0]), $event)" /><small>{{ ($any(material)[item[0]] * 100).toFixed(0) }}%</small></label>}
           }
           @if (material.emissive !== "#000000") {<label class="slider-row">{{ t("Strength of the glow") }}<input type="range" min="0" max="10" step="0.1" [value]="material.emissiveIntensity" (change)="setMaterial('emissiveIntensity', $event, 0, 1000)" /><small>{{ material.emissiveIntensity }}</small></label>}
           <label class="wide-label toggle-row" [title]="t('Its colours are shown as they are on the page, without lights or shadows.')">{{ t("Without lights") }}<input class="toggle-switch" type="checkbox" role="switch" [checked]="!!material.unlit" (change)="modeling.patchMaterial(material.id, { unlit: checked($event) })" /></label>

@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { PRIMITIVES, emptyScene, newMaterial, newNode, validScene } from '../../domain/src/scene3d';
 import { Stage } from '../src/stage';
-import { setUnlit, unlitForFile } from '../src/unlit';
+import { dressSurface } from '../src/surface-shader';
+import { unlitForFile } from '../src/unlit';
 
 /** SC-0194: a picture in the scene shows its own colours. The numbers on the screen are checked in a browser. */
 const picture = 'data:image/png;base64,iVBORw0KGgo=';
@@ -16,12 +17,12 @@ describe('materials without lights', () => {
   });
   it('write their own colours and share the exposure of the view', () => {
     const material = new THREE.MeshPhysicalMaterial(), exposure = { value: 2 }, shader = () => ({ uniforms: {} as Record<string, unknown>, fragmentShader: THREE.ShaderLib.physical.fragmentShader });
-    setUnlit(material, true, exposure);
+    dressSurface(material, { unlit: true }, exposure);
     const lone = shader();
     material.onBeforeCompile(lone as never, null as never);
     expect([lone.uniforms['xdsExposure'], /outgoingLight = xdsUntone\(diffuseColor\.rgb\);\s*#include <opaque_fragment>/.test(lone.fragmentShader), lone.fragmentShader.includes('vec3 xdsUntone(')]).toEqual([exposure, true, true]);
     const key = material.customProgramCacheKey();
-    setUnlit(material, false, exposure);
+    dressSurface(material, {}, exposure);
     const usual = shader();
     material.onBeforeCompile(usual as never, null as never);
     expect([usual.fragmentShader === THREE.ShaderLib.physical.fragmentShader, material.customProgramCacheKey() === key]).toEqual([true, false]);

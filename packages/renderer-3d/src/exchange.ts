@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { MAX_NODES, MAX_VERTICES, MapSlot, Material3D, Mesh3D, Node3D, Quat, Scene3D, Texture3D, Vec3, freeName, newCamera, newLight, newMaterial, newNode, sortNodes } from '../../domain/src/scene3d';
 import { unitQuat } from '../../domain/src/space3d';
 import { storedMesh } from './geometry';
+import { plainColor } from '../../domain/src/material-graph';
+import { freeGeometry } from './shared-geometry';
 import { unlitForFile } from './unlit';
 import { Stage } from './stage';
 
@@ -27,11 +29,13 @@ async function readied(scene: Scene3D, ids?: readonly string[]): Promise<{ root:
   stage.final = true;
   stage.update(scene);
   await stage.ready();
+  // A file has no nodes: the pattern leaves its middle tone.
+  for (const { id, graph } of scene.materials) { const plain = graph && plainColor(graph); if (plain) stage.material(id)?.color.multiply(new THREE.Color(plain)); }
   stage.scene.updateMatrixWorld(true);
   for (const node of scene.nodes) if (hidden.has(node.id) || (ids && node.shape && !ids.includes(node.id))) {
     const object = stage.object(node.id);
     // Only its own body goes: what hangs from it may stay.
-    if (object instanceof THREE.Mesh) object.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([], 3));
+    if (object instanceof THREE.Mesh) { freeGeometry(object.geometry); object.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([], 3)); }
   }
   return { root: stage.root, done: () => stage.dispose() };
 }

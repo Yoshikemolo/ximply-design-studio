@@ -1,6 +1,6 @@
 import { NgTemplateOutlet } from "@angular/common";
 import { AfterViewInit, Component, ElementRef, OnDestroy, QueryList, ViewChild, ViewChildren, computed, effect, input, signal, untracked } from "@angular/core";
-import { CORNER_VIEW, Effects3D, NO_EFFECTS, ENVIRONMENTS, MAP_SLOTS, type World3D, SPHERE_KINDS, SphereKind, asSphere, View3D, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Vec3, nodeOf, withDescendants } from "../../../../packages/domain/src/scene3d";
+import { CORNER_VIEW, Effects3D, NO_EFFECTS, ENVIRONMENTS, MAP_SLOTS, type World3D, SPHERE_KINDS, SphereKind, asSphere, View3D, Light3D, MapSlot, Material3D, Node3D, PRIMITIVES, PrimitiveType, Vec3, nodeOf, withDescendants, newMaterial } from "../../../../packages/domain/src/scene3d";
 import { degreesFromQuat, quatFromDegrees } from "../../../../packages/domain/src/space3d";
 import { TurnAxis, drawingOutlines, drawingScale } from "../../../../packages/domain/src/drawing3d";
 import { gearFeature } from "../../../../packages/domain/src/gear3d";
@@ -25,8 +25,12 @@ import { filesOf, isPicture } from "./picture-files";
 import { REMESH_TOOLS, RemeshService } from "./remesh.service";
 import { Modifier3D, acting } from "../../../../packages/domain/src/modifiers3d";
 import type { EditKind } from "../../../../packages/domain/src/mesh-edit3d";
-import { LIGHT_NAMES, MATERIAL_PRESETS, ModelingService, PRIMITIVE_NAMES } from "./modeling.service";
+import { MaterialPictureComponent } from "./material-picture.component";
+import { MATERIAL_FAMILIES, MaterialFamily, READY_MATERIALS, ReadyMaterial } from "../../../../packages/domain/src/material-library";
+import { MaterialControl, controlValue, shownControls, graphLinks } from "../../../../packages/domain/src/material-graph";
+import { LIGHT_NAMES, ModelingService, PRIMITIVE_NAMES } from "./modeling.service";
 
+const READY_LOOKS = new Map<ReadyMaterial, Material3D>(READY_MATERIALS.map((ready) => [ready, newMaterial(ready.id, ready.name, { ...ready.look, ...(ready.graph ? { graph: ready.graph } : {}) })]));
 interface Row { node: Node3D; depth: number; children: boolean; open: boolean }
 interface ShapeField { key: string; label: string; min: number; max: number; step: number; whole?: boolean; index?: number; plain?: boolean }
 const UNITS = { m: 1, cm: 100, mm: 1000 } as const;
@@ -59,7 +63,7 @@ const SIDES: Readonly<Record<string, { label: string; from: Vec3 }>> = {
 };
 
 /** The 3D Modeling workspace: tools on the left, the scene in the middle and its pieces on the right. */
-@Component({ selector: "xds-modeling", standalone: true, imports: [NgTemplateOutlet, ViewGizmoComponent, ContextMenuComponent], templateUrl: "./modeling.component.html", host: { class: "modeling", "(document:pointerdown)": "byPointer = true", "(contextmenu)": "$event.preventDefault()" } })
+@Component({ selector: "xds-modeling", standalone: true, imports: [NgTemplateOutlet, ViewGizmoComponent, ContextMenuComponent, MaterialPictureComponent], templateUrl: "./modeling.component.html", host: { class: "modeling", "(document:pointerdown)": "byPointer = true", "(contextmenu)": "$event.preventDefault()" } })
 export class ModelingComponent implements AfterViewInit, OnDestroy {
   readonly locale = input("en");
   readonly theme = input("dark");
@@ -103,7 +107,29 @@ export class ModelingComponent implements AfterViewInit, OnDestroy {
   readonly primitiveNames = PRIMITIVE_NAMES;
   readonly lights = Object.keys(LIGHT_NAMES) as Light3D["type"][];
   readonly lightNames = LIGHT_NAMES;
-  readonly presets = MATERIAL_PRESETS;
+  // ---- The collection of materials (SC-0195) -------------------------------------------------------
+  readonly families = MATERIAL_FAMILIES;
+  readonly familyNames: Readonly<Record<MaterialFamily, string>> = { basic: "Basic", glass: "Glass", stone: "Stone", concrete: "Concrete", marble: "Marble", wood: "Wood", metal: "Metals", ceramic: "Ceramic", plastic: "Plastics", leather: "Leather", rough: "Rough surfaces", ice: "Ice and snow" };
+  readonly family = signal<MaterialFamily>("stone");
+  readonly collectionOpen = signal(false);
+  /** Each ready material as it is drawn in the list; the same object while the page lives, so that it is drawn once. */
+  readonly collection = computed(() => READY_MATERIALS.filter((item) => item.family === this.family()).map((ready) => ({ ready, material: READY_LOOKS.get(ready)! })));
+  readonly controlValue = controlValue;
+  readonly shownControls = shownControls;
+  isNumber(value: number | string): value is number { return typeof value === "number"; }
+  round(value: number) { return Number(value.toPrecision(3)); }
+  /** Metal and roughness come from the pattern when it gives them; the rest is a part of what it gives. */
+  ruledByPattern(material: Material3D, name: string) { return (name === "roughness" || name === "metalness") && graphLinks(material.graph, name); }
+  readonly graphLinks = graphLinks;
+  /** Sliders of sizes move by proportion, since what is right for a coin and for a wall is far apart. */
+  controlRange(material: Material3D, control: MaterialControl) {
+    const value = controlValue(material.graph!, control) as number, min = Math.min(control.min ?? 0, value), max = Math.max(control.max ?? 1, value);
+    return { min, max, step: Number(((max - min) / 1000).toPrecision(2)) || 0.001 };
+  }
+  changeControl(material: Material3D, control: MaterialControl, event: Event, moving = false) {
+    const text = this.text(event), value = control.stop === undefined && typeof controlValue(material.graph!, control) === "number" ? Number(text) : text;
+    if (typeof value === "string" || Number.isFinite(value)) this.modeling.setMaterialControl(material.id, control, value, moving);
+  }
   readonly formats = EXPORTS;
   /** STEP is offered when the scene has a part, which the kernel writes exactly. */
   readonly hasParts = computed(() => this.modeling.scene().nodes.some((node) => node.shape?.type === "part"));

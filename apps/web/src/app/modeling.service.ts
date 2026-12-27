@@ -1,3 +1,5 @@
+import type { ReadyMaterial } from "../../../../packages/domain/src/material-library";
+import { type MaterialControl, fitGraph, setControl, validGraph } from "../../../../packages/domain/src/material-graph";
 import { pictureName, readPicture } from "./picture-files";
 import type { PicturePlace } from "../../../../packages/renderer-3d/src/viewport";
 import { Modifier3D, acting } from "../../../../packages/domain/src/modifiers3d";
@@ -61,13 +63,6 @@ export function validSettings3D(value: unknown): Settings3D {
     pickWhat: one("pickWhat", ["object", "group", "part"] as const), pickArea: one("pickArea", ["click", "rectangle", "ellipse", "lasso"] as const), partKind: one("partKind", ["vertex", "edge", "face"] as const), 
   };
 }
-/** Surfaces to start from, named as a person would ask for them. */
-export const MATERIAL_PRESETS: readonly { name: string; look: Partial<Material3D> }[] = [
-  { name: "Matte", look: { color: "#b9c2d0", roughness: 0.9 } }, { name: "Plastic", look: { color: "#2f6fed", roughness: 0.35, clearcoat: 0.5 } }, { name: "Rubber", look: { color: "#23262d", roughness: 0.95 } },
-  { name: "Polished metal", look: { color: "#d7dbe2", metalness: 1, roughness: 0.12 } }, { name: "Brushed metal", look: { color: "#a6acb8", metalness: 1, roughness: 0.45 } }, { name: "Gold", look: { color: "#f2b84b", metalness: 1, roughness: 0.2 } },
-  { name: "Copper", look: { color: "#d8805a", metalness: 1, roughness: 0.28 } }, { name: "Glass", look: { color: "#ffffff", roughness: 0.02, transmission: 1, ior: 1.5 } }, { name: "Glowing", look: { color: "#1a1a1a", emissive: "#4da3ff", emissiveIntensity: 3 } },
-  { name: "Clay", look: { color: "#c9855f", roughness: 0.85 } }, { name: "Ceramic", look: { color: "#f4f1ea", roughness: 0.25, clearcoat: 1 } }, { name: "Wood", look: { color: "#9a6a3f", roughness: 0.7 } },
-];
 export const PRIMITIVE_NAMES: Readonly<Record<PrimitiveType, string>> = { box: "Cube", sphere: "Sphere", quadSphere: "Quad sphere", icoSphere: "Ico sphere", cylinder: "Cylinder", torus: "Torus", capsule: "Capsule", plane: "Plane" };
 export const LIGHT_NAMES: Readonly<Record<Light3D["type"], string>> = { sun: "Sun", point: "Point light", spot: "Spotlight", area: "Area light" };
 const newId = () => crypto.randomUUID();
@@ -660,9 +655,35 @@ export class ModelingService {
   }
 
   // ---- Materials and textures -----------------------------------------------------------------
-  addMaterial(preset = MATERIAL_PRESETS[0]): void {
-    const ids = new Set(this.selection()), id = newId();
-    this.change((scene) => ({ ...scene, materials: [...scene.materials, newMaterial(id, freeName(scene.materials, preset.name), preset.look)], nodes: scene.nodes.map((node) => (ids.has(node.id) && node.shape ? { ...node, material: id } : node)) }));
+  /** The last material taken from the collection, while nothing else has changed it: trying another takes its place. */
+  private tried: Material3D | null = null;
+  /** Puts a material of the collection on the chosen pieces, its pattern fitted to the largest of them. */
+  async addMaterial(ready: ReadyMaterial): Promise<void> {
+    const scene = this.scene(), ids = new Set(this.selection()), nodes = scene.nodes.filter((node) => ids.has(node.id) && node.shape && !node.locked);
+    if (!nodes.length) { this.message.set("Choose a piece to give it a material."); return; }
+    let size = 0;
+    if (ready.graph) {
+      const { nodeGeometry } = await import("../../../../packages/renderer-3d/src/geometry");
+      if (this.scene() !== scene) return;
+      for (const node of nodes) { const geometry = nodeGeometry(node, scene.meshes); geometry.computeBoundingBox(); const { min, max } = geometry.boundingBox!; size = Math.max(size, max.x - min.x, max.y - min.y, max.z - min.z); geometry.dispose(); }
+    }
+    const made = newMaterial(newId(), freeName(scene.materials.filter((item) => item !== this.tried), ready.name), { ...ready.look, ...(ready.graph ? { graph: size > 0 && Number.isFinite(size) ? fitGraph(ready.graph, size) : ready.graph } : {}) });
+    const next = scene.nodes.map((node) => (nodes.includes(node) ? { ...node, material: made.id } : node)), old = this.tried, spare = old && scene.materials.includes(old) && !next.some((node) => node.material === old.id);
+    if (this.commit(pruneScene({ ...scene, materials: [...(spare ? scene.materials.filter((item) => item !== old) : scene.materials), made], nodes: next }))) this.tried = made;
+  }
+  /** A value a material offers by name; while a slider moves it is only shown. */
+  setMaterialControl(id: string, control: MaterialControl, value: number | string, moving = false): void {
+    const scene = this.layer()?.scene3d, material = scene?.materials.find((item) => item.id === id);
+    if (!scene || !material?.graph) return;
+    const graph = setControl(material.graph, control, value), next = { ...scene, materials: scene.materials.map((item) => (item === material ? { ...item, graph } : item)) };
+    if (!validGraph(graph)) return;
+    if (moving) this.preview(next); else { this.preview(null); this.commit(next); }
+  }
+  private swatches?: Promise<import("../../../../packages/renderer-3d/src/swatch").Swatches>;
+  /** A small picture of a material on a ball. */
+  async swatch(material: Material3D, name = ""): Promise<string> {
+    const swatches = await (this.swatches ??= import("../../../../packages/renderer-3d/src/swatch").then(({ Swatches }) => new Swatches()));
+    return swatches.picture(material, this.scene().textures, name);
   }
   useMaterial(id: string): void {
     const ids = new Set(this.selection());
@@ -806,6 +827,8 @@ export class ModelingService {
       const { EXPORTS, exportScene } = await import("../../../../packages/renderer-3d/src/exchange"), name = this.layer()?.name ?? "model";
       const blob = await exportScene(this.scene(), format, { name, ...(onlyChosen && this.selection().length ? { ids: [...withDescendants(this.scene(), this.selection())] } : {}) });
       this.editor.download(blob, `${name}.${EXPORTS.find((item) => item.id === format)!.extension}`);
+      const used = new Set(this.scene().nodes.map((node) => node.material));
+      if (this.scene().materials.some((material) => material.graph && used.has(material.id))) this.message.set("The file is written. Patterns of materials do not go into files yet: each leaves its middle colour.");
     } catch (error) { this.message.set(error instanceof Error ? error.message : "The 3D file cannot be written."); } finally { this.busy.set(""); }
   }
 
